@@ -1,0 +1,250 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Rede de segurança global: negar tudo por padrão
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isRoomCode(id) {
+      return id is string && id.size() >= 6 && id.size() <= 32 && id.matches('^[A-Za-z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function isRoomMember(roomId) {
+      let room = get(roomPath(roomId)).data;
+      return isSignedIn() && (request.auth.uid == room.hostUid || request.auth.uid == room.guestUid);
+    }
+
+    function isRoomGuest(roomId) {
+      let room = get(roomPath(roomId)).data;
+      return isSignedIn() && room.guestUid != null && request.auth.uid == room.guestUid;
+    }
+
+    function areSignalParticipantsInRoom(roomId, fromUid, toUid) {
+      let room = get(roomPath(roomId)).data;
+      return room.guestUid != null
+        && (fromUid == room.hostUid || fromUid == room.guestUid)
+        && (toUid == room.hostUid || toUid == room.guestUid)
+        && (request.auth.uid == room.hostUid || request.auth.uid == room.guestUid);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'roomId', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.role in ['H', 'E']
+        && (!('roomId' in data) || data.roomId == null || isRoomCode(data.roomId))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['roomCode', 'hostUid', 'hostName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomCode', 'hostUid', 'hostName', 'guestUid', 'guestName', 'status', 'createdAt', 'updatedAt'])
+        && data.roomCode is string && data.roomCode == roomId && isRoomCode(data.roomCode)
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40
+        && (!('guestUid' in data) || data.guestUid == null || (data.guestUid is string && data.guestUid.size() >= 1 && data.guestUid.size() <= 128))
+        && (!('guestName' in data) || data.guestName == null || (data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 40))
+        && data.status in ['waiting', 'paired']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTelemetry(data) {
+      return data.keys().hasAll(['ownerUid', 'locationSharing', 'cameraSharing', 'micSharing', 'screenSharing', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'batteryPercent',
+          'batteryCharging',
+          'batteryUpdatedAt',
+          'wifiName',
+          'lat',
+          'lng',
+          'accuracyMeters',
+          'locationSharing',
+          'locationUpdatedAt',
+          'cameraSharing',
+          'micSharing',
+          'screenSharing',
+          'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && (!('batteryPercent' in data) || data.batteryPercent == null || (data.batteryPercent is number && data.batteryPercent >= 0 && data.batteryPercent <= 100))
+        && (!('batteryCharging' in data) || data.batteryCharging == null || data.batteryCharging is bool)
+        && (!('batteryUpdatedAt' in data) || data.batteryUpdatedAt == null || data.batteryUpdatedAt is timestamp)
+        && (!('wifiName' in data) || data.wifiName == null || (data.wifiName is string && data.wifiName.size() <= 64))
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('accuracyMeters' in data) || data.accuracyMeters == null || (data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 50000))
+        && data.locationSharing is bool
+        && (!('locationUpdatedAt' in data) || data.locationUpdatedAt == null || data.locationUpdatedAt is timestamp)
+        && data.cameraSharing is bool
+        && data.micSharing is bool
+        && data.screenSharing is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSignal(data) {
+      return data.keys().hasAll(['type', 'status', 'fromUid', 'toUid', 'updatedAt'])
+        && data.keys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'offerSdp', 'answerSdp', 'updatedAt'])
+        && data.type in ['audio_call', 'video_call', 'screen_share', 'screen_message']
+        && data.status in ['idle', 'ringing', 'accepted', 'rejected', 'ended']
+        && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && data.fromUid != data.toUid
+        && (!('messageText' in data) || data.messageText == null || (data.messageText is string && data.messageText.size() <= 280))
+        && (!('offerSdp' in data) || data.offerSdp == null || (data.offerSdp is string && data.offerSdp.size() <= 16000))
+        && (!('answerSdp' in data) || data.answerSdp == null || (data.answerSdp is string && data.answerSdp.size() <= 16000))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCandidate(data) {
+      return data.keys().hasAll(['fromUid', 'candidate', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'])
+        && data.fromUid is string && data.fromUid == request.auth.uid && data.fromUid.size() <= 128
+        && data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2048
+        && (!('sdpMid' in data) || data.sdpMid == null || (data.sdpMid is string && data.sdpMid.size() <= 64))
+        && (!('sdpMLineIndex' in data) || data.sdpMLineIndex == null || (data.sdpMLineIndex is number && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 10))
+        && data.createdAt == request.time;
+    }
+
+    function isValidDeviceNotification(data) {
+      return data.keys().hasAll(['ownerUid', 'appName', 'title', 'body', 'receivedAt'])
+        && data.keys().hasOnly(['ownerUid', 'appName', 'title', 'body', 'receivedAt'])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60
+        && data.title is string && data.title.size() <= 120
+        && data.body is string && data.body.size() <= 500
+        && data.receivedAt == request.time;
+    }
+
+    // Perfis privados de cada usuário
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId && isValidUserProfile(incoming(), userId);
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'roomId', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Salas privadas de pareamento (exatamente 2 dispositivos)
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isRoomCode(roomId) && (
+        resource.data.hostUid == request.auth.uid
+        || resource.data.guestUid == request.auth.uid
+        || resource.data.status == 'waiting'
+      );
+      allow list: if false;
+
+      allow create: if isVerified() && isRoomCode(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && (!('guestUid' in incoming()) || incoming().guestUid == null)
+        && incoming().status == 'waiting'
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerified() && isRoomCode(roomId) && isValidRoom(incoming(), roomId)
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (existing().status == 'waiting'
+            && (!('guestUid' in existing()) || existing().guestUid == null)
+            && request.auth.uid != existing().hostUid
+            && incoming().guestUid == request.auth.uid
+            && incoming().status == 'paired'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestName', 'status', 'updatedAt']))
+          || (existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostName', 'updatedAt']))
+          || (existing().guestUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'updatedAt']))
+          || ((existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid)
+            && incoming().guestUid == null
+            && incoming().guestName == null
+            && incoming().status == 'waiting'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestName', 'status', 'updatedAt']))
+        );
+
+      allow delete: if isVerified() && isRoomCode(roomId) && existing().hostUid == request.auth.uid;
+
+      // Telemetria real enviada exclusivamente pelo dispositivo E
+      match /state/{stateId} {
+        allow get: if isRoomCode(roomId) && stateId == 'telemetry' && isRoomMember(roomId);
+        allow list: if false;
+        allow create: if isVerified() && isRoomCode(roomId) && stateId == 'telemetry'
+          && isValidTelemetry(incoming())
+          && isRoomGuest(roomId);
+        allow update: if isVerified() && isRoomCode(roomId) && stateId == 'telemetry'
+          && isValidTelemetry(incoming())
+          && isRoomGuest(roomId)
+          && incoming().ownerUid == existing().ownerUid;
+        allow delete: if isVerified() && isRoomCode(roomId) && stateId == 'telemetry' && isRoomMember(roomId);
+      }
+
+      // Sinalização WebRTC e mensagens na tela entre H e E
+      match /signals/{signalId} {
+        allow get: if isRoomCode(roomId) && signalId in ['call', 'screen', 'message'] && isRoomMember(roomId);
+        allow list: if false;
+        allow create: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message']
+          && isValidSignal(incoming())
+          && incoming().fromUid == request.auth.uid
+          && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid);
+        allow update: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message']
+          && isValidSignal(incoming())
+          && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'offerSdp', 'answerSdp', 'updatedAt']);
+        allow delete: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message'] && isRoomMember(roomId);
+
+        match /candidates/{candidateId} {
+          allow list: if isRoomCode(roomId) && signalId in ['call', 'screen'] && isRoomMember(roomId);
+          allow get: if isRoomCode(roomId) && signalId in ['call', 'screen'] && isValidId(candidateId) && isRoomMember(roomId);
+          allow create: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen']
+            && isValidId(candidateId)
+            && isValidCandidate(incoming())
+            && isRoomMember(roomId);
+          allow update: if false;
+          allow delete: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen'] && isValidId(candidateId) && isRoomMember(roomId);
+        }
+      }
+
+      // Notificações autorizadas enviadas exclusivamente pelo dispositivo E
+      match /notifications/{notificationId} {
+        allow list: if isRoomCode(roomId) && isRoomMember(roomId);
+        allow get: if isRoomCode(roomId) && isValidId(notificationId) && isRoomMember(roomId);
+        allow create: if isVerified() && isRoomCode(roomId) && isValidId(notificationId)
+          && isValidDeviceNotification(incoming())
+          && isRoomGuest(roomId);
+        allow update: if false;
+        allow delete: if isVerified() && isRoomCode(roomId) && isValidId(notificationId) && isRoomMember(roomId);
+      }
+    }
+  }
+}

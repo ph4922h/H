@@ -1,0 +1,6 @@
+{
+  "name": "H — H & E",
+  "description": "Aplicativo do responsável do sistema familiar H & E para acompanhar bateria, localização compartilhada, chamadas e compartilhamento de tela mediante autorização explícita no Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

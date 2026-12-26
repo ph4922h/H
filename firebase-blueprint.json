@@ -1,0 +1,262 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "Perfil de Usuário",
+      "description": "Preferências básicas do dispositivo H ou E autenticado via Google.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["H", "E"]
+        },
+        "roomId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "updatedAt"]
+    },
+    "PairingRoom": {
+      "title": "Sala Privada H & E",
+      "description": "Vínculo privado entre exatamente dois dispositivos Android: H (responsável) e E (conectado).",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9_\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "paired"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomCode", "hostUid", "hostName", "status", "createdAt", "updatedAt"]
+    },
+    "DeviceTelemetry": {
+      "title": "Telemetria Autorizada de E",
+      "description": "Estado real de bateria, localização e compartilhamentos ativos enviado exclusivamente pelo dispositivo E.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "batteryPercent": {
+          "type": "number"
+        },
+        "batteryCharging": {
+          "type": "boolean"
+        },
+        "wifiName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "batteryUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "accuracyMeters": {
+          "type": "number"
+        },
+        "locationSharing": {
+          "type": "boolean"
+        },
+        "locationUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cameraSharing": {
+          "type": "boolean"
+        },
+        "micSharing": {
+          "type": "boolean"
+        },
+        "screenSharing": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "locationSharing", "cameraSharing", "micSharing", "screenSharing", "updatedAt"]
+    },
+    "SignalSession": {
+      "title": "Sinalização WebRTC e Mensagens",
+      "description": "Estado temporário de chamada, compartilhamento de tela ou mensagem exibida na tela entre H e E.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["audio_call", "video_call", "screen_share", "screen_message"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["idle", "ringing", "accepted", "rejected", "ended"]
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "messageText": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "offerSdp": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "answerSdp": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["type", "status", "fromUid", "toUid", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "Candidato ICE",
+      "description": "Candidato de rede WebRTC trocado durante uma sessão ativa entre H e E.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "candidate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sdpMid": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sdpMLineIndex": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fromUid", "candidate", "createdAt"]
+    },
+    "DeviceNotification": {
+      "title": "Notificação de E",
+      "description": "Notificação espelhada mediante permissão explícita NotificationListenerService no Android do dispositivo E.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "appName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "appName", "title", "body", "receivedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado de cada usuário autenticado (H ou E)."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/PairingRoom" },
+      "description": "Sala privada que vincula exatamente dois UIDs (hostUid = H, guestUid = E)."
+    },
+    "/rooms/{roomId}/state/{stateId}": {
+      "schema": { "$ref": "#/entities/DeviceTelemetry" },
+      "description": "Documento único de telemetria autorizada enviado pelo dispositivo E."
+    },
+    "/rooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/SignalSession" },
+      "description": "Sessões efêmeras de sinalização WebRTC (call, screen)."
+    },
+    "/rooms/{roomId}/signals/{signalId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Candidatos ICE efêmeros para negociação WebRTC."
+    },
+    "/rooms/{roomId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/DeviceNotification" },
+      "description": "Notificações autorizadas encaminhadas pelo aplicativo E."
+    }
+  }
+}

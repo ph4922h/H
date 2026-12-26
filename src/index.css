@@ -1,0 +1,99 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #0A0C10;
+  --color-surface: #11141B;
+  --color-surface-elevated: #171B24;
+  --color-surface-hover: #1D222E;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-strong: rgba(255, 255, 255, 0.14);
+
+  --color-ink: #F2F4F8;
+  --color-ink-secondary: #A6B0C2;
+  --color-ink-muted: #7C879C;
+
+  --color-accent: #5C94FF;
+  --color-accent-strong: #407EF5;
+  --color-accent-soft: rgba(92, 148, 255, 0.12);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    letter-spacing: 0.01em;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  input,
+  textarea {
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.map-grid-pattern {
+  background-color: #0D1017;
+  background-image:
+    linear-gradient(rgba(166, 176, 194, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(166, 176, 194, 0.05) 1px, transparent 1px),
+    linear-gradient(rgba(166, 176, 194, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(166, 176, 194, 0.025) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+}
+
+.he-dark-osm-tiles {
+  filter: brightness(0.84) invert(0.92) contrast(1.06) hue-rotate(180deg) saturate(0.45);
+}
+
+.leaflet-container {
+  background-color: #0D1017;
+  font-family: var(--font-sans);
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background-color: #171B24;
+  color: #F2F4F8;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.leaflet-control-attribution {
+  background-color: rgba(10, 12, 16, 0.78) !important;
+  color: #8D98AD !important;
+}
+
+.leaflet-control-attribution a {
+  color: #7AA8FF !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

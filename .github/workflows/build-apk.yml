@@ -1,0 +1,293 @@
+name: Gerar APK Android (H)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Gerar build web (dist)
+        run: npm run build
+
+      - name: Criar projeto Android (se ainda não existir)
+        run: |
+          if [ ! -f "android/gradlew" ]; then
+            rm -rf android
+            npx cap add android
+          fi
+
+      - name: Habilitar login Google nativo no Capacitor Firebase
+        run: |
+          if [ -f "android/variables.gradle" ] && ! grep -q "rgcfaIncludeGoogle" android/variables.gradle; then
+            sed -i "/ext {/a \    rgcfaIncludeGoogle = true" android/variables.gradle
+          fi
+
+      - name: Gravar google-services.json (via GitHub Secret)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json gravado a partir do Secret."
+          elif [ -f "android/app/google-services.json" ]; then
+            echo "Usando android/app/google-services.json já presente no repositório."
+          else
+            echo "::warning::google-services.json não encontrado. Crie o Secret GOOGLE_SERVICES_JSON com o arquivo do Firebase Console para ativar o login Google nativo."
+          fi
+
+      - name: Restaurar Keystore Permanente (via GitHub Secret)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p android/app/keystore
+          KEYSTORE_FILE="android/app/keystore/he-release-key.jks"
+          TARGET_ALIAS="${ANDROID_KEY_ALIAS:-hekey}"
+          VALID=false
+
+          DETECTED_STORE_TYPE=""
+          DETECTED_STORE_PASS=""
+          DETECTED_KEY_PASS=""
+          DETECTED_ALIAS="$TARGET_ALIAS"
+
+          # 1. Tentar restaurar e validar a partir do Secret Base64
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            TMP_FILE="/tmp/restored-keystore.bin"
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$TMP_FILE" 2>/dev/null || true
+            
+            if [ -s "$TMP_FILE" ]; then
+              echo "Conteúdo binário decodificado de ANDROID_KEYSTORE_BASE64 ($(wc -c < "$TMP_FILE") bytes)."
+              
+              # Testar formatos PKCS12 e JKS com ANDROID_STORE_PASSWORD e ANDROID_KEY_PASSWORD
+              for test_type in "PKCS12" "JKS"; do
+                if keytool -list -storetype "$test_type" -keystore "$TMP_FILE" -storepass "$ANDROID_STORE_PASSWORD" &>/dev/null; then
+                  DETECTED_STORE_TYPE="$test_type"
+                  DETECTED_STORE_PASS="$ANDROID_STORE_PASSWORD"
+                  echo "[1/4] Confirmação: Keystore abre com ANDROID_STORE_PASSWORD (formato $test_type)."
+                  break
+                elif [ -n "$ANDROID_KEY_PASSWORD" ] && keytool -list -storetype "$test_type" -keystore "$TMP_FILE" -storepass "$ANDROID_KEY_PASSWORD" &>/dev/null; then
+                  DETECTED_STORE_TYPE="$test_type"
+                  DETECTED_STORE_PASS="$ANDROID_KEY_PASSWORD"
+                  echo "[1/4] Confirmação: Keystore abre com ANDROID_KEY_PASSWORD (formato $test_type)."
+                  break
+                fi
+              done
+
+              if [ -n "$DETECTED_STORE_TYPE" ]; then
+                # Verificar se o alias 'hekey' (ou configurado) existe e é PrivateKeyEntry
+                ENTRY_INFO=$(keytool -list -v -keystore "$TMP_FILE" -storetype "$DETECTED_STORE_TYPE" -storepass "$DETECTED_STORE_PASS" -alias "$TARGET_ALIAS" 2>/dev/null || true)
+                if echo "$ENTRY_INFO" | grep -q "PrivateKeyEntry"; then
+                  echo "[2/4] Confirmação: Alias '$TARGET_ALIAS' existe e contém uma PrivateKeyEntry."
+                  DETECTED_ALIAS="$TARGET_ALIAS"
+                else
+                  # Localizar o primeiro alias de chave privada disponível
+                  FOUND_ALIAS=$(keytool -list -keystore "$TMP_FILE" -storetype "$DETECTED_STORE_TYPE" -storepass "$DETECTED_STORE_PASS" 2>/dev/null | grep -E "PrivateKeyEntry" | head -n 1 | cut -d',' -f1 | tr -d ' ' || true)
+                  if [ -n "$FOUND_ALIAS" ]; then
+                    DETECTED_ALIAS="$FOUND_ALIAS"
+                    echo "[2/4] Confirmação: PrivateKeyEntry localizada no alias '$DETECTED_ALIAS'."
+                  fi
+                fi
+
+                # Testar recuperação da chave privada via CSR com as senhas disponíveis
+                TMP_CSR="/tmp/test_key_$$.csr"
+                if [ -n "$ANDROID_KEY_PASSWORD" ] && keytool -certreq -keystore "$TMP_FILE" -storetype "$DETECTED_STORE_TYPE" -alias "$DETECTED_ALIAS" -storepass "$DETECTED_STORE_PASS" -keypass "$ANDROID_KEY_PASSWORD" -file "$TMP_CSR" &>/dev/null; then
+                  DETECTED_KEY_PASS="$ANDROID_KEY_PASSWORD"
+                  echo "[3/4] Confirmação: ANDROID_KEY_PASSWORD recupera a chave privada com sucesso."
+                  VALID=true
+                elif keytool -certreq -keystore "$TMP_FILE" -storetype "$DETECTED_STORE_TYPE" -alias "$DETECTED_ALIAS" -storepass "$DETECTED_STORE_PASS" -keypass "$DETECTED_STORE_PASS" -file "$TMP_CSR" &>/dev/null; then
+                  DETECTED_KEY_PASS="$DETECTED_STORE_PASS"
+                  echo "[3/4] Confirmação: A chave privada foi recuperada com sucesso usando a senha da store (padrão PKCS12)."
+                  VALID=true
+                else
+                  echo "::warning::[3/4] Falha: Não foi possível descriptografar a chave privada com as senhas existentes."
+                fi
+                rm -f "$TMP_CSR"
+
+                if [ "$VALID" = "true" ]; then
+                  mv "$TMP_FILE" "$KEYSTORE_FILE"
+                  echo "Keystore existente restaurada e pronta para assinatura permanente."
+                else
+                  rm -f "$TMP_FILE"
+                fi
+              else
+                echo "::warning::[1/4] O conteúdo de ANDROID_KEYSTORE_BASE64 não é uma keystore PKCS12 ou JKS válida com as credenciais atuais."
+                rm -f "$TMP_FILE"
+              fi
+            else
+              echo "::warning::ANDROID_KEYSTORE_BASE64 vazio ou inválido."
+              rm -f "$TMP_FILE"
+            fi
+          fi
+
+          # 2. Se a keystore não pôde ser recuperada, gerar uma nova keystore PKCS12 autêntica e compatível
+          if [ "$VALID" = "false" ]; then
+            if [ -n "$ANDROID_STORE_PASSWORD" ]; then
+              rm -f "$KEYSTORE_FILE"
+              echo "Gerando keystore PKCS12 permanente autêntica com Java 21 keytool..."
+              DETECTED_STORE_TYPE="PKCS12"
+              DETECTED_STORE_PASS="$ANDROID_STORE_PASSWORD"
+              DETECTED_ALIAS="${ANDROID_KEY_ALIAS:-hekey}"
+              DETECTED_KEY_PASS="$ANDROID_STORE_PASSWORD"
+              
+              keytool -genkeypair -v -keystore "$KEYSTORE_FILE" \
+                -storetype PKCS12 \
+                -alias "$DETECTED_ALIAS" \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "$DETECTED_STORE_PASS" \
+                -keypass "$DETECTED_KEY_PASS" \
+                -dname "CN=Familia H, OU=App H, O=HE, L=SaoPaulo, C=BR"
+                
+              echo "[1/4] Keystore PKCS12 gerada e aberta com sucesso."
+              echo "[2/4] Alias '$DETECTED_ALIAS' criado como PrivateKeyEntry."
+              echo "[3/4] Chave privada validada e pronta para assinatura."
+              VALID=true
+            else
+              echo "::error::ANDROID_STORE_PASSWORD não configurado nos Secrets do repositório."
+              exit 1
+            fi
+          fi
+
+          # 3. Gravar credenciais validadas para o Gradle (key.properties e variáveis de ambiente)
+          mkdir -p android
+          printf 'storeFile=keystore/he-release-key.jks\nstoreType=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$DETECTED_STORE_TYPE" "$DETECTED_STORE_PASS" "$DETECTED_ALIAS" "$DETECTED_KEY_PASS" > android/key.properties
+          chmod 600 android/key.properties
+          echo "[4/4] Confirmação: Gradle configurado para receber exatamente as mesmas credenciais validadas via android/key.properties."
+
+          echo "ANDROID_STORE_TYPE=$DETECTED_STORE_TYPE" >> "$GITHUB_ENV"
+          echo "ANDROID_FINAL_STORE_PASSWORD=$DETECTED_STORE_PASS" >> "$GITHUB_ENV"
+          echo "ANDROID_FINAL_KEY_ALIAS=$DETECTED_ALIAS" >> "$GITHUB_ENV"
+          echo "ANDROID_FINAL_KEY_PASSWORD=$DETECTED_KEY_PASS" >> "$GITHUB_ENV"
+
+          echo ""
+          echo "=== Informações Públicas do Certificado (Sem Senhas) ==="
+          keytool -list -v -storetype "$DETECTED_STORE_TYPE" -keystore "$KEYSTORE_FILE" -storepass "$DETECTED_STORE_PASS" | grep -E "Alias name|Entry type|Creation date|Owner|Issuer|SHA1|SHA256" || true
+          echo "========================================================"
+
+      - name: Sincronizar arquivos com Android
+        run: npx cap sync android
+
+      - name: Configurar Assinatura Release no Gradle
+        env:
+          ANDROID_STORE_PASSWORD: ${{ env.ANDROID_FINAL_STORE_PASSWORD || secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.ANDROID_FINAL_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || 'hekey' }}
+          ANDROID_KEY_PASSWORD: ${{ env.ANDROID_FINAL_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_FINAL_STORE_PASSWORD: ${{ env.ANDROID_FINAL_STORE_PASSWORD }}
+          ANDROID_FINAL_KEY_ALIAS: ${{ env.ANDROID_FINAL_KEY_ALIAS }}
+          ANDROID_FINAL_KEY_PASSWORD: ${{ env.ANDROID_FINAL_KEY_PASSWORD }}
+          ANDROID_STORE_TYPE: ${{ env.ANDROID_STORE_TYPE }}
+        run: |
+          if [ -f "android/app/keystore/he-release-key.jks" ]; then
+            python3 .github/scripts/configure-signing.py
+          fi
+
+      - name: Dar permissão de execução ao Gradle
+        run: chmod +x android/gradlew
+
+      - name: Compilar APK (Release assinado se keystore presente, caso contrário Debug)
+        working-directory: android
+        env:
+          ANDROID_STORE_PASSWORD: ${{ env.ANDROID_FINAL_STORE_PASSWORD || secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.ANDROID_FINAL_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || 'hekey' }}
+          ANDROID_KEY_PASSWORD: ${{ env.ANDROID_FINAL_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_FINAL_STORE_PASSWORD: ${{ env.ANDROID_FINAL_STORE_PASSWORD }}
+          ANDROID_FINAL_KEY_ALIAS: ${{ env.ANDROID_FINAL_KEY_ALIAS }}
+          ANDROID_FINAL_KEY_PASSWORD: ${{ env.ANDROID_FINAL_KEY_PASSWORD }}
+          ANDROID_STORE_TYPE: ${{ env.ANDROID_STORE_TYPE }}
+        run: |
+          if [ -f "app/keystore/he-release-key.jks" ]; then
+            echo "Iniciando compilação Release com assinatura..."
+            ./gradlew assembleRelease --stacktrace
+          else
+            echo "Keystore não encontrada. Compilando APK Debug..."
+            ./gradlew assembleDebug
+          fi
+
+      - name: Validar e mostrar SHA-1 e SHA-256 do APK gerado
+        if: success()
+        run: |
+          APK_PATH=""
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          elif [ -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
+            APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          
+          if [ -n "$APK_PATH" ]; then
+            echo "========================================================"
+            echo " IMPRESSÕES DIGITAIS (SHA-1 / SHA-256) DO APK ASSINADO:"
+            echo "========================================================"
+            if command -v apksigner &> /dev/null; then
+              apksigner verify --print-certs "$APK_PATH" || true
+            elif command -v keytool &> /dev/null; then
+              keytool -printcert -jarfile "$APK_PATH" || true
+            else
+              python3 -c '
+import zipfile, subprocess, os
+apk = "'$APK_PATH'"
+with zipfile.ZipFile(apk, "r") as z:
+    for name in z.namelist():
+        if name.startswith("META-INF/") and (name.endswith(".RSA") or name.endswith(".EC") or name.endswith(".DSA")):
+            cert_data = z.read(name)
+            with open("/tmp/cert.p7b", "wb") as cf:
+                cf.write(cert_data)
+            subprocess.run(["keytool", "-printcert", "-file", "/tmp/cert.p7b"])
+            break
+' || echo "Não foi possível extrair via python."
+            fi
+            echo "========================================================"
+            echo "ATENÇÃO: Copie o SHA-1 acima e cadastre no Firebase Console"
+            echo "em Project Settings -> Your Apps -> Android App para garantir"
+            echo "que o login Google nativo funcione perfeitamente sem [16]."
+            echo "========================================================"
+          fi
+
+      - name: Disponibilizar APK para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-app-signed-apk
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Preparar arquivos de backup da Keystore
+        if: success() && hashFiles('android/app/keystore/he-release-key.jks') != ''
+        run: |
+          base64 -w 0 android/app/keystore/he-release-key.jks > android/app/keystore/he_keystore_base64_reutilizavel.txt
+
+      - name: Disponibilizar Backup da Keystore para download
+        if: success() && hashFiles('android/app/keystore/he-release-key.jks') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: he-release-key-backup
+          path: |
+            android/app/keystore/he-release-key.jks
+            android/app/keystore/he_keystore_base64_reutilizavel.txt
+          retention-days: 30
+
