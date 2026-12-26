@@ -23,6 +23,7 @@ const config = {
     FirebaseAuthentication: {
       skipNativeAuth: true,
       providers: ['google.com'],
+      serverClientId: '918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com',
     },
   },
 };
