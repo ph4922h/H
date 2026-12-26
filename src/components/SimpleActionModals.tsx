@@ -11,7 +11,17 @@ import {
   Send,
   Trash2,
   VideoOff,
+  Volume2,
+  XCircle,
 } from 'lucide-react';
+import { formatDurationSeconds } from '../lib/connectionState';
+import {
+  MAX_MESSAGE_LENGTH,
+  describeRtcPhaseLabel,
+  resolveOutgoingMessageStatusLabel,
+  type MediaCallDirection,
+  type PeerConnPhase,
+} from '../lib/rtcHelpers';
 import {
   formatFirestoreTimestamp,
   type DeviceNotificationDoc,
@@ -71,6 +81,8 @@ interface ScreenModalBodyProps {
   myUid: string | null;
   screenSignal: SignalDoc | null;
   remoteScreenStream: MediaStream | null;
+  screenConnPhase: PeerConnPhase;
+  hasTurnServer: boolean;
   screenError: string | null;
   onRequestScreen: () => Promise<void>;
   onStartLocalScreen: () => Promise<void>;
@@ -83,6 +95,8 @@ export function ScreenModalBody({
   myUid,
   screenSignal,
   remoteScreenStream,
+  screenConnPhase,
+  hasTurnServer,
   screenError,
   onRequestScreen,
   onStartLocalScreen,
@@ -95,17 +109,29 @@ export function ScreenModalBody({
   const isConnecting = isWaiting || isConnectingStream;
   const isActive = Boolean(remoteScreenStream);
   const isRejected = screenSignal?.status === 'rejected';
+  const showTurnWarning = screenConnPhase === 'failed' && !hasTurnServer;
 
   return (
     <div className="space-y-4">
       <div className="rounded-xl bg-[#0D1017] border border-white/[0.06] py-8 px-4 text-center space-y-2">
         {isConnecting ? (
-          <div className="inline-flex items-center justify-center gap-2 text-sm text-[#E2E6EF]">
-            <span>Conectando</span>
-            <Loader2
-              className="w-4 h-4 animate-spin text-[#5C94FF]"
-              aria-hidden="true"
-            />
+          <div className="space-y-2">
+            <div className="inline-flex items-center justify-center gap-2 text-sm text-[#E2E6EF]">
+              <span>
+                {isWaiting
+                  ? 'Aguardando autorização no aparelho E…'
+                  : describeRtcPhaseLabel(screenConnPhase)}
+              </span>
+              <Loader2
+                className="w-4 h-4 animate-spin text-[#5C94FF]"
+                aria-hidden="true"
+              />
+            </div>
+            <p className="text-[11px] text-[#7C879C]">
+              {isWaiting
+                ? 'O app E precisa confirmar o pedido e aceitar o aviso do Android.'
+                : 'Recebendo sinal de vídeo da tela de E…'}
+            </p>
           </div>
         ) : (
           <>
@@ -116,7 +142,7 @@ export function ScreenModalBody({
                 : isRejected
                   ? 'Transmissão recusada no aparelho E.'
                   : isPaired
-                    ? 'Pronto para ver a tela do aparelho E.'
+                    ? 'Solicita transmissão de tela ao aparelho E.'
                     : 'Conecte o aparelho E usando o código abaixo.'}
             </p>
           </>
@@ -127,12 +153,18 @@ export function ScreenModalBody({
         <p className="text-xs text-amber-300 leading-relaxed">{screenError}</p>
       ) : null}
 
+      {showTurnWarning ? (
+        <p className="text-[11px] text-[#9AA5B8] leading-relaxed">
+          Sem servidor TURN configurado, redes 4G/5G com CGNAT podem bloquear a conexão direta P2P.
+        </p>
+      ) : null}
+
       <div className="flex flex-col gap-2.5">
         {isActive || isConnecting ? (
           <button
             type="button"
             onClick={() => void onStopScreen()}
-            className="w-full min-h-[46px] rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full min-h-[48px] rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <MonitorOff className="w-4 h-4" aria-hidden="true" />
             <span>Encerrar transmissão</span>
@@ -142,31 +174,22 @@ export function ScreenModalBody({
             type="button"
             disabled={!isPaired}
             onClick={() => void onStartLocalScreen()}
-            className="w-full min-h-[46px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             Compartilhar minha tela
-          </button>
-        ) : isRejected ? (
-          <button
-            type="button"
-            disabled={!isPaired}
-            onClick={() => void onRequestScreen()}
-            className="w-full min-h-[46px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-          >
-            Tentar novamente
           </button>
         ) : (
           <button
             type="button"
             disabled={!isPaired}
             onClick={() => void onRequestScreen()}
-            className="w-full min-h-[46px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            Ver tela
+            {isRejected ? 'Tentar novamente' : 'Pedir tela do aparelho E'}
           </button>
         )}
         <p className="text-[11px] text-[#7C879C] text-center">
-          O Android sempre pede confirmação visível antes de transmitir a tela.
+          O Android exige confirmação visível no aparelho E a cada sessão de tela.
         </p>
       </div>
     </div>
@@ -180,10 +203,16 @@ interface MediaModalBodyProps {
   callSignal: SignalDoc | null;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  connPhase: PeerConnPhase;
+  callDurationSec: number;
+  hasTurnServer: boolean;
   micMuted: boolean;
   cameraMuted: boolean;
   callError: string | null;
-  onStartCall: (type: 'audio_call' | 'video_call') => Promise<void>;
+  onStartCall: (
+    type: 'audio_call' | 'video_call',
+    direction: MediaCallDirection,
+  ) => Promise<void>;
   onEndCall: () => Promise<void>;
   onToggleMic: () => void;
   onToggleCamera: () => void;
@@ -196,6 +225,9 @@ export function MediaModalBody({
   callSignal,
   localStream,
   remoteStream,
+  connPhase,
+  callDurationSec,
+  hasTurnServer,
   micMuted,
   cameraMuted,
   callError,
@@ -205,34 +237,69 @@ export function MediaModalBody({
   onToggleCamera,
 }: MediaModalBodyProps) {
   const remoteRef = useRef<HTMLAudioElement | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const isVideo = mode === 'camera';
 
   useEffect(() => {
-    if (!isVideo && remoteRef.current) {
-      remoteRef.current.srcObject = remoteStream;
+    const el = remoteRef.current;
+    if (isVideo || !el) return;
+    el.srcObject = remoteStream;
+    if (remoteStream && remoteStream.getAudioTracks().length > 0) {
+      void el.play().then(
+        () => setAudioBlocked(false),
+        () => setAudioBlocked(true),
+      );
+    } else {
+      setAudioBlocked(false);
     }
   }, [isVideo, remoteStream]);
 
+  const handleUnlockAudio = () => {
+    const el = remoteRef.current;
+    if (!el) return;
+    void el.play().then(
+      () => setAudioBlocked(false),
+      () => setAudioBlocked(true),
+    );
+  };
+
   const isCalling =
     callSignal?.status === 'ringing' && callSignal.fromUid === myUid;
-  const isConnectingVideo =
-    isVideo &&
+  const isRejected = callSignal?.status === 'rejected';
+  const isMatchingActiveType = isVideo
+    ? callSignal?.type === 'video_call'
+    : callSignal?.type === 'audio_call';
+  const isConnectingRemote =
+    isMatchingActiveType &&
     callSignal?.status === 'accepted' &&
-    callSignal?.type === 'video_call' &&
-    !remoteStream;
+    connPhase !== 'connected' &&
+    connPhase !== 'failed';
   const isInCall =
-    callSignal?.status === 'accepted' || Boolean(localStream || remoteStream);
+    (callSignal?.status === 'accepted' && isMatchingActiveType) ||
+    Boolean(localStream || remoteStream);
+  const showTurnWarning = connPhase === 'failed' && !hasTurnServer;
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl bg-[#0D1017] border border-white/[0.06] py-8 px-4 text-center space-y-2">
-        {isCalling || isConnectingVideo ? (
-          <div className="inline-flex items-center justify-center gap-2 text-sm text-[#E2E6EF]">
-            <span>Conectando</span>
-            <Loader2
-              className="w-4 h-4 animate-spin text-[#5C94FF]"
-              aria-hidden="true"
-            />
+      <div className="rounded-xl bg-[#0D1017] border border-white/[0.06] py-7 px-4 text-center space-y-2.5">
+        {isCalling || isConnectingRemote ? (
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center justify-center gap-2 text-sm text-[#E2E6EF]">
+              <span>
+                {isCalling
+                  ? 'Aguardando aceite em E…'
+                  : describeRtcPhaseLabel(connPhase)}
+              </span>
+              <Loader2
+                className="w-4 h-4 animate-spin text-[#5C94FF]"
+                aria-hidden="true"
+              />
+            </div>
+            <p className="text-[11px] text-[#7C879C]">
+              {isVideo
+                ? 'O app E precisa permitir câmera visivelmente antes do envio.'
+                : 'O app E precisa permitir microfone visivelmente antes do envio.'}
+            </p>
           </div>
         ) : (
           <>
@@ -243,19 +310,33 @@ export function MediaModalBody({
             )}
             <p className="text-sm text-[#C5CDDC]">
               {isInCall
-                ? isVideo
-                  ? 'Câmera ativa.'
-                  : 'Microfone ativo.'
-                : isPaired
-                  ? isVideo
-                    ? 'Abre a câmera usando as permissões ativas no aparelho E.'
-                    : 'Abre o microfone usando as permissões ativas no aparelho E.'
-                  : 'Conecte o aparelho E usando o código abaixo.'}
+                ? connPhase === 'connected'
+                  ? `${isVideo ? 'Câmera' : 'Microfone'} conectado · ${formatDurationSeconds(callDurationSec)}`
+                  : describeRtcPhaseLabel(connPhase)
+                : isRejected
+                  ? 'Pedido recusado no aparelho E.'
+                  : isPaired
+                    ? isVideo
+                      ? 'Escolha como conectar à câmera do aparelho E.'
+                      : 'Escolha como conectar ao microfone do aparelho E.'
+                    : 'Conecte o aparelho E usando o código abaixo.'}
             </p>
           </>
         )}
+
         {!isVideo && remoteStream ? (
-          <audio ref={remoteRef} autoPlay className="hidden" />
+          <audio ref={remoteRef} autoPlay playsInline className="hidden" />
+        ) : null}
+
+        {!isVideo && audioBlocked ? (
+          <button
+            type="button"
+            onClick={handleUnlockAudio}
+            className="min-h-[44px] px-4 rounded-xl bg-[#5C94FF] text-[#070A10] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Volume2 className="w-4 h-4" aria-hidden="true" />
+            <span>Ativar som</span>
+          </button>
         ) : null}
       </div>
 
@@ -263,48 +344,84 @@ export function MediaModalBody({
         <p className="text-xs text-amber-300 leading-relaxed">{callError}</p>
       ) : null}
 
+      {showTurnWarning ? (
+        <p className="text-[11px] text-[#9AA5B8] leading-relaxed">
+          Sem servidor TURN configurado, redes 4G/5G com CGNAT podem bloquear o áudio/vídeo direto.
+        </p>
+      ) : null}
+
       {isInCall || isCalling ? (
         <div className="flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            disabled={!localStream}
-            onClick={onToggleMic}
-            className="min-h-[44px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {micMuted ? <MicOff className="w-4 h-4 text-amber-300" /> : <Mic className="w-4 h-4" />}
-            <span>{micMuted ? 'Ativar' : 'Silenciar'}</span>
-          </button>
-
-          {isVideo ? (
+          {localStream ? (
             <button
               type="button"
-              disabled={!localStream}
-              onClick={onToggleCamera}
-              className="min-h-[44px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              onClick={onToggleMic}
+              className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
             >
-              {cameraMuted ? <VideoOff className="w-4 h-4 text-amber-300" /> : <Camera className="w-4 h-4" />}
-              <span>{cameraMuted ? 'Ligar' : 'Desligar'}</span>
+              {micMuted ? (
+                <MicOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
+              ) : (
+                <Mic className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>{micMuted ? 'Ativar mic' : 'Silenciar'}</span>
+            </button>
+          ) : null}
+
+          {isVideo && localStream?.getVideoTracks().length ? (
+            <button
+              type="button"
+              onClick={onToggleCamera}
+              className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
+            >
+              {cameraMuted ? (
+                <VideoOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
+              ) : (
+                <Camera className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>{cameraMuted ? 'Ligar câm.' : 'Desligar câm.'}</span>
             </button>
           ) : null}
 
           <button
             type="button"
             onClick={() => void onEndCall()}
-            className="min-h-[44px] px-4 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+            className="min-h-[48px] px-5 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
           >
-            <PhoneOff className="w-4 h-4" />
+            <PhoneOff className="w-4 h-4" aria-hidden="true" />
             <span>Encerrar</span>
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          disabled={!isPaired}
-          onClick={() => void onStartCall(isVideo ? 'video_call' : 'audio_call')}
-          className="w-full min-h-[46px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-        >
-          {isVideo ? 'Abrir câmera' : 'Abrir microfone'}
-        </button>
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={!isPaired}
+            onClick={() =>
+              void onStartCall(isVideo ? 'video_call' : 'audio_call', 'recvonly')
+            }
+            className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isVideo ? 'Ver câmera de E' : 'Ouvir microfone de E'}
+          </button>
+
+          <button
+            type="button"
+            disabled={!isPaired}
+            onClick={() =>
+              void onStartCall(isVideo ? 'video_call' : 'audio_call', 'sendrecv')
+            }
+            className="w-full min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-[#E2E6EF] text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isVideo
+              ? 'Chamada de vídeo (duas vias)'
+              : 'Conversar por voz (duas vias)'}
+          </button>
+
+          <p className="text-[11px] text-[#7C879C] text-center">
+            No modo só receber, este aparelho H não liga sua própria{' '}
+            {isVideo ? 'câmera nem microfone' : 'captura de microfone'}.
+          </p>
+        </div>
       )}
     </div>
   );
@@ -312,28 +429,67 @@ export function MediaModalBody({
 
 interface MessageModalBodyProps {
   isPaired: boolean;
+  myUid: string | null;
+  messageSignal: SignalDoc | null;
   lastSentMessage: string | null;
   onSendMessage: (text: string) => Promise<void>;
+  onCancelPendingMessage: () => Promise<void>;
 }
 
 export function MessageModalBody({
   isPaired,
+  myUid,
+  messageSignal,
   lastSentMessage,
   onSendMessage,
+  onCancelPendingMessage,
 }: MessageModalBodyProps) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const isMySignal =
+    Boolean(myUid) && messageSignal?.fromUid === myUid && Boolean(messageSignal.messageText);
+  const shownText = isMySignal ? messageSignal!.messageText! : lastSentMessage;
+  const statusInfo = isMySignal
+    ? resolveOutgoingMessageStatusLabel(messageSignal!.status)
+    : null;
+  const canCancel = isMySignal && messageSignal?.status === 'ringing';
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const cleaned = text.trim();
     if (!cleaned || !isPaired) return;
     setSending(true);
+    setSendError(null);
     try {
       await onSendMessage(cleaned);
       setText('');
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível enviar a mensagem agora.',
+      );
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    setCanceling(true);
+    setSendError(null);
+    try {
+      await onCancelPendingMessage();
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível cancelar a mensagem.',
+      );
+    } finally {
+      setCanceling(false);
     }
   };
 
@@ -341,38 +497,75 @@ export function MessageModalBody({
     <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
       <p className="text-xs text-[#9AA5B8] leading-relaxed">
         {isPaired
-          ? 'A mensagem aparecerá em destaque bem no meio da tela do celular E até ser confirmada com OK.'
+          ? 'A mensagem é enviada pelo Firestore e exibida em destaque na tela do celular E até confirmação com OK (requer suporte no app E).'
           : 'Pareie o celular E primeiro para enviar mensagens na tela.'}
       </p>
 
       <textarea
         rows={3}
-        maxLength={280}
+        maxLength={MAX_MESSAGE_LENGTH}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          if (sendError) setSendError(null);
+        }}
         placeholder="Digite a mensagem para aparecer no meio da tela…"
         disabled={!isPaired || sending}
         className="w-full rounded-xl bg-[#0D1017] border border-white/[0.12] px-3.5 py-3 text-sm text-[#F2F4F8] placeholder:text-[#667188] focus:border-[#5C94FF] focus:outline-none resize-none disabled:opacity-50"
       />
 
+      {sendError ? (
+        <p className="text-xs text-amber-300 leading-relaxed">{sendError}</p>
+      ) : null}
+
       <div className="flex items-center justify-between gap-3">
         <span className="font-mono tabular-nums text-[11px] text-[#7C879C]">
-          {text.length}/280
+          {text.length}/{MAX_MESSAGE_LENGTH}
         </span>
         <button
           type="submit"
           disabled={!isPaired || !text.trim() || sending}
-          className="min-h-[44px] px-5 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="min-h-[48px] px-5 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Send className="w-4 h-4" aria-hidden="true" />
           <span>{sending ? 'Enviando…' : 'Enviar'}</span>
         </button>
       </div>
 
-      {lastSentMessage ? (
-        <p className="text-xs text-[#7AA8FF] pt-2 border-t border-white/[0.06]">
-          Última enviada: “{lastSentMessage}”
-        </p>
+      {shownText ? (
+        <div className="pt-3 border-t border-white/[0.06] space-y-2">
+          <p className="text-xs text-[#E2E6EF] break-words">
+            Última enviada: “{shownText}”
+          </p>
+          <div className="flex items-center justify-between gap-2">
+            {statusInfo ? (
+              <span
+                className={`text-[11px] ${
+                  statusInfo.tone === 'confirmed'
+                    ? 'text-emerald-300'
+                    : statusInfo.tone === 'rejected'
+                      ? 'text-rose-300'
+                      : 'text-[#7AA8FF]'
+                }`}
+              >
+                {statusInfo.label}
+              </span>
+            ) : (
+              <span />
+            )}
+            {canCancel ? (
+              <button
+                type="button"
+                disabled={canceling}
+                onClick={() => void handleCancel()}
+                className="min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium text-[#9AA5B8] hover:text-[#F2F4F8] hover:bg-white/[0.06] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{canceling ? 'Cancelando…' : 'Cancelar'}</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </form>
   );
@@ -399,7 +592,7 @@ export function NotificationsModalBody({
           </p>
           <p className="text-xs text-[#8D98AD] leading-relaxed">
             {isPaired
-              ? 'As notificações aparecerão aqui quando o app E estiver com a permissão Acesso a notificações ativada no Android.'
+              ? 'As notificações aparecerão aqui quando o app E encaminhar notificações autorizadas no Android.'
               : 'Conecte o aplicativo E com o código de pareamento para receber as notificações autorizadas.'}
           </p>
         </div>
@@ -440,9 +633,9 @@ export function NotificationsModalBody({
             type="button"
             onClick={() => void onDelete(item.id)}
             aria-label="Remover notificação"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-[#F2F4F8] hover:bg-white/[0.06] shrink-0 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-[#F2F4F8] hover:bg-white/[0.06] shrink-0 cursor-pointer"
           >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
           </button>
         </article>
       ))}

@@ -6,6 +6,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -18,6 +19,11 @@ import {
   handleFirestoreError,
   reportFirestoreError,
 } from '../lib/firebase';
+import {
+  buildRtcConfiguration,
+  validateCandidatePayload,
+  validateSignalPayload,
+} from '../lib/rtcHelpers';
 
 export type SignalChannel = 'call' | 'screen' | 'message';
 export type SignalType = 'audio_call' | 'video_call' | 'screen_share' | 'screen_message';
@@ -36,19 +42,14 @@ export interface SignalDoc {
 
 /**
  * Servidores STUN públicos gratuitos do Google para negociação WebRTC direta P2P.
- * Para redes móveis 4G/5G muito restritivas (CGNAT), adicione um TURN gratuito
- * (ex.: Cloudflare Realtime TURN ou Metered Open Relay) nesta lista.
+ * Para redes móveis 4G/5G restritivas (CGNAT), configure as variáveis opcionais:
+ * VITE_TURN_URL, VITE_TURN_USERNAME e VITE_TURN_CREDENTIAL (via Secrets/env).
  */
-export const DEFAULT_RTC_CONFIGURATION: RTCConfiguration = {
-  iceServers: [
-    {
-      urls: [
-        'stun:stun.l.google.com:19302',
-        'stun:stun1.l.google.com:19302',
-      ],
-    },
-  ],
-};
+export const DEFAULT_RTC_CONFIGURATION: RTCConfiguration = buildRtcConfiguration({
+  turnUrl: import.meta.env.VITE_TURN_URL as string | undefined,
+  turnUsername: import.meta.env.VITE_TURN_USERNAME as string | undefined,
+  turnCredential: import.meta.env.VITE_TURN_CREDENTIAL as string | undefined,
+});
 
 export function subscribeSignal(
   roomCode: string,
@@ -75,16 +76,21 @@ export function subscribeSignal(
 
 export async function clearCandidates(
   roomCode: string,
-  channel: SignalChannel,
+  channel: Extract<SignalChannel, 'call' | 'screen'>,
+  maxBatches = 5,
 ): Promise<void> {
   const path = `rooms/${roomCode}/signals/${channel}/candidates`;
   try {
-    const q = query(
-      collection(db, 'rooms', roomCode, 'signals', channel, 'candidates'),
-      limit(100),
-    );
-    const snap = await getDocs(q);
-    await Promise.all(snap.docs.map((item) => deleteDoc(item.ref)));
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const q = query(
+        collection(db, 'rooms', roomCode, 'signals', channel, 'candidates'),
+        limit(100),
+      );
+      const snap = await getDocs(q);
+      if (snap.empty) break;
+      await Promise.allSettled(snap.docs.map((item) => deleteDoc(item.ref)));
+      if (snap.size < 100) break;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -96,13 +102,25 @@ export async function writeSignal(
   payload: Omit<SignalDoc, 'updatedAt'>,
 ): Promise<void> {
   const path = `rooms/${roomCode}/signals/${channel}`;
+  const trimmedMessage =
+    typeof payload.messageText === 'string' ? payload.messageText.trim() : null;
+
+  const check = validateSignalPayload({
+    messageText: trimmedMessage,
+    offerSdp: payload.offerSdp ?? null,
+    answerSdp: payload.answerSdp ?? null,
+  });
+  if (!check.ok) {
+    throw new Error(check.reason);
+  }
+
   try {
     await setDoc(doc(db, 'rooms', roomCode, 'signals', channel), {
       type: payload.type,
       status: payload.status,
       fromUid: payload.fromUid,
       toUid: payload.toUid,
-      messageText: payload.messageText ? payload.messageText.slice(0, 280) : null,
+      messageText: trimmedMessage || null,
       offerSdp: payload.offerSdp ?? null,
       answerSdp: payload.answerSdp ?? null,
       updatedAt: serverTimestamp(),
@@ -114,18 +132,28 @@ export async function writeSignal(
 
 export async function addIceCandidate(
   roomCode: string,
-  channel: SignalChannel,
+  channel: Extract<SignalChannel, 'call' | 'screen'>,
   fromUid: string,
   candidate: RTCIceCandidate,
 ): Promise<void> {
   const path = `rooms/${roomCode}/signals/${channel}/candidates`;
+  const check = validateCandidatePayload({
+    candidate: candidate.candidate,
+    sdpMid: candidate.sdpMid,
+    sdpMLineIndex: candidate.sdpMLineIndex,
+  });
+  if (!check.ok) {
+    // Candidato vazio (end-of-candidates) ou fora do limite não é gravado no Firestore
+    return;
+  }
+
   try {
     await addDoc(
       collection(db, 'rooms', roomCode, 'signals', channel, 'candidates'),
       {
         fromUid,
-        candidate: candidate.candidate.slice(0, 2048),
-        sdpMid: candidate.sdpMid ? candidate.sdpMid.slice(0, 64) : null,
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid ?? null,
         sdpMLineIndex:
           typeof candidate.sdpMLineIndex === 'number'
             ? candidate.sdpMLineIndex
@@ -140,14 +168,16 @@ export async function addIceCandidate(
 
 export function subscribeRemoteCandidates(
   roomCode: string,
-  channel: SignalChannel,
+  channel: Extract<SignalChannel, 'call' | 'screen'>,
   myUid: string,
   onCandidate: (candidate: RTCIceCandidateInit) => void,
   onError?: (error: unknown) => void,
 ): Unsubscribe {
   const path = `rooms/${roomCode}/signals/${channel}/candidates`;
+  // Índice automático de campo único (createdAt asc) — compatível com firestore.rules sem índice composto.
   const q = query(
     collection(db, 'rooms', roomCode, 'signals', channel, 'candidates'),
+    orderBy('createdAt', 'asc'),
     limit(100),
   );
   return onSnapshot(
@@ -161,7 +191,7 @@ export function subscribeRemoteCandidates(
           sdpMid?: string | null;
           sdpMLineIndex?: number | null;
         };
-        if (data.fromUid === myUid) return;
+        if (data.fromUid === myUid || !data.candidate) return;
         onCandidate({
           candidate: data.candidate,
           sdpMid: data.sdpMid ?? undefined,

@@ -315,6 +315,9 @@ jobs:
       - name: Sincronizar arquivos com Android
         run: npx cap sync android
 
+      - name: Garantir permissões necessárias no AndroidManifest.xml (H)
+        run: python3 .github/scripts/configure-android-permissions.py
+
       - name: Configurar Assinatura Release no Gradle
         env:
           ANDROID_STORE_PASSWORD: ${{ env.ANDROID_FINAL_STORE_PASSWORD || secrets.ANDROID_STORE_PASSWORD }}

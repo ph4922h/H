@@ -1,0 +1,343 @@
+import type { SignalChannel, SignalDoc, SignalStatus } from '../services/webrtcService';
+
+export const MAX_MESSAGE_LENGTH = 280;
+export const MAX_SDP_LENGTH = 16000;
+export const MAX_CANDIDATE_LENGTH = 2048;
+export const MAX_SDP_MID_LENGTH = 64;
+export const MEDIA_REQUEST_TIMEOUT_MS = 45_000;
+
+export type DeviceControlPayload =
+  | { type: 'torch'; enabled: boolean }
+  | { type: 'switch_camera' };
+
+export type DeviceControlAckPayload =
+  | { type: 'torch_state'; enabled: boolean }
+  | { type: 'camera_facing'; facing: 'front' | 'back' }
+  | { type: 'control_error'; code: string };
+
+export type PeerConnPhase =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'failed'
+  | 'closed';
+
+export type DataChannelStatus = 'closed' | 'connecting' | 'open';
+
+export type MediaCallDirection = 'recvonly' | 'sendrecv';
+
+export interface RtcEnvConfig {
+  turnUrl?: string;
+  turnUsername?: string;
+  turnCredential?: string;
+}
+
+const DEFAULT_STUN_URLS = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+];
+
+export function buildRtcConfiguration(env?: RtcEnvConfig): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
+    {
+      urls: DEFAULT_STUN_URLS,
+    },
+  ];
+
+  const turnUrl = env?.turnUrl?.trim();
+  if (turnUrl) {
+    const server: RTCIceServer = { urls: turnUrl.split(',').map((u) => u.trim()).filter(Boolean) };
+    if (env?.turnUsername?.trim()) {
+      server.username = env.turnUsername.trim();
+    }
+    if (env?.turnCredential?.trim()) {
+      server.credential = env.turnCredential.trim();
+    }
+    if (Array.isArray(server.urls) ? server.urls.length > 0 : Boolean(server.urls)) {
+      iceServers.push(server);
+    }
+  }
+
+  return {
+    iceServers,
+    iceCandidatePoolSize: 4,
+  };
+}
+
+export function hasTurnServerConfigured(config: RTCConfiguration): boolean {
+  const servers = config.iceServers ?? [];
+  return servers.some((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    return urls.some((u) => /^turns?:/i.test(u.trim()));
+  });
+}
+
+/**
+ * Fila segura para ICE candidates remotos que chegam antes de setRemoteDescription().
+ * Evita descarte silencioso de candidatos em redes móveis e negociações rápidas.
+ */
+export class IceCandidateQueue {
+  private pending: RTCIceCandidateInit[] = [];
+  private seenKeys = new Set<string>();
+  private maxSize: number;
+
+  constructor(maxSize = 100) {
+    this.maxSize = maxSize;
+  }
+
+  private buildKey(candidate: RTCIceCandidateInit): string {
+    return `${candidate.sdpMid ?? ''}|${candidate.sdpMLineIndex ?? ''}|${candidate.candidate ?? ''}`;
+  }
+
+  enqueue(candidate: RTCIceCandidateInit): boolean {
+    if (!candidate.candidate || !candidate.candidate.trim()) return false;
+    const key = this.buildKey(candidate);
+    if (this.seenKeys.has(key)) return false;
+    if (this.pending.length >= this.maxSize) {
+      this.pending.shift();
+    }
+    this.seenKeys.add(key);
+    this.pending.push(candidate);
+    return true;
+  }
+
+  markSeen(candidate: RTCIceCandidateInit): boolean {
+    if (!candidate.candidate || !candidate.candidate.trim()) return false;
+    const key = this.buildKey(candidate);
+    if (this.seenKeys.has(key)) return false;
+    this.seenKeys.add(key);
+    return true;
+  }
+
+  drain(): RTCIceCandidateInit[] {
+    const batch = this.pending;
+    this.pending = [];
+    return batch;
+  }
+
+  size(): number {
+    return this.pending.length;
+  }
+
+  clear(): void {
+    this.pending = [];
+    this.seenKeys.clear();
+  }
+}
+
+export async function addOrQueueIceCandidate(
+  pc: RTCPeerConnection,
+  queue: IceCandidateQueue,
+  candidate: RTCIceCandidateInit,
+): Promise<'added' | 'queued' | 'duplicate' | 'error'> {
+  if (!pc.remoteDescription) {
+    return queue.enqueue(candidate) ? 'queued' : 'duplicate';
+  }
+  if (!queue.markSeen(candidate)) {
+    return 'duplicate';
+  }
+  try {
+    await pc.addIceCandidate(candidate);
+    return 'added';
+  } catch {
+    return 'error';
+  }
+}
+
+export async function flushIceCandidateQueue(
+  pc: RTCPeerConnection,
+  queue: IceCandidateQueue,
+): Promise<number> {
+  if (!pc.remoteDescription) return 0;
+  const batch = queue.drain();
+  let added = 0;
+  for (const candidate of batch) {
+    try {
+      await pc.addIceCandidate(candidate);
+      added += 1;
+    } catch {
+      // Ignora candidato incompatível após renegociação/encerramento
+    }
+  }
+  return added;
+}
+
+export function validateSignalPayload(
+  payload: Pick<SignalDoc, 'messageText' | 'offerSdp' | 'answerSdp'>,
+): { ok: true } | { ok: false; reason: string } {
+  if (payload.messageText && payload.messageText.length > MAX_MESSAGE_LENGTH) {
+    return {
+      ok: false,
+      reason: `Mensagem excede o limite de ${MAX_MESSAGE_LENGTH} caracteres.`,
+    };
+  }
+  if (payload.offerSdp && payload.offerSdp.length > MAX_SDP_LENGTH) {
+    return {
+      ok: false,
+      reason: 'A oferta WebRTC (SDP) excedeu o limite permitido pelo Firestore (16 KB).',
+    };
+  }
+  if (payload.answerSdp && payload.answerSdp.length > MAX_SDP_LENGTH) {
+    return {
+      ok: false,
+      reason: 'A resposta WebRTC (SDP) excedeu o limite permitido pelo Firestore (16 KB).',
+    };
+  }
+  return { ok: true };
+}
+
+export function validateCandidatePayload(candidate: {
+  candidate?: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+}): { ok: true } | { ok: false; reason: string } {
+  if (!candidate.candidate || candidate.candidate.length === 0) {
+    return { ok: false, reason: 'ICE candidate vazio.' };
+  }
+  if (candidate.candidate.length > MAX_CANDIDATE_LENGTH) {
+    return { ok: false, reason: 'ICE candidate excede 2048 caracteres.' };
+  }
+  if (candidate.sdpMid && candidate.sdpMid.length > MAX_SDP_MID_LENGTH) {
+    return { ok: false, reason: 'sdpMid excede 64 caracteres.' };
+  }
+  if (
+    typeof candidate.sdpMLineIndex === 'number' &&
+    (candidate.sdpMLineIndex < 0 || candidate.sdpMLineIndex > 10)
+  ) {
+    return { ok: false, reason: 'sdpMLineIndex fora do intervalo permitido (0–10).' };
+  }
+  return { ok: true };
+}
+
+/**
+ * Decide se este aparelho deve aplicar answerSdp para o canal informado.
+ * Corrige o bug anterior em screen_share onde fromUid/toUid estavam invertidos:
+ * quem enviou o offerSdp (fromUid) é sempre quem deve aplicar o answerSdp.
+ */
+export function shouldApplyAnswerSdp(params: {
+  channel: Extract<SignalChannel, 'call' | 'screen'>;
+  signal: SignalDoc | null;
+  myUid: string | null;
+  hasRemoteDescription: boolean;
+}): boolean {
+  const { signal, myUid, hasRemoteDescription } = params;
+  if (!signal || !myUid || hasRemoteDescription) return false;
+  return (
+    signal.status === 'accepted' &&
+    signal.fromUid === myUid &&
+    Boolean(signal.answerSdp)
+  );
+}
+
+/**
+ * Decide se este aparelho (normalmente H) deve criar answerSdp para uma oferta de tela
+ * iniciada e autorizada por E (fromUid: E, toUid: H, status: 'accepted', offerSdp preenchido).
+ */
+export function shouldAnswerIncomingScreenOffer(params: {
+  signal: SignalDoc | null;
+  myUid: string | null;
+  hasPeerConnection: boolean;
+}): boolean {
+  const { signal, myUid, hasPeerConnection } = params;
+  if (!signal || !myUid || hasPeerConnection) return false;
+  return (
+    signal.type === 'screen_share' &&
+    signal.status === 'accepted' &&
+    signal.toUid === myUid &&
+    Boolean(signal.offerSdp) &&
+    !signal.answerSdp
+  );
+}
+
+export function describeRtcState(
+  connectionState?: RTCPeerConnectionState | string,
+  iceConnectionState?: RTCIceConnectionState | string,
+): PeerConnPhase {
+  if (connectionState === 'connected' || iceConnectionState === 'connected' || iceConnectionState === 'completed') {
+    return 'connected';
+  }
+  if (connectionState === 'failed' || iceConnectionState === 'failed') {
+    return 'failed';
+  }
+  if (connectionState === 'closed' || iceConnectionState === 'closed') {
+    return 'closed';
+  }
+  if (connectionState === 'disconnected' || iceConnectionState === 'disconnected') {
+    return 'reconnecting';
+  }
+  if (connectionState === 'connecting' || iceConnectionState === 'checking' || iceConnectionState === 'new') {
+    return 'connecting';
+  }
+  return 'idle';
+}
+
+export function describeRtcPhaseLabel(phase: PeerConnPhase): string {
+  switch (phase) {
+    case 'connecting':
+      return 'Negociando conexão direta…';
+    case 'connected':
+      return 'Conectado';
+    case 'reconnecting':
+      return 'Reconectando…';
+    case 'failed':
+      return 'Falha na conexão P2P';
+    case 'closed':
+      return 'Conexão encerrada';
+    case 'idle':
+    default:
+      return 'Inativo';
+  }
+}
+
+export function parseDeviceControlAck(raw: string): DeviceControlAckPayload | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed.type === 'torch_state' && typeof parsed.enabled === 'boolean') {
+      return { type: 'torch_state', enabled: parsed.enabled };
+    }
+    if (
+      parsed.type === 'camera_facing' &&
+      (parsed.facing === 'front' || parsed.facing === 'back')
+    ) {
+      return { type: 'camera_facing', facing: parsed.facing };
+    }
+    if (parsed.type === 'control_error' && typeof parsed.code === 'string') {
+      return { type: 'control_error', code: parsed.code.slice(0, 64) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveOutgoingMessageStatusLabel(
+  status: SignalStatus | null | undefined,
+): { label: string; tone: 'pending' | 'confirmed' | 'rejected' | 'neutral' } {
+  switch (status) {
+    case 'ringing':
+      return { label: 'Aguardando confirmação (OK) em E', tone: 'pending' };
+    case 'ended':
+      return { label: 'Confirmada / encerrada', tone: 'confirmed' };
+    case 'accepted':
+      return { label: 'Exibida no aparelho E', tone: 'confirmed' };
+    case 'rejected':
+      return { label: 'Recusada pelo aparelho E', tone: 'rejected' };
+    default:
+      return { label: 'Enviada ao Firestore', tone: 'neutral' };
+  }
+}
+
+export function resolveIncomingMessageSenderLabel(params: {
+  fromUid: string | null | undefined;
+  hostUid: string | null | undefined;
+  guestName?: string | null;
+  hostName?: string | null;
+}): string {
+  const { fromUid, hostUid, guestName, hostName } = params;
+  if (!fromUid) return 'Mensagem recebida';
+  if (hostUid && fromUid === hostUid) {
+    return `Mensagem de ${hostName?.trim() || 'H'}`;
+  }
+  return `Mensagem de ${guestName?.trim() || 'E'}`;
+}

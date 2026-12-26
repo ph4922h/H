@@ -2,7 +2,7 @@ import type { PrivacyResourceKey } from '../types/heProtocol';
 
 export interface AndroidPermissionSpec {
   id: string;
-  recurso: PrivacyResourceKey | 'bateria' | 'notificacao';
+  recurso: PrivacyResourceKey | 'bateria' | 'notificacao' | 'rede';
   titulo: string;
   permissaoAndroid: string;
   aplicativoAlvo: 'E' | 'H e E';
@@ -12,9 +12,20 @@ export interface AndroidPermissionSpec {
 
 /**
  * Mapeamento das permissões reais e proteções nativas do Android
- * que deverão ser respeitadas na integração entre H e E.
+ * para o sistema familiar H & E.
  */
 export const ANDROID_PERMISSION_SPECS: AndroidPermissionSpec[] = [
+  {
+    id: 'rede',
+    recurso: 'rede',
+    titulo: 'Rede e sinalização segura',
+    permissaoAndroid: 'INTERNET · ACCESS_NETWORK_STATE',
+    aplicativoAlvo: 'H e E',
+    comoFunciona:
+      'Permite login Google, vínculo no Firestore e negociação WebRTC entre H e E.',
+    protecaoSistema:
+      'Todo tráfego usa HTTPS/TLS e WebRTC criptografado (DTLS-SRTP) entre os dois aparelhos pareados.',
+  },
   {
     id: 'bateria',
     recurso: 'bateria',
@@ -22,9 +33,9 @@ export const ANDROID_PERMISSION_SPECS: AndroidPermissionSpec[] = [
     permissaoAndroid: 'Intent.ACTION_BATTERY_CHANGED (sem permissão sensível)',
     aplicativoAlvo: 'E',
     comoFunciona:
-      'O próprio aplicativo E lê a porcentagem e o estado de carregamento via BatteryManager e envia apenas enquanto o vínculo H & E estiver ativo.',
+      'O aplicativo E lê a porcentagem e o carregamento via BatteryManager e envia para state/telemetry enquanto o vínculo H & E estiver ativo.',
     protecaoSistema:
-      'Não acessa câmera, microfone ou arquivos. O usuário do celular E pode pausar o envio a qualquer momento.',
+      'Não acessa câmera, microfone ou arquivos. O envio pode ser interrompido a qualquer momento no aparelho E.',
   },
   {
     id: 'localizacao',
@@ -33,9 +44,9 @@ export const ANDROID_PERMISSION_SPECS: AndroidPermissionSpec[] = [
     permissaoAndroid: 'ACCESS_COARSE_LOCATION · ACCESS_FINE_LOCATION',
     aplicativoAlvo: 'E',
     comoFunciona:
-      'O compartilhamento depende da concessão explícita de localização no Android do celular E e só transmite coordenadas quando autorizado.',
+      'Depende de concessão explícita no Android do celular E e só transmite coordenadas quando autorizado.',
     protecaoSistema:
-      'O Android exibe o ícone nativo de localização na barra de status e permite revogar ou limitar para uso apenas com o app aberto.',
+      'O Android exibe o ícone nativo de localização e permite revogar a permissão a qualquer momento.',
   },
   {
     id: 'tela',
@@ -44,42 +55,42 @@ export const ANDROID_PERMISSION_SPECS: AndroidPermissionSpec[] = [
     permissaoAndroid: 'MediaProjectionManager · FOREGROUND_SERVICE_MEDIA_PROJECTION',
     aplicativoAlvo: 'E',
     comoFunciona:
-      'Quando H solicita a tela, E recebe um pedido e precisa confirmar manualmente no diálogo oficial do Android antes de transmitir.',
+      'Quando H solicita a tela, E exibe confirmação própria e depois o diálogo oficial do Android antes de cada sessão.',
     protecaoSistema:
-      'É impossível iniciar ocultamente: o sistema mostra alerta obrigatório, ícone de transmissão na barra superior e botão para interromper imediatamente.',
+      'O Android não permite reutilizar MediaProjection sem nova confirmação visível e mantém notificação ativa com botão para parar.',
   },
   {
     id: 'camera',
     recurso: 'camera',
     titulo: 'Câmera em chamadas de vídeo',
-    permissaoAndroid: 'android.permission.CAMERA',
+    permissaoAndroid: 'android.permission.CAMERA · FOREGROUND_SERVICE_CAMERA (em E)',
     aplicativoAlvo: 'H e E',
     comoFunciona:
-      'Ativada exclusivamente durante chamadas de vídeo aceitas por ambos os lados, com controles visíveis para desligar a câmera.',
+      'Em H, o modo "Ver câmera de E" não liga a câmera local; apenas "Chamada de vídeo (duas vias)" usa a câmera de H. Em E, a câmera só abre após aceite explícito.',
     protecaoSistema:
-      'O Android exibe o indicador verde de câmera no canto da tela e bloqueia captura sem consentimento ativo.',
+      'O Android exibe o indicador verde de câmera na barra superior e bloqueia captura oculta.',
   },
   {
     id: 'microfone',
     recurso: 'microfone',
     titulo: 'Microfone em chamadas',
-    permissaoAndroid: 'android.permission.RECORD_AUDIO',
+    permissaoAndroid: 'android.permission.RECORD_AUDIO · MODIFY_AUDIO_SETTINGS · FOREGROUND_SERVICE_MICROPHONE (em E)',
     aplicativoAlvo: 'H e E',
     comoFunciona:
-      'Utilizado somente durante chamadas de áudio ou vídeo autorizadas, com opção imediata de silenciar em cada aparelho.',
+      'Em H, "Ouvir microfone de E" recebe áudio sem ativar o microfone local. No modo duas vias, ambos usam microfone mediante consentimento.',
     protecaoSistema:
       'O Android mantém o indicador de microfone visível e encerra o acesso ao finalizar a chamada.',
   },
   {
     id: 'notificacao',
     recurso: 'notificacao',
-    titulo: 'Alertas de autorização e status',
-    permissaoAndroid: 'POST_NOTIFICATIONS',
+    titulo: 'Alertas visíveis e notificações',
+    permissaoAndroid: 'POST_NOTIFICATIONS (Android 13+)',
     aplicativoAlvo: 'H e E',
     comoFunciona:
-      'Mantém notificações claras sempre que um pedido de chamada, localização ou tela estiver em andamento ou for recusado.',
+      'Mantém notificações claras em H sobre avisos enviados por E e garante notificação persistente no E durante qualquer transmissão ativa.',
     protecaoSistema:
-      'Garante transparência contínua nos dois celulares, evitando qualquer ação silenciosa.',
+      'Garante transparência contínua nos dois celulares, evitando ações silenciosas.',
   },
 ];
 
@@ -95,28 +106,28 @@ export const FUTURE_INTEGRATION_LAYERS: FutureIntegrationLayer[] = [
     id: 'pareamento',
     titulo: 'Pareamento seguro entre H e E',
     responsabilidade:
-      'Troca de código temporário ou QR Code para vincular exclusivamente os dois celulares pessoais.',
-    statusAtual: 'Estrutura de tipos definida · aguardando backend',
+      'Vínculo privado via código temporário no Firestore para exatamente dois aparelhos (hostUid/guestUid).',
+    statusAtual: 'Pronto no H · E vincula sala mas ainda não observa desvinculação',
   },
   {
-    id: 'telemetria_basica',
-    titulo: 'Canal de bateria e localização',
+    id: 'mensagens',
+    titulo: 'Mensagens na tela',
     responsabilidade:
-      'Sincronização em tempo real do nível de bateria e das coordenadas autorizadas pelo aplicativo E.',
-    statusAtual: 'Contrato pronto · sem dados simulados',
+      'Envio e confirmação via rooms/{roomCode}/signals/message.',
+    statusAtual: 'Pronto no H · aguardando listener e UI de OK no E',
   },
   {
     id: 'webrtc',
-    titulo: 'Sinalização para áudio, vídeo e tela',
+    titulo: 'Sinalização WebRTC (áudio, vídeo e tela)',
     responsabilidade:
-      'Negociação WebRTC criptografada ponta a ponta para chamadas e compartilhamento de tela via MediaProjection.',
-    statusAtual: 'Aguardando integração com o app E',
+      'Negociação WebRTC criptografada via signals/call, signals/screen e subcoleção candidates.',
+    statusAtual: 'Pronto no H (com fila ICE e monitoramento de estado) · aguardando implementação WebRTC no E',
   },
   {
-    id: 'mapa_real',
-    titulo: 'Provedor de mapa real',
+    id: 'telemetria_basica',
+    titulo: 'Canal de bateria, Wi-Fi e localização',
     responsabilidade:
-      'Renderização do mapa somente quando o provedor e a localização autorizada do dispositivo E estiverem ativos.',
-    statusAtual: 'Contêiner pronto · aguardando coordenadas reais',
+      'Sincronização em tempo real enviada pelo dispositivo E em state/telemetry.',
+    statusAtual: 'Leitura pronta no H · aguardando envio pelo E',
   },
 ];
