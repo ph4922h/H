@@ -98,7 +98,7 @@ export async function signInWithGoogle(): Promise<User> {
   if (Capacitor.isNativePlatform()) {
     try {
       const result = await FirebaseAuthentication.signInWithGoogle({
-        skipNativeAuth: true,
+        skipNativeAuth: false,
       });
       const idToken = result.credential?.idToken;
       const accessToken = result.credential?.accessToken;

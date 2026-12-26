@@ -21,7 +21,7 @@ const config = {
   },
   plugins: {
     FirebaseAuthentication: {
-      skipNativeAuth: true,
+      skipNativeAuth: false,
       providers: ['google.com'],
       serverClientId: '918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com',
     },
