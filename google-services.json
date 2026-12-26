@@ -1,0 +1,100 @@
+{
+  "project_info": {
+    "project_number": "918170208405",
+    "project_id": "burnished-thinker-n4flp",
+    "storage_bucket": "burnished-thinker-n4flp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:918170208405:android:6861a156ad024b91edf39c",
+        "android_client_info": {
+          "package_name": "br.familia.e"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "918170208405-8ti53ns5knti6lkcrf9ujatj9bhsbuvl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.familia.e",
+            "certificate_hash": "4e829815eaa6886a21557a1ce31e1df404295ef1"
+          }
+        },
+        {
+          "client_id": "918170208405-ltg8c40ol7mj485lfmsd11bdd3uuvopf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.familia.e",
+            "certificate_hash": "e57ec7c7b197f95ce753a4c8fadd5c12731c7f64"
+          }
+        },
+        {
+          "client_id": "918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBAGTl_tUEdVYkGXdm_jJhT0qbkcRYgrig"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:918170208405:android:76f018aa3d487b58edf39c",
+        "android_client_info": {
+          "package_name": "br.familia.he"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "918170208405-k3408ce55s9eihdivqs8dsm8o4spbf4a.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.familia.he",
+            "certificate_hash": "5be579efca55f54cf621741df801480a18bb3e22"
+          }
+        },
+        {
+          "client_id": "918170208405-rffpfjkdsk2ov0kp84rc991iu9fhdg3j.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.familia.he",
+            "certificate_hash": "96423ec9e131a6f8fe77708449639b00e3ef0e5d"
+          }
+        },
+        {
+          "client_id": "918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBAGTl_tUEdVYkGXdm_jJhT0qbkcRYgrig"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
