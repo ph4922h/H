@@ -247,18 +247,7 @@ jobs:
             elif command -v keytool &> /dev/null; then
               keytool -printcert -jarfile "$APK_PATH" || true
             else
-              python3 -c '
-import zipfile, subprocess, os
-apk = "'$APK_PATH'"
-with zipfile.ZipFile(apk, "r") as z:
-    for name in z.namelist():
-        if name.startswith("META-INF/") and (name.endswith(".RSA") or name.endswith(".EC") or name.endswith(".DSA")):
-            cert_data = z.read(name)
-            with open("/tmp/cert.p7b", "wb") as cf:
-                cf.write(cert_data)
-            subprocess.run(["keytool", "-printcert", "-file", "/tmp/cert.p7b"])
-            break
-' || echo "Não foi possível extrair via python."
+              APK_PATH="$APK_PATH" python3 .github/scripts/print_apk_cert.py || echo "Não foi possível extrair via python."
             fi
             echo "========================================================"
             echo "ATENÇÃO: Copie o SHA-1 acima e cadastre no Firebase Console"
