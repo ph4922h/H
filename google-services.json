@@ -59,6 +59,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "918170208405-j1unrp4mnif7e7l8vc8pjue7ngdq2cq5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.familia.he",
+            "certificate_hash": "04badf19f713322429d7ba6d36a174e0049c5297"
+          }
+        },
+        {
           "client_id": "918170208405-k3408ce55s9eihdivqs8dsm8o4spbf4a.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
@@ -76,7 +84,7 @@
         },
         {
           "client_id": "918170208405-icqq925gkh8jin6ndotmo8n7ppcgu8ve.apps.googleusercontent.com",
-          "client_type": 3
+        "client_type": 3
         }
       ],
       "api_key": [
