@@ -18,14 +18,12 @@ import {
   MessageSquare,
   Mic,
   Monitor,
-  ShieldCheck,
   Unlink,
   Wifi,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullscreenScreenViewer } from './components/FullscreenScreenViewer';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
-import { PrivacyDrawer } from './components/PrivacyDrawer';
 import {
   MediaModalBody,
   MessageModalBody,
@@ -73,14 +71,12 @@ import {
 
 export default function App() {
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
-  const [privacyOpen, setPrivacyOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmUnpair, setConfirmUnpair] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [isLocalOnline, setIsLocalOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onOnline = () => setIsLocalOnline(true);
@@ -97,24 +93,6 @@ export default function App() {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
-    };
-    window.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      window.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [menuOpen]);
 
   const notificationsOpen = activeModal === 'notifications';
 
@@ -137,6 +115,7 @@ export default function App() {
 
   const [authBusy, setAuthBusy] = useState(false);
   const [unpairBusy, setUnpairBusy] = useState(false);
+  const [signOutBusy, setSignOutBusy] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -188,6 +167,7 @@ export default function App() {
         setNotifications([]);
         setLastSentMessage(null);
         setConfirmUnpair(false);
+        setConfirmSignOut(false);
         setAuthReady(true);
         return;
       }
@@ -398,8 +378,20 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (signOutBusy) return;
+    setSignOutBusy(true);
+    setPairingError(null);
     rtc.cleanupAllMedia();
-    await signOutUser();
+    try {
+      await signOutUser();
+      setConfirmSignOut(false);
+    } catch (error) {
+      setPairingError(
+        formatSafeFirebaseError(error, 'Não foi possível sair da conta agora.'),
+      );
+    } finally {
+      setSignOutBusy(false);
+    }
   };
 
   const handleUnpair = async () => {
@@ -561,103 +553,67 @@ export default function App() {
               : 'space-y-6'
           }`}
         >
-          {/* Topo compacto: marca H + bateria + Wi-Fi */}
-          <header className="flex items-center justify-between gap-3 shrink-0">
-            <div ref={menuRef} className="relative flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
-                aria-expanded={menuOpen}
-                aria-haspopup="menu"
-                aria-label="Abrir opções do aplicativo H"
-                className="min-h-[48px] min-w-[48px] flex items-center justify-start rounded-xl focus-visible:outline-2 focus-visible:outline-[#5C94FF] cursor-pointer group"
-              >
-                <span className="w-9 h-9 rounded-xl bg-[#141821] group-hover:bg-[#1A202C] border border-white/[0.1] group-hover:border-white/[0.18] flex items-center justify-center text-base font-bold text-[#F2F4F8] transition-colors">
-                  H
+          {/* Topo compacto: notificações à esquerda + bateria + nome completo do Wi-Fi */}
+          <header className="flex items-center justify-between gap-3 shrink-0 w-full">
+            <button
+              type="button"
+              onClick={() =>
+                setActiveModal((prev) =>
+                  prev === 'notifications' ? null : 'notifications',
+                )
+              }
+              aria-pressed={notificationsOpen}
+              aria-label={
+                notificationsOpen
+                  ? 'Fechar notificações do dispositivo E'
+                  : notifications.length > 0
+                    ? `Ver ${notifications.length} notificações do dispositivo E`
+                    : 'Ver notificações do dispositivo E'
+              }
+              title="Notificações de E"
+              className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
+                notificationsOpen
+                  ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
+                  : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
+              }`}
+            >
+              <Bell
+                className={`w-4 h-4 ${
+                  notificationsOpen || notifications.length > 0
+                    ? 'text-[#5C94FF]'
+                    : 'text-[#A6B0C2]'
+                }`}
+                aria-hidden="true"
+              />
+              {notifications.length > 0 ? (
+                <span className="font-mono tabular-nums text-[11px] text-[#7AA8FF]">
+                  {notifications.length}
                 </span>
-              </button>
-
-              {menuOpen ? (
-                <div
-                  role="menu"
-                  className="absolute top-full left-0 mt-1 w-56 rounded-xl bg-[#141821] border border-white/[0.12] p-1.5 shadow-xl z-40"
-                >
-                  {notifPermission === 'default' ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        void handleRequestNotifPermission();
-                      }}
-                      className="w-full min-h-[44px] px-3 py-2 rounded-lg text-left text-xs font-medium text-[#E2E6EF] hover:bg-white/[0.06] flex items-center gap-2.5 transition-colors cursor-pointer"
-                    >
-                      <Bell
-                        className="w-4 h-4 text-[#5C94FF] shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>Ativar notificações</span>
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setPrivacyOpen(true);
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg text-left text-xs font-medium text-[#E2E6EF] hover:bg-white/[0.06] flex items-center gap-2.5 transition-colors cursor-pointer"
-                  >
-                    <ShieldCheck
-                      className="w-4 h-4 text-[#5C94FF] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Privacidade e permissões</span>
-                  </button>
-                </div>
               ) : null}
-            </div>
+            </button>
 
             <div
-              aria-label="Notificações, bateria e Wi-Fi do dispositivo conectado"
-              className="flex items-center gap-2.5 text-xs text-[#C5CDDC] min-w-0"
+              aria-label="Bateria e Wi-Fi do dispositivo conectado"
+              className="flex items-center justify-end gap-3 text-xs text-[#C5CDDC] min-w-0 flex-1 overflow-hidden"
             >
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveModal((prev) =>
-                    prev === 'notifications' ? null : 'notifications',
-                  )
+              <span
+                className="inline-flex items-center gap-1 min-w-0 justify-end"
+                title={
+                  wifiName
+                    ? `Wi-Fi conectado: ${wifiName}`
+                    : 'Nome do Wi-Fi aguardando aparelho E (Android nativo)'
                 }
-                aria-pressed={notificationsOpen}
-                aria-label={
-                  notificationsOpen
-                    ? 'Fechar notificações do dispositivo E'
-                    : notifications.length > 0
-                      ? `Ver ${notifications.length} notificações do dispositivo E`
-                      : 'Ver notificações do dispositivo E'
-                }
-                title="Notificações de E"
-                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
-                  notificationsOpen
-                    ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
-                    : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
-                }`}
               >
-                <Bell
-                  className={`w-3.5 h-3.5 ${
-                    notificationsOpen || notifications.length > 0
-                      ? 'text-[#5C94FF]'
-                      : 'text-[#A6B0C2]'
+                <Wifi
+                  className={`w-4 h-4 shrink-0 ${
+                    wifiName ? 'text-[#5C94FF]' : 'text-[#7C879C]'
                   }`}
                   aria-hidden="true"
                 />
-                {notifications.length > 0 ? (
-                  <span className="font-mono tabular-nums text-[11px] text-[#7AA8FF]">
-                    {notifications.length}
-                  </span>
-                ) : null}
-              </button>
+                <span className="min-w-0 text-[#9AA5B8] [overflow-wrap:anywhere] text-right leading-tight">
+                  {wifiName ?? '—'}
+                </span>
+              </span>
 
               <span
                 className="inline-flex items-center gap-1 font-mono tabular-nums whitespace-nowrap shrink-0"
@@ -679,25 +635,6 @@ export default function App() {
                   />
                 )}
                 <span>{batteryPercent !== null ? `${batteryPercent}%` : '--%'}</span>
-              </span>
-
-              <span
-                className="inline-flex items-center gap-1 min-w-0 max-w-[110px]"
-                title={
-                  wifiName
-                    ? `Wi-Fi conectado: ${wifiName}`
-                    : 'Nome do Wi-Fi aguardando aparelho E (Android nativo)'
-                }
-              >
-                <Wifi
-                  className={`w-4 h-4 shrink-0 ${
-                    wifiName ? 'text-[#5C94FF]' : 'text-[#7C879C]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate text-[#9AA5B8]">
-                  {wifiName ?? '—'}
-                </span>
               </span>
             </div>
           </header>
@@ -903,60 +840,63 @@ export default function App() {
                   </button>
                 ) : (
                   <div className="rounded-2xl bg-[#11141B] border border-white/[0.08] p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        {isPaired ? (
-                          <p className="text-[11px] text-[#7C879C] mb-0.5 truncate">
+                    <div className="space-y-1.5 min-w-0">
+                      {isPaired ? (
+                        <div
+                          className="flex items-center gap-2 min-w-0"
+                          title={presence.detail}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              presence.status === 'sinal_recente'
+                                ? 'bg-emerald-400'
+                                : presence.status === 'offline_local'
+                                  ? 'bg-rose-400'
+                                  : presence.status === 'aguardando_app_e' ||
+                                      presence.status === 'sem_sinal_recente'
+                                    ? 'bg-amber-300'
+                                    : 'bg-[#5C94FF]/70'
+                            }`}
+                            aria-label={presence.label}
+                          />
+                          <p className="text-xs text-[#9AA5B8] truncate">
                             {role === 'E'
                               ? 'Conectado como E'
                               : `Vinculado a ${room?.guestName?.trim() || 'E'}`}
                           </p>
-                        ) : null}
-                        <p className="font-mono text-2xl font-medium tracking-[0.14em] text-[#F2F4F8]">
+                        </div>
+                      ) : null}
+
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <p className="font-mono text-2xl font-medium tracking-[0.14em] text-[#F2F4F8] break-all">
                           {roomCode ?? '—'}
                         </p>
+
+                        {roomCode ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCode()}
+                            aria-label={
+                              copiedCode
+                                ? 'Código de pareamento copiado'
+                                : 'Copiar código de pareamento'
+                            }
+                            title={copiedCode ? 'Copiado' : 'Copiar'}
+                            className="min-h-[48px] min-w-[48px] -my-2 inline-flex items-center justify-center shrink-0 cursor-pointer group"
+                          >
+                            <span className="w-9 h-9 rounded-xl bg-[#171B24] group-hover:bg-[#1D222E] border border-white/[0.1] text-[#C5CDDC] inline-flex items-center justify-center transition-colors">
+                              {copiedCode ? (
+                                <Check
+                                  className="w-4 h-4 text-[#5C94FF]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Copy className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </span>
+                          </button>
+                        ) : null}
                       </div>
-
-                      {roomCode ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyCode()}
-                          aria-label="Copiar código de pareamento"
-                          className="min-h-[44px] px-3.5 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#C5CDDC] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                        >
-                          {copiedCode ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-[#5C94FF]" />
-                              <span>Copiado</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copiar</span>
-                            </>
-                          )}
-                        </button>
-                      ) : null}
-                    </div>
-
-                    <div
-                      className="flex items-center gap-2 text-[11px] text-[#9AA5B8]"
-                      title={presence.detail}
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          presence.status === 'sinal_recente'
-                            ? 'bg-emerald-400'
-                            : presence.status === 'offline_local'
-                              ? 'bg-rose-400'
-                              : presence.status === 'aguardando_app_e' ||
-                                  presence.status === 'sem_sinal_recente'
-                                ? 'bg-amber-300'
-                                : 'bg-[#5C94FF]/70'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{presence.label}</span>
                     </div>
 
                     <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-white/[0.06] text-xs">
@@ -983,7 +923,10 @@ export default function App() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmUnpair(true)}
+                            onClick={() => {
+                              setConfirmUnpair(true);
+                              setConfirmSignOut(false);
+                            }}
                             className="min-h-[36px] inline-flex items-center gap-1.5 text-[#9AA5B8] hover:text-[#F2F4F8] cursor-pointer"
                           >
                             <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -996,14 +939,38 @@ export default function App() {
                         </span>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => void handleSignOut()}
-                        className="min-h-[36px] inline-flex items-center gap-1.5 text-[#7C879C] hover:text-[#F2F4F8] cursor-pointer"
-                      >
-                        <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Sair</span>
-                      </button>
+                      {confirmSignOut ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={signOutBusy}
+                            onClick={() => void handleSignOut()}
+                            className="min-h-[36px] px-2.5 rounded-lg bg-rose-500/90 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {signOutBusy ? 'Saindo…' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={signOutBusy}
+                            onClick={() => setConfirmSignOut(false)}
+                            className="min-h-[36px] px-2 rounded-lg text-[#9AA5B8] hover:text-[#F2F4F8] text-[11px] cursor-pointer"
+                          >
+                            Voltar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmSignOut(true);
+                            setConfirmUnpair(false);
+                          }}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 text-[#7C879C] hover:text-[#F2F4F8] cursor-pointer"
+                        >
+                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Sair</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1162,10 +1129,6 @@ export default function App() {
         </div>
       ) : null}
 
-      <PrivacyDrawer
-        open={privacyOpen}
-        onClose={() => setPrivacyOpen(false)}
-      />
       <OfflineBanner />
     </ErrorBoundary>
   );

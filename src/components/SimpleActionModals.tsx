@@ -5,7 +5,6 @@ import {
   Loader2,
   Mic,
   MicOff,
-  Monitor,
   MonitorOff,
   PhoneOff,
   Send,
@@ -102,53 +101,66 @@ export function ScreenModalBody({
   onStartLocalScreen,
   onStopScreen,
 }: ScreenModalBodyProps) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const submitTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setIsSubmitting(false);
+    if (submitTimerRef.current !== null) {
+      window.clearTimeout(submitTimerRef.current);
+      submitTimerRef.current = null;
+    }
+  }, [screenSignal?.status, screenError]);
+
+  useEffect(() => {
+    return () => {
+      if (submitTimerRef.current !== null) {
+        window.clearTimeout(submitTimerRef.current);
+      }
+    };
+  }, []);
+
   const isWaiting =
     screenSignal?.status === 'ringing' && screenSignal.fromUid === myUid;
   const isConnectingStream =
-    screenSignal?.status === 'accepted' && !remoteScreenStream;
-  const isConnecting = isWaiting || isConnectingStream;
+    screenSignal?.status === 'accepted' &&
+    !remoteScreenStream &&
+    screenConnPhase !== 'failed';
+  const isProcessing = isSubmitting || isWaiting || isConnectingStream;
   const isActive = Boolean(remoteScreenStream);
-  const isRejected = screenSignal?.status === 'rejected';
   const showTurnWarning = screenConnPhase === 'failed' && !hasTurnServer;
+
+  const scheduleSubmitRelease = () => {
+    if (submitTimerRef.current !== null) {
+      window.clearTimeout(submitTimerRef.current);
+    }
+    submitTimerRef.current = window.setTimeout(() => {
+      setIsSubmitting(false);
+      submitTimerRef.current = null;
+    }, 600);
+  };
+
+  const handleRequestClick = async () => {
+    setIsSubmitting(true);
+    try {
+      await onRequestScreen();
+    } finally {
+      scheduleSubmitRelease();
+    }
+  };
+
+  const handleLocalStartClick = async () => {
+    setIsSubmitting(true);
+    try {
+      await onStartLocalScreen();
+    } finally {
+      scheduleSubmitRelease();
+    }
+  };
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl bg-[#0D1017] border border-white/[0.06] py-8 px-4 text-center space-y-2">
-        {isConnecting ? (
-          <div className="space-y-2">
-            <div className="inline-flex items-center justify-center gap-2 text-sm text-[#E2E6EF]">
-              <span>
-                {isWaiting
-                  ? 'Aguardando autorização no aparelho E…'
-                  : describeRtcPhaseLabel(screenConnPhase)}
-              </span>
-              <Loader2
-                className="w-4 h-4 animate-spin text-[#5C94FF]"
-                aria-hidden="true"
-              />
-            </div>
-            <p className="text-[11px] text-[#7C879C]">
-              {isWaiting
-                ? 'O app E precisa confirmar o pedido e aceitar o aviso do Android.'
-                : 'Recebendo sinal de vídeo da tela de E…'}
-            </p>
-          </div>
-        ) : (
-          <>
-            <Monitor className="w-6 h-6 text-[#7C879C] mx-auto" aria-hidden="true" />
-            <p className="text-sm text-[#C5CDDC]">
-              {isActive
-                ? 'Transmissão em andamento.'
-                : isRejected
-                  ? 'Transmissão recusada no aparelho E.'
-                  : isPaired
-                    ? 'Solicita transmissão de tela ao aparelho E.'
-                    : 'Conecte o aparelho E usando o código abaixo.'}
-            </p>
-          </>
-        )}
-      </div>
-
       {screenError ? (
         <p className="text-xs text-amber-300 leading-relaxed">{screenError}</p>
       ) : null}
@@ -159,8 +171,23 @@ export function ScreenModalBody({
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-2.5">
-        {isActive || isConnecting ? (
+      {isProcessing ? (
+        <div className="py-3 flex items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => void onStopScreen()}
+            className="flex-1 min-h-[48px] rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <MonitorOff className="w-4 h-4" aria-hidden="true" />
+            <span>Encerrar transmissão</span>
+          </button>
+          <Loader2
+            className="w-5 h-5 animate-spin text-[#5C94FF] shrink-0"
+            aria-label="Processando solicitação"
+          />
+        </div>
+      ) : isActive ? (
+        <div className="py-3">
           <button
             type="button"
             onClick={() => void onStopScreen()}
@@ -169,29 +196,30 @@ export function ScreenModalBody({
             <MonitorOff className="w-4 h-4" aria-hidden="true" />
             <span>Encerrar transmissão</span>
           </button>
-        ) : role === 'E' ? (
+        </div>
+      ) : role === 'E' ? (
+        <div className="py-3">
           <button
             type="button"
             disabled={!isPaired}
-            onClick={() => void onStartLocalScreen()}
+            onClick={() => void handleLocalStartClick()}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             Compartilhar minha tela
           </button>
-        ) : (
+        </div>
+      ) : (
+        <div className="py-3">
           <button
             type="button"
             disabled={!isPaired}
-            onClick={() => void onRequestScreen()}
+            onClick={() => void handleRequestClick()}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            {isRejected ? 'Tentar novamente' : 'Pedir tela do aparelho E'}
+            Pedir tela do aparelho E
           </button>
-        )}
-        <p className="text-[11px] text-[#7C879C] text-center">
-          O Android exige confirmação visível no aparelho E a cada sessão de tela.
-        </p>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -238,7 +266,25 @@ export function MediaModalBody({
 }: MediaModalBodyProps) {
   const remoteRef = useRef<HTMLAudioElement | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitTimerRef = useRef<number | null>(null);
   const isVideo = mode === 'camera';
+
+  useEffect(() => {
+    setIsSubmitting(false);
+    if (submitTimerRef.current !== null) {
+      window.clearTimeout(submitTimerRef.current);
+      submitTimerRef.current = null;
+    }
+  }, [callSignal?.status, callError]);
+
+  useEffect(() => {
+    return () => {
+      if (submitTimerRef.current !== null) {
+        window.clearTimeout(submitTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const el = remoteRef.current;
@@ -265,7 +311,6 @@ export function MediaModalBody({
 
   const isCalling =
     callSignal?.status === 'ringing' && callSignal.fromUid === myUid;
-  const isRejected = callSignal?.status === 'rejected';
   const isMatchingActiveType = isVideo
     ? callSignal?.type === 'video_call'
     : callSignal?.type === 'audio_call';
@@ -274,71 +319,32 @@ export function MediaModalBody({
     callSignal?.status === 'accepted' &&
     connPhase !== 'connected' &&
     connPhase !== 'failed';
+  const isProcessing = isSubmitting || isCalling || isConnectingRemote;
   const isInCall =
     (callSignal?.status === 'accepted' && isMatchingActiveType) ||
     Boolean(localStream || remoteStream);
   const showTurnWarning = connPhase === 'failed' && !hasTurnServer;
 
+  const handleStartClick = async (direction: MediaCallDirection) => {
+    setIsSubmitting(true);
+    try {
+      await onStartCall(isVideo ? 'video_call' : 'audio_call', direction);
+    } finally {
+      if (submitTimerRef.current !== null) {
+        window.clearTimeout(submitTimerRef.current);
+      }
+      submitTimerRef.current = window.setTimeout(() => {
+        setIsSubmitting(false);
+        submitTimerRef.current = null;
+      }, 600);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="rounded-xl bg-[#0D1017] border border-white/[0.06] py-7 px-4 text-center space-y-2.5">
-        {isCalling || isConnectingRemote ? (
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center justify-center gap-2 text-sm text-[#E2E6EF]">
-              <span>
-                {isCalling
-                  ? 'Aguardando aceite em E…'
-                  : describeRtcPhaseLabel(connPhase)}
-              </span>
-              <Loader2
-                className="w-4 h-4 animate-spin text-[#5C94FF]"
-                aria-hidden="true"
-              />
-            </div>
-            <p className="text-[11px] text-[#7C879C]">
-              {isVideo
-                ? 'O app E precisa permitir câmera visivelmente antes do envio.'
-                : 'O app E precisa permitir microfone visivelmente antes do envio.'}
-            </p>
-          </div>
-        ) : (
-          <>
-            {isVideo ? (
-              <Camera className="w-6 h-6 text-[#7C879C] mx-auto" aria-hidden="true" />
-            ) : (
-              <Mic className="w-6 h-6 text-[#7C879C] mx-auto" aria-hidden="true" />
-            )}
-            <p className="text-sm text-[#C5CDDC]">
-              {isInCall
-                ? connPhase === 'connected'
-                  ? `${isVideo ? 'Câmera' : 'Microfone'} conectado · ${formatDurationSeconds(callDurationSec)}`
-                  : describeRtcPhaseLabel(connPhase)
-                : isRejected
-                  ? 'Pedido recusado no aparelho E.'
-                  : isPaired
-                    ? isVideo
-                      ? 'Escolha como conectar à câmera do aparelho E.'
-                      : 'Escolha como conectar ao microfone do aparelho E.'
-                    : 'Conecte o aparelho E usando o código abaixo.'}
-            </p>
-          </>
-        )}
-
-        {!isVideo && remoteStream ? (
-          <audio ref={remoteRef} autoPlay playsInline className="hidden" />
-        ) : null}
-
-        {!isVideo && audioBlocked ? (
-          <button
-            type="button"
-            onClick={handleUnlockAudio}
-            className="min-h-[44px] px-4 rounded-xl bg-[#5C94FF] text-[#070A10] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Volume2 className="w-4 h-4" aria-hidden="true" />
-            <span>Ativar som</span>
-          </button>
-        ) : null}
-      </div>
+      {!isVideo && remoteStream ? (
+        <audio ref={remoteRef} autoPlay playsInline className="hidden" />
+      ) : null}
 
       {callError ? (
         <p className="text-xs text-amber-300 leading-relaxed">{callError}</p>
@@ -350,55 +356,89 @@ export function MediaModalBody({
         </p>
       ) : null}
 
-      {isInCall || isCalling ? (
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
-          {localStream ? (
-            <button
-              type="button"
-              onClick={onToggleMic}
-              className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
-            >
-              {micMuted ? (
-                <MicOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              ) : (
-                <Mic className="w-4 h-4" aria-hidden="true" />
-              )}
-              <span>{micMuted ? 'Ativar mic' : 'Silenciar'}</span>
-            </button>
-          ) : null}
-
-          {isVideo && localStream?.getVideoTracks().length ? (
-            <button
-              type="button"
-              onClick={onToggleCamera}
-              className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
-            >
-              {cameraMuted ? (
-                <VideoOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              ) : (
-                <Camera className="w-4 h-4" aria-hidden="true" />
-              )}
-              <span>{cameraMuted ? 'Ligar câm.' : 'Desligar câm.'}</span>
-            </button>
-          ) : null}
-
+      {isProcessing ? (
+        <div className="py-3 flex items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => void onEndCall()}
-            className="min-h-[48px] px-5 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+            className="flex-1 min-h-[48px] rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <PhoneOff className="w-4 h-4" aria-hidden="true" />
             <span>Encerrar</span>
           </button>
+          <Loader2
+            className="w-5 h-5 animate-spin text-[#5C94FF] shrink-0"
+            aria-label="Processando solicitação"
+          />
+        </div>
+      ) : isInCall ? (
+        <div className="space-y-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#C5CDDC]">
+            <span>
+              {connPhase === 'connected'
+                ? `${isVideo ? 'Câmera' : 'Microfone'} conectado · ${formatDurationSeconds(callDurationSec)}`
+                : describeRtcPhaseLabel(connPhase)}
+            </span>
+
+            {!isVideo && audioBlocked ? (
+              <button
+                type="button"
+                onClick={handleUnlockAudio}
+                className="min-h-[40px] px-3 rounded-xl bg-[#5C94FF] text-[#070A10] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Ativar som</span>
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {localStream ? (
+              <button
+                type="button"
+                onClick={onToggleMic}
+                className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
+              >
+                {micMuted ? (
+                  <MicOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
+                ) : (
+                  <Mic className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>{micMuted ? 'Ativar mic' : 'Silenciar'}</span>
+              </button>
+            ) : null}
+
+            {isVideo && localStream?.getVideoTracks().length ? (
+              <button
+                type="button"
+                onClick={onToggleCamera}
+                className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
+              >
+                {cameraMuted ? (
+                  <VideoOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
+                ) : (
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>{cameraMuted ? 'Ligar câm.' : 'Desligar câm.'}</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => void onEndCall()}
+              className="flex-1 min-h-[48px] px-5 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <PhoneOff className="w-4 h-4" aria-hidden="true" />
+              <span>Encerrar</span>
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-2.5">
+        <div className="py-2 flex flex-col gap-3">
           <button
             type="button"
             disabled={!isPaired}
-            onClick={() =>
-              void onStartCall(isVideo ? 'video_call' : 'audio_call', 'recvonly')
-            }
+            onClick={() => void handleStartClick('recvonly')}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {isVideo ? 'Ver câmera de E' : 'Ouvir microfone de E'}
@@ -407,20 +447,13 @@ export function MediaModalBody({
           <button
             type="button"
             disabled={!isPaired}
-            onClick={() =>
-              void onStartCall(isVideo ? 'video_call' : 'audio_call', 'sendrecv')
-            }
+            onClick={() => void handleStartClick('sendrecv')}
             className="w-full min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-[#E2E6EF] text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {isVideo
               ? 'Chamada de vídeo (duas vias)'
               : 'Conversar por voz (duas vias)'}
           </button>
-
-          <p className="text-[11px] text-[#7C879C] text-center">
-            No modo só receber, este aparelho H não liga sua própria{' '}
-            {isVideo ? 'câmera nem microfone' : 'captura de microfone'}.
-          </p>
         </div>
       )}
     </div>
@@ -495,14 +528,8 @@ export function MessageModalBody({
 
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
-      <p className="text-xs text-[#9AA5B8] leading-relaxed">
-        {isPaired
-          ? 'A mensagem é enviada pelo Firestore e exibida em destaque na tela do celular E até confirmação com OK (requer suporte no app E).'
-          : 'Pareie o celular E primeiro para enviar mensagens na tela.'}
-      </p>
-
       <textarea
-        rows={3}
+        rows={5}
         maxLength={MAX_MESSAGE_LENGTH}
         value={text}
         onChange={(event) => {
@@ -511,7 +538,7 @@ export function MessageModalBody({
         }}
         placeholder="Digite a mensagem para aparecer no meio da tela…"
         disabled={!isPaired || sending}
-        className="w-full rounded-xl bg-[#0D1017] border border-white/[0.12] px-3.5 py-3 text-sm text-[#F2F4F8] placeholder:text-[#667188] focus:border-[#5C94FF] focus:outline-none resize-none disabled:opacity-50"
+        className="w-full min-h-[132px] rounded-xl bg-[#0D1017] border border-white/[0.12] px-3.5 py-3 text-sm text-[#F2F4F8] placeholder:text-[#667188] focus:border-[#5C94FF] focus:outline-none resize-none disabled:opacity-50"
       />
 
       {sendError ? (
