@@ -242,13 +242,7 @@ jobs:
             echo "========================================================"
             echo " IMPRESSÕES DIGITAIS (SHA-1 / SHA-256) DO APK ASSINADO:"
             echo "========================================================"
-            if command -v apksigner &> /dev/null; then
-              apksigner verify --print-certs "$APK_PATH" || true
-            elif command -v keytool &> /dev/null; then
-              keytool -printcert -jarfile "$APK_PATH" || true
-            else
-              APK_PATH="$APK_PATH" python3 .github/scripts/print_apk_cert.py || echo "Não foi possível extrair via python."
-            fi
+            APK_PATH="$APK_PATH" python3 .github/scripts/print_apk_cert.py
             echo "========================================================"
             echo "ATENÇÃO: Copie o SHA-1 acima e cadastre no Firebase Console"
             echo "em Project Settings -> Your Apps -> Android App para garantir"
