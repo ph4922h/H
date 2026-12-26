@@ -180,22 +180,66 @@ jobs:
             fi
           fi
 
-          # 4. Validar recuperação da chave privada com as senhas existentes
-          TMP_CSR="/tmp/test_key_$$.csr"
-          if [ -n "$ANDROID_KEY_PASSWORD" ] && keytool -certreq -keystore "$TMP_FILE" -storetype "$DETECTED_STORE_TYPE" -alias "$DETECTED_ALIAS" -storepass "$DETECTED_STORE_PASS" -keypass "$ANDROID_KEY_PASSWORD" -file "$TMP_CSR" &>/dev/null; then
-            DETECTED_KEY_PASS="$ANDROID_KEY_PASSWORD"
-            echo "[3/4] Confirmação: ANDROID_KEY_PASSWORD recupera a chave privada com sucesso."
-            VALID=true
-          elif keytool -certreq -keystore "$TMP_FILE" -storetype "$DETECTED_STORE_TYPE" -alias "$DETECTED_ALIAS" -storepass "$DETECTED_STORE_PASS" -keypass "$DETECTED_STORE_PASS" -file "$TMP_CSR" &>/dev/null; then
-            DETECTED_KEY_PASS="$DETECTED_STORE_PASS"
-            echo "[3/4] Confirmação: A chave privada foi recuperada com sucesso usando a senha da store (padrão PKCS12)."
-            VALID=true
+          # 4. Validar descriptografia real da chave privada usando Java KeyStore.getKey()
+          #    (Em PKCS12, keytool -certreq ignora -keypass diferente e gera falso positivo.)
+          VERIFY_JAVA="/tmp/VerifyKey_$$.java"
+          cat > "$VERIFY_JAVA" <<'JAVAEOF'
+          import java.io.FileInputStream;
+          import java.security.Key;
+          import java.security.KeyStore;
+
+          public class VerifyKey {
+              public static void main(String[] args) throws Exception {
+                  String ksPath = System.getenv("VK_PATH");
+                  String ksType = System.getenv("VK_TYPE");
+                  String storePass = System.getenv("VK_STORE_PASS");
+                  String alias = System.getenv("VK_ALIAS");
+                  String keyPass = System.getenv("VK_KEY_PASS");
+
+                  KeyStore ks = KeyStore.getInstance(ksType);
+                  try (FileInputStream fis = new FileInputStream(ksPath)) {
+                      ks.load(fis, storePass.toCharArray());
+                  }
+                  Key key = ks.getKey(alias, keyPass.toCharArray());
+                  if (key == null) {
+                      System.exit(2);
+                  }
+              }
+          }
+          JAVAEOF
+
+          if [ "$DETECTED_STORE_TYPE" = "PKCS12" ]; then
+            # Para PKCS12, usar sempre a senha da store como senha da chave privada (requisito do formato).
+            if VK_PATH="$TMP_FILE" VK_TYPE="$DETECTED_STORE_TYPE" VK_STORE_PASS="$DETECTED_STORE_PASS" VK_ALIAS="$DETECTED_ALIAS" VK_KEY_PASS="$DETECTED_STORE_PASS" java "$VERIFY_JAVA" >/dev/null 2>&1; then
+              DETECTED_KEY_PASS="$DETECTED_STORE_PASS"
+              echo "[3/4] Confirmação (Java KeyStore.getKey): chave privada PKCS12 descriptografada com sucesso usando a senha da store."
+              VALID=true
+            elif [ -n "$ANDROID_KEY_PASSWORD" ] && VK_PATH="$TMP_FILE" VK_TYPE="$DETECTED_STORE_TYPE" VK_STORE_PASS="$DETECTED_STORE_PASS" VK_ALIAS="$DETECTED_ALIAS" VK_KEY_PASS="$ANDROID_KEY_PASSWORD" java "$VERIFY_JAVA" >/dev/null 2>&1; then
+              DETECTED_KEY_PASS="$ANDROID_KEY_PASSWORD"
+              echo "[3/4] Confirmação (Java KeyStore.getKey): chave privada PKCS12 descriptografada com sucesso usando ANDROID_KEY_PASSWORD."
+              VALID=true
+            else
+              rm -f "$VERIFY_JAVA" "$TMP_FILE"
+              echo "::error::[3/4] Java KeyStore.getKey() falhou ao descriptografar a chave privada PKCS12 com as senhas configuradas."
+              exit 1
+            fi
           else
-            rm -f "$TMP_CSR" "$TMP_FILE"
-            echo "::error::[3/4] Não foi possível descriptografar a chave privada com as senhas configuradas."
-            exit 1
+            # Para JKS, tentar ANDROID_KEY_PASSWORD primeiro e depois a senha da store.
+            if [ -n "$ANDROID_KEY_PASSWORD" ] && VK_PATH="$TMP_FILE" VK_TYPE="$DETECTED_STORE_TYPE" VK_STORE_PASS="$DETECTED_STORE_PASS" VK_ALIAS="$DETECTED_ALIAS" VK_KEY_PASS="$ANDROID_KEY_PASSWORD" java "$VERIFY_JAVA" >/dev/null 2>&1; then
+              DETECTED_KEY_PASS="$ANDROID_KEY_PASSWORD"
+              echo "[3/4] Confirmação (Java KeyStore.getKey): chave privada JKS descriptografada com sucesso usando ANDROID_KEY_PASSWORD."
+              VALID=true
+            elif VK_PATH="$TMP_FILE" VK_TYPE="$DETECTED_STORE_TYPE" VK_STORE_PASS="$DETECTED_STORE_PASS" VK_ALIAS="$DETECTED_ALIAS" VK_KEY_PASS="$DETECTED_STORE_PASS" java "$VERIFY_JAVA" >/dev/null 2>&1; then
+              DETECTED_KEY_PASS="$DETECTED_STORE_PASS"
+              echo "[3/4] Confirmação (Java KeyStore.getKey): chave privada JKS descriptografada com sucesso usando a senha da store."
+              VALID=true
+            else
+              rm -f "$VERIFY_JAVA" "$TMP_FILE"
+              echo "::error::[3/4] Java KeyStore.getKey() falhou ao descriptografar a chave privada JKS com as senhas configuradas."
+              exit 1
+            fi
           fi
-          rm -f "$TMP_CSR"
+          rm -f "$VERIFY_JAVA"
 
           if [ "$VALID" != "true" ]; then
             rm -f "$TMP_FILE"
@@ -206,12 +250,46 @@ jobs:
           mv "$TMP_FILE" "$KEYSTORE_FILE"
           echo "Keystore existente restaurada e pronta para assinatura permanente."
 
-          # Gravar credenciais validadas para o Gradle (key.properties e variáveis de ambiente)
+          # Gravar android/key.properties com escaping seguro para Java Properties (UTF-8)
           mkdir -p android
-          printf 'storeFile=keystore/he-release-key.jks\nstoreType=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-            "$DETECTED_STORE_TYPE" "$DETECTED_STORE_PASS" "$DETECTED_ALIAS" "$DETECTED_KEY_PASS" > android/key.properties
+          KS_TYPE="$DETECTED_STORE_TYPE" \
+          KS_STORE_PASS="$DETECTED_STORE_PASS" \
+          KS_ALIAS="$DETECTED_ALIAS" \
+          KS_KEY_PASS="$DETECTED_KEY_PASS" \
+          python3 - <<'PYEOF'
+          import os
+
+          def escape_prop(val: str) -> str:
+              out = []
+              for i, ch in enumerate(val):
+                  if ch == "\\":
+                      out.append("\\\\")
+                  elif ch == "\n":
+                      out.append("\\n")
+                  elif ch == "\r":
+                      out.append("\\r")
+                  elif ch == "\t":
+                      out.append("\\t")
+                  elif ch in (":", "=", "#", "!"):
+                      out.append("\\" + ch)
+                  elif ch == " " and i == 0:
+                      out.append("\\ ")
+                  else:
+                      out.append(ch)
+              return "".join(out)
+
+          lines = [
+              "storeFile=keystore/he-release-key.jks",
+              f"storeType={escape_prop(os.environ['KS_TYPE'])}",
+              f"storePassword={escape_prop(os.environ['KS_STORE_PASS'])}",
+              f"keyAlias={escape_prop(os.environ['KS_ALIAS'])}",
+              f"keyPassword={escape_prop(os.environ['KS_KEY_PASS'])}",
+          ]
+          with open("android/key.properties", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+          PYEOF
           chmod 600 android/key.properties
-          echo "[4/4] Confirmação: Gradle configurado para receber exatamente as mesmas credenciais validadas via android/key.properties."
+          echo "[4/4] Confirmação: Gradle configurado para receber exatamente as mesmas credenciais validadas via variáveis de ambiente e android/key.properties (UTF-8/escaped)."
 
           echo "ANDROID_STORE_TYPE=$DETECTED_STORE_TYPE" >> "$GITHUB_ENV"
           echo "ANDROID_FINAL_STORE_PASSWORD=$DETECTED_STORE_PASS" >> "$GITHUB_ENV"

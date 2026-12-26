@@ -22,30 +22,24 @@ signing_block = """
             if (!keyPropertiesFile.exists()) {
                 keyPropertiesFile = rootProject.file("key.properties")
             }
+            def keyProps = new Properties()
             if (keyPropertiesFile.exists()) {
-                def keyProps = new Properties()
-                keyPropertiesFile.withInputStream { keyProps.load(it) }
-                def ksPath = keyProps.getProperty("storeFile", "keystore/he-release-key.jks")
-                def ks = file(ksPath)
-                if (!ks.exists()) {
-                    ks = rootProject.file("app/" + ksPath)
-                }
-                storeFile = ks
-                storeType = keyProps.getProperty("storeType", "PKCS12")
-                storePassword = keyProps.getProperty("storePassword")
-                keyAlias = keyProps.getProperty("keyAlias", "hekey")
-                keyPassword = keyProps.getProperty("keyPassword")
-            } else {
-                def ks = file("keystore/he-release-key.jks")
-                if (!ks.exists()) {
-                    ks = rootProject.file("app/keystore/he-release-key.jks")
-                }
-                storeFile = ks
-                storeType = System.getenv("ANDROID_STORE_TYPE") ?: "PKCS12"
-                storePassword = System.getenv("ANDROID_FINAL_STORE_PASSWORD") ?: System.getenv("ANDROID_STORE_PASSWORD")
-                keyAlias = System.getenv("ANDROID_FINAL_KEY_ALIAS") ?: System.getenv("ANDROID_KEY_ALIAS") ?: "hekey"
-                keyPassword = System.getenv("ANDROID_FINAL_KEY_PASSWORD") ?: System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_STORE_PASSWORD")
+                keyPropertiesFile.withReader("UTF-8") { keyProps.load(it) }
             }
+            def ksPath = keyProps.getProperty("storeFile", "keystore/he-release-key.jks")
+            def ks = file(ksPath)
+            if (!ks.exists()) {
+                ks = rootProject.file("app/" + ksPath)
+            }
+            def envStoreType = System.getenv("ANDROID_STORE_TYPE")
+            def envStorePass = System.getenv("ANDROID_FINAL_STORE_PASSWORD") ?: System.getenv("ANDROID_STORE_PASSWORD")
+            def envKeyAlias = System.getenv("ANDROID_FINAL_KEY_ALIAS") ?: System.getenv("ANDROID_KEY_ALIAS")
+            def envKeyPass = System.getenv("ANDROID_FINAL_KEY_PASSWORD") ?: System.getenv("ANDROID_KEY_PASSWORD")
+            storeFile = ks
+            storeType = (envStoreType != null && !envStoreType.isEmpty()) ? envStoreType : keyProps.getProperty("storeType", "PKCS12")
+            storePassword = (envStorePass != null && !envStorePass.isEmpty()) ? envStorePass : keyProps.getProperty("storePassword")
+            keyAlias = (envKeyAlias != null && !envKeyAlias.isEmpty()) ? envKeyAlias : keyProps.getProperty("keyAlias", "hekey")
+            keyPassword = (storeType == "PKCS12") ? storePassword : ((envKeyPass != null && !envKeyPass.isEmpty()) ? envKeyPass : keyProps.getProperty("keyPassword", storePassword))
         }
     }
 """
