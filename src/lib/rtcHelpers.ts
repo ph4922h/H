@@ -17,6 +17,7 @@ export type DeviceControlPayload =
 export type DeviceControlAckPayload =
   | { type: 'torch_state'; enabled: boolean }
   | { type: 'camera_facing'; facing: 'front' | 'back' }
+  | { type: 'device_lock_state'; locked: boolean; screenOn: boolean; updatedAtMs?: number }
   | { type: 'control_error'; code: string };
 
 export type PeerConnPhase =
@@ -305,6 +306,22 @@ export function parseDeviceControlAck(raw: string): DeviceControlAckPayload | nu
       (parsed.facing === 'front' || parsed.facing === 'back')
     ) {
       return { type: 'camera_facing', facing: parsed.facing };
+    }
+    if (
+      parsed.type === 'device_lock_state' &&
+      typeof parsed.locked === 'boolean' &&
+      typeof parsed.screenOn === 'boolean'
+    ) {
+      const updatedAtMs =
+        typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
+          ? parsed.updatedAtMs
+          : undefined;
+      return {
+        type: 'device_lock_state',
+        locked: parsed.locked,
+        screenOn: parsed.screenOn,
+        updatedAtMs,
+      };
     }
     if (parsed.type === 'control_error' && typeof parsed.code === 'string') {
       return { type: 'control_error', code: parsed.code.slice(0, 64) };

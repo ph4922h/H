@@ -13,6 +13,7 @@ import {
   Camera,
   Check,
   Copy,
+  Lock,
   LogIn,
   LogOut,
   MapPin,
@@ -20,6 +21,7 @@ import {
   Mic,
   Monitor,
   Settings,
+  Smartphone,
   Unlink,
   Wifi,
 } from 'lucide-react';
@@ -37,9 +39,12 @@ import {
 } from './components/SimpleActionModals';
 import { useHeRtcSession } from './hooks/useHeRtcSession';
 import {
+  canRequestRemoteMediaFromE,
   derivePeerPresence,
+  evaluateDeviceLockStatus,
   evaluateLocationStatus,
   hasNewerLocationReading,
+  type LiveDeviceLockReading,
 } from './lib/connectionState';
 import {
   auth,
@@ -168,6 +173,9 @@ export default function App() {
   const [locationRefreshFeedback, setLocationRefreshFeedback] = useState<string | null>(null);
   const locationFeedbackTimerRef = useRef<number | null>(null);
   const screenVideoAspectRef = useRef<{ width: number; height: number }>({ width: 9, height: 16 });
+  const cameraVideoAspectRef = useRef<{ width: number; height: number }>({ width: 9, height: 16 });
+  const prevIsInPipRef = useRef(false);
+  const [liveLockState, setLiveLockState] = useState<LiveDeviceLockReading | null>(null);
   const telemetryRef = useRef<TelemetryDoc | null>(null);
   telemetryRef.current = telemetry;
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -385,12 +393,33 @@ export default function App() {
     return room.hostUid === user.uid ? room.guestUid : room.hostUid;
   }, [room, user]);
 
+  useEffect(() => {
+    if (!user || !isPaired) {
+      setLiveLockState(null);
+    }
+  }, [isPaired, user]);
+
+  const lockStatus = useMemo(
+    () =>
+      evaluateDeviceLockStatus({
+        isPaired,
+        telemetry,
+        liveLockState,
+        nowMs,
+      }),
+    [isPaired, liveLockState, nowMs, telemetry],
+  );
+  const canRequestRemoteMedia = canRequestRemoteMediaFromE(lockStatus);
+
   const rtc = useHeRtcSession({
     roomCode,
     userUid: user?.uid ?? null,
     peerUid,
     callSignal,
     screenSignal,
+    canRequestRemoteMedia,
+    remoteMediaBlockedReason: lockStatus.detail,
+    onLiveLockState: setLiveLockState,
     onCameraReady: useCallback(() => {
       setActiveModal((prev) => (prev === 'camera' ? null : prev));
     }, []),
@@ -408,13 +437,38 @@ export default function App() {
     }, []),
   });
 
-  // Mantém classe CSS global sincronizada com o estado PiP atual
+  const isCameraViewOpen = Boolean(
+    rtc.cameraViewOpen ||
+      (rtc.remoteCallStream &&
+        rtc.cameraStreamReady &&
+        callSignal?.type === 'video_call'),
+  );
+
+  // Mantém classe CSS global sincronizada e restaura escala/scroll ao sair do PiP
   useEffect(() => {
+    const wasInPip = prevIsInPipRef.current;
+    prevIsInPipRef.current = isInPip;
     document.documentElement.classList.toggle('he-in-pip', isInPip);
+    if (wasInPip && !isInPip) {
+      document.documentElement.classList.remove('he-in-pip');
+      document.documentElement.style.zoom = '';
+      document.body.style.zoom = '';
+      window.scrollTo(0, 0);
+    }
     return () => {
       document.documentElement.classList.remove('he-in-pip');
     };
   }, [isInPip]);
+
+  // Garante retorno à escala e ao scroll padrão ao encerrar os visualizadores
+  useEffect(() => {
+    if (!rtc.screenViewOpen && !isCameraViewOpen && !isInPip) {
+      document.documentElement.classList.remove('he-in-pip');
+      document.documentElement.style.zoom = '';
+      document.body.style.zoom = '';
+      window.scrollTo(0, 0);
+    }
+  }, [isCameraViewOpen, isInPip, rtc.screenViewOpen]);
 
   // Limpa timer de feedback da atualização GPS ao desmontar
   useEffect(() => {
@@ -425,17 +479,27 @@ export default function App() {
     };
   }, []);
 
-  // Mantém o estado nativo de auto-PiP sincronizado exclusivamente com a transmissão de tela ativa
+  // Mantém o estado nativo de auto-PiP sincronizado com transmissão de tela OU câmera ativa
   useEffect(() => {
-    const pipEligible =
+    const screenPipEligible =
       rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out';
-    const { width, height } = screenVideoAspectRef.current;
+    const cameraPipEligible =
+      isCameraViewOpen && rtc.cameraRecoveryState !== 'timed_out';
+    const pipEligible = screenPipEligible || cameraPipEligible;
+    const { width, height } = screenPipEligible
+      ? screenVideoAspectRef.current
+      : cameraVideoAspectRef.current;
     void setNativeScreenSharePipState({
       active: pipEligible,
       aspectWidth: width,
       aspectHeight: height,
     });
-  }, [rtc.screenRecoveryState, rtc.screenViewOpen]);
+  }, [
+    isCameraViewOpen,
+    rtc.cameraRecoveryState,
+    rtc.screenRecoveryState,
+    rtc.screenViewOpen,
+  ]);
 
   const handleVideoDimensionsChange = useCallback(
     (width: number, height: number) => {
@@ -450,6 +514,21 @@ export default function App() {
       }
     },
     [rtc.screenRecoveryState, rtc.screenViewOpen],
+  );
+
+  const handleCameraVideoDimensionsChange = useCallback(
+    (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return;
+      cameraVideoAspectRef.current = { width, height };
+      if (isCameraViewOpen && rtc.cameraRecoveryState !== 'timed_out') {
+        void setNativeScreenSharePipState({
+          active: true,
+          aspectWidth: width,
+          aspectHeight: height,
+        });
+      }
+    },
+    [isCameraViewOpen, rtc.cameraRecoveryState],
   );
 
   const showLocationFeedback = useCallback((message: string) => {
@@ -600,6 +679,10 @@ export default function App() {
       type: 'audio_call' | 'video_call',
       direction: MediaCallDirection = 'recvonly',
     ) => {
+      if (!canRequestRemoteMedia) {
+        setActiveModal(type === 'video_call' ? 'camera' : 'mic');
+        return;
+      }
       if (direction === 'sendrecv') {
         const check = await ensureSequentialPermissions(
           type === 'video_call' ? 'camera_sendrecv' : 'mic_sendrecv',
@@ -613,7 +696,7 @@ export default function App() {
       }
       await rtc.handleStartCall(type, direction);
     },
-    [rtc],
+    [canRequestRemoteMedia, rtc],
   );
 
   // Login / Logout / Pareamento
@@ -882,9 +965,39 @@ export default function App() {
             </div>
 
             <div
-              aria-label="Bateria e Wi-Fi do dispositivo conectado"
-              className="flex items-center justify-end gap-3 text-xs text-[#C5CDDC] min-w-0 flex-1 overflow-hidden"
+              aria-label="Estado, bateria e Wi-Fi do dispositivo conectado"
+              className="flex items-center justify-end gap-2.5 text-xs text-[#C5CDDC] min-w-0 flex-1 overflow-hidden"
             >
+              <span
+                className="relative inline-flex items-center justify-center w-4 h-4 shrink-0"
+                role="img"
+                aria-label={lockStatus.label}
+                title={lockStatus.label}
+              >
+                <Smartphone
+                  className={`w-4 h-4 shrink-0 ${
+                    lockStatus.kind === 'locked' || lockStatus.kind === 'unlocked'
+                      ? 'text-[var(--color-accent)]'
+                      : 'text-[#7C879C]'
+                  }`}
+                  aria-hidden="true"
+                />
+                {lockStatus.kind === 'locked' ? (
+                  <Lock
+                    className="w-2 h-2 text-[var(--color-accent)] absolute pointer-events-none"
+                    strokeWidth={2.5}
+                    aria-hidden="true"
+                  />
+                ) : lockStatus.kind !== 'unlocked' ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute text-[8px] font-bold leading-none text-[#7C879C] pointer-events-none"
+                  >
+                    ?
+                  </span>
+                ) : null}
+              </span>
+
               <span
                 className="inline-flex items-center gap-1 min-w-0 justify-end"
                 title={
@@ -897,7 +1010,7 @@ export default function App() {
                   className="w-4 h-4 shrink-0 text-[var(--color-accent)]"
                   aria-hidden="true"
                 />
-                <span className="min-w-0 text-[#9AA5B8] [overflow-wrap:anywhere] text-right leading-tight">
+                <span className="min-w-0 text-white [overflow-wrap:anywhere] text-right leading-tight">
                   {wifiName ?? '—'}
                 </span>
               </span>
@@ -1142,7 +1255,7 @@ export default function App() {
                             }`}
                             aria-label={presence.label}
                           />
-                          <p className="text-xs text-[#9AA5B8] truncate">
+                          <p className="text-xs text-white truncate">
                             {role === 'E'
                               ? 'Conectado como E'
                               : `Vinculado a ${room?.guestName?.trim() || 'E'}`}
@@ -1294,6 +1407,8 @@ export default function App() {
         >
           <ScreenModalBody
             isPaired={isPaired}
+            canRequestMedia={canRequestRemoteMedia}
+            lockBlockedReason={lockStatus.detail}
             role={role}
             myUid={user?.uid ?? null}
             screenSignal={screenSignal}
@@ -1339,7 +1454,7 @@ export default function App() {
         />
       ) : null}
 
-      {(activeModal === 'camera' && !rtc.cameraStreamReady) ||
+      {(activeModal === 'camera' && !isCameraViewOpen) ||
       activeModal === 'mic' ? (
         <SimpleModal
           title={activeModal === 'camera' ? 'Câmera' : 'Microfone'}
@@ -1348,6 +1463,8 @@ export default function App() {
           <MediaModalBody
             mode={activeModal}
             isPaired={isPaired}
+            canRequestMedia={canRequestRemoteMedia}
+            lockBlockedReason={lockStatus.detail}
             myUid={user?.uid ?? null}
             callSignal={callSignal}
             localStream={rtc.localCallStream}
@@ -1372,13 +1489,28 @@ export default function App() {
         </SimpleModal>
       ) : null}
 
-      {rtc.remoteCallStream &&
-      rtc.cameraStreamReady &&
-      callSignal?.type === 'video_call' ? (
+      {isCameraViewOpen ? (
         <FullscreenScreenViewer
           stream={rtc.remoteCallStream}
           label="Câmera em tela cheia"
           showCameraControls
+          recoveryState={rtc.cameraRecoveryState}
+          onFramesConfirmed={rtc.confirmCameraFramesRecovered}
+          onGetInboundFramesDecoded={rtc.getCameraInboundVideoStats}
+          onRetryReconnect={() => void rtc.retryCameraConnection()}
+          isInPictureInPicture={isInPip}
+          pipSupported={pipSupported}
+          onVideoDimensionsChange={handleCameraVideoDimensionsChange}
+          onEnterPip={(w, h) => {
+            if (w && h && w > 0 && h > 0) {
+              cameraVideoAspectRef.current = { width: w, height: h };
+            }
+            const dims = cameraVideoAspectRef.current;
+            void enterNativePictureInPicture({
+              aspectWidth: dims.width,
+              aspectHeight: dims.height,
+            });
+          }}
           controlsReady={rtc.callDataChannelState === 'open'}
           controlFeedback={rtc.controlFeedback}
           connectionPhase={rtc.callConnPhase}

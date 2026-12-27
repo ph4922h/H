@@ -98,13 +98,22 @@
   display: none !important;
 }
 
+video::-webkit-media-controls,
+video::-webkit-media-controls-overlay-play-button,
+video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 html.he-in-pip,
 html.he-in-pip body,
 html.he-in-pip #root {
   margin: 0 !important;
   padding: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
+  width: 100% !important;
+  height: 100% !important;
   background-color: #000000 !important;
   overflow: hidden !important;
 }
@@ -116,8 +125,8 @@ html.he-in-pip [data-pip-hide="true"] {
 html.he-in-pip [data-pip-root="true"] {
   position: fixed !important;
   inset: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
+  width: 100% !important;
+  height: 100% !important;
   margin: 0 !important;
   padding: 0 !important;
   border: 0 !important;
@@ -127,8 +136,8 @@ html.he-in-pip [data-pip-root="true"] {
 }
 
 html.he-in-pip [data-pip-video="true"] {
-  width: 100vw !important;
-  height: 100vh !important;
+  width: 100% !important;
+  height: 100% !important;
   object-fit: contain !important;
   display: block !important;
   margin: 0 !important;

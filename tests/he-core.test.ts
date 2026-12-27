@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  LOCK_STATE_FRESH_WINDOW_MS,
   LOCATION_FRESH_WINDOW_MS,
+  canRequestRemoteMediaFromE,
   derivePeerPresence,
+  evaluateDeviceLockStatus,
   evaluateLocationStatus,
   formatDurationSeconds,
   formatRawCoordinatesForCopy,
@@ -499,5 +502,137 @@ describe('GPS coordinate copy & refresh comparison helpers', () => {
     assert.equal(hasNewerLocationReading(base, movedCoords), true);
     assert.equal(hasNewerLocationReading(null, base), true);
     assert.equal(hasNewerLocationReading(base, null), false);
+  });
+});
+
+
+describe('device_lock_state parsing and E lock gating', () => {
+  it('parses valid device_lock_state payloads and rejects invalid ones', () => {
+    assert.deepEqual(
+      parseDeviceControlAck(
+        JSON.stringify({
+          type: 'device_lock_state',
+          locked: true,
+          screenOn: false,
+          updatedAtMs: 1_700_000_000_000,
+        }),
+      ),
+      {
+        type: 'device_lock_state',
+        locked: true,
+        screenOn: false,
+        updatedAtMs: 1_700_000_000_000,
+      },
+    );
+
+    assert.deepEqual(
+      parseDeviceControlAck(
+        JSON.stringify({
+          type: 'device_lock_state',
+          locked: false,
+          screenOn: true,
+        }),
+      ),
+      {
+        type: 'device_lock_state',
+        locked: false,
+        screenOn: true,
+        updatedAtMs: undefined,
+      },
+    );
+
+    assert.equal(
+      parseDeviceControlAck(
+        JSON.stringify({ type: 'device_lock_state', locked: 'yes', screenOn: true }),
+      ),
+      null,
+    );
+  });
+
+  it('blocks remote media requests unless E is freshly confirmed unlocked and screen on', () => {
+    const now = 1_700_000_100_000;
+
+    const unpaired = evaluateDeviceLockStatus({
+      isPaired: false,
+      telemetry: null,
+      nowMs: now,
+    });
+    assert.equal(unpaired.kind, 'unpaired');
+    assert.equal(canRequestRemoteMediaFromE(unpaired), false);
+
+    const unknown = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: { deviceLocked: null, screenOn: null, lockStateUpdatedAt: null },
+      nowMs: now,
+    });
+    assert.equal(unknown.kind, 'unknown');
+    assert.equal(canRequestRemoteMediaFromE(unknown), false);
+
+    const stale = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: false,
+        screenOn: true,
+        lockStateUpdatedAt: {
+          toMillis: () => now - LOCK_STATE_FRESH_WINDOW_MS - 1_000,
+        } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(stale.kind, 'stale');
+    assert.equal(canRequestRemoteMediaFromE(stale), false);
+
+    const lockedKeyguard = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: true,
+        screenOn: true,
+        lockStateUpdatedAt: { toMillis: () => now - 5_000 } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(lockedKeyguard.kind, 'locked');
+    assert.equal(canRequestRemoteMediaFromE(lockedKeyguard), false);
+
+    const screenOff = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: false,
+        screenOn: false,
+        lockStateUpdatedAt: { toMillis: () => now - 5_000 } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(screenOff.kind, 'locked');
+    assert.equal(canRequestRemoteMediaFromE(screenOff), false);
+
+    const unlocked = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: false,
+        screenOn: true,
+        lockStateUpdatedAt: { toMillis: () => now - 10_000 } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(unlocked.kind, 'unlocked');
+    assert.equal(canRequestRemoteMediaFromE(unlocked), true);
+
+    const liveOverrideLocked = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: false,
+        screenOn: true,
+        lockStateUpdatedAt: { toMillis: () => now - 20_000 } as never,
+      },
+      liveLockState: {
+        locked: true,
+        screenOn: false,
+        updatedAtMs: now - 2_000,
+      },
+      nowMs: now,
+    });
+    assert.equal(liveOverrideLocked.kind, 'locked');
+    assert.equal(canRequestRemoteMediaFromE(liveOverrideLocked), false);
   });
 });

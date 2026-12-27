@@ -68,6 +68,9 @@ export interface TelemetryDoc {
   cameraSharing: boolean;
   micSharing: boolean;
   screenSharing: boolean;
+  deviceLocked?: boolean | null;
+  screenOn?: boolean | null;
+  lockStateUpdatedAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
 

@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 3
-TARGET_VERSION_NAME = "1.1.1"
+TARGET_VERSION_CODE = 4
+TARGET_VERSION_NAME = "1.2.0"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -123,12 +123,53 @@ public class HeNativeBridgePlugin extends Plugin {
                     webView.setBackgroundColor(Color.parseColor("#0A0C10"));
                 }
                 String flag = inPip ? "true" : "false";
+                if (!inPip) {
+                    webView.setScaleX(1f);
+                    webView.setScaleY(1f);
+                    webView.scrollTo(0, 0);
+                }
+                String resetJs = inPip
+                    ? ""
+                    : "if(document.documentElement){document.documentElement.style.zoom='';}"
+                      + "if(document.body){document.body.style.zoom='';}"
+                      + "var vp=document.querySelector('meta[name=viewport]');"
+                      + "if(vp){vp.setAttribute('content','width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover');}"
+                      + "window.scrollTo(0,0);";
                 String js = "(function(){if(document.documentElement){document.documentElement.classList.toggle('he-in-pip'," + flag + ");}"
+                    + resetJs
                     + "window.dispatchEvent(new CustomEvent('he:pip',{detail:{isInPictureInPicture:" + flag + "}}));})();";
                 webView.evaluateJavascript(js, null);
                 webView.onResume();
                 webView.resumeTimers();
                 webView.requestLayout();
+                if (!inPip) {
+                    final Activity actRef = activity;
+                    final WebView wvRef = webView;
+                    wvRef.postDelayed(() -> {
+                        try {
+                            if (actRef.isFinishing() || actRef.isDestroyed()) return;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && actRef.isInPictureInPictureMode()) return;
+                            wvRef.setScaleX(1f);
+                            wvRef.setScaleY(1f);
+                            wvRef.scrollTo(0, 0);
+                            View c = actRef.findViewById(android.R.id.content);
+                            if (c != null) {
+                                ViewCompat.requestApplyInsets(c);
+                                c.requestLayout();
+                            }
+                            wvRef.evaluateJavascript(
+                                "(function(){if(document.documentElement){document.documentElement.classList.remove('he-in-pip');document.documentElement.style.zoom='';}"
+                                + "if(document.body){document.body.style.zoom='';}"
+                                + "var vp=document.querySelector('meta[name=viewport]');"
+                                + "if(vp){vp.setAttribute('content','width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover');}"
+                                + "window.scrollTo(0,0);})();",
+                                null
+                            );
+                            wvRef.requestLayout();
+                        } catch (Exception ignored) {
+                        }
+                    }, 180L);
+                }
             }
         } catch (Exception ignored) {
         }
@@ -453,6 +494,7 @@ MAIN_ACTIVITY_JAVA = """package br.familia.he;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
@@ -464,6 +506,18 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HeNativeBridgePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        WebView webView = bridge != null ? bridge.getWebView() : null;
+        if (webView != null) {
+            WebSettings settings = webView.getSettings();
+            settings.setSupportZoom(false);
+            settings.setBuiltInZoomControls(false);
+            settings.setDisplayZoomControls(false);
+            settings.setLoadWithOverviewMode(false);
+            settings.setUseWideViewPort(true);
+            webView.setScaleX(1f);
+            webView.setScaleY(1f);
+            webView.scrollTo(0, 0);
+        }
     }
 
     @Override

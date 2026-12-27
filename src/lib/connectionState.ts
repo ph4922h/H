@@ -277,3 +277,127 @@ export function hasNewerLocationReading(
     (next.accuracyMeters ?? null) !== (prev.accuracyMeters ?? null)
   );
 }
+
+export const LOCK_STATE_FRESH_WINDOW_MS = 2 * 60 * 1000;
+
+export type DeviceLockStatusKind =
+  | 'unpaired'
+  | 'unknown'
+  | 'stale'
+  | 'locked'
+  | 'unlocked';
+
+export interface LiveDeviceLockReading {
+  locked: boolean;
+  screenOn: boolean;
+  updatedAtMs: number;
+}
+
+export interface DeviceLockStatusSummary {
+  kind: DeviceLockStatusKind;
+  label: string;
+  detail: string;
+  canRequestMedia: boolean;
+  ageMs: number | null;
+}
+
+/**
+ * Avalia o estado de bloqueio/tela do dispositivo E de forma honesta e conservadora.
+ * Nunca assume que estar conectado no Wi-Fi ou WebRTC significa que E está desbloqueado.
+ * Só libera solicitações de tela, câmera e áudio quando há confirmação recente de desbloqueio.
+ */
+export function evaluateDeviceLockStatus(params: {
+  isPaired: boolean;
+  telemetry: Pick<
+    TelemetryDoc,
+    'deviceLocked' | 'screenOn' | 'lockStateUpdatedAt'
+  > | null;
+  liveLockState?: LiveDeviceLockReading | null;
+  nowMs?: number;
+}): DeviceLockStatusSummary {
+  const { isPaired, telemetry, liveLockState = null, nowMs = Date.now() } = params;
+
+  if (!isPaired) {
+    return {
+      kind: 'unpaired',
+      label: 'Aparelho E não conectado',
+      detail: 'Conecte o aplicativo E para verificar se está desbloqueado.',
+      canRequestMedia: false,
+      ageMs: null,
+    };
+  }
+
+  let candidateLocked: boolean | null = null;
+  let candidateScreenOn: boolean | null = null;
+  let candidateMs: number | null = null;
+
+  const hasTelemetryLock =
+    telemetry &&
+    typeof telemetry.deviceLocked === 'boolean' &&
+    typeof telemetry.screenOn === 'boolean';
+  const telemetryMs = hasTelemetryLock
+    ? extractTimestampMs(telemetry.lockStateUpdatedAt ?? null)
+    : null;
+
+  if (hasTelemetryLock && telemetryMs !== null) {
+    candidateLocked = telemetry.deviceLocked!;
+    candidateScreenOn = telemetry.screenOn!;
+    candidateMs = telemetryMs;
+  }
+
+  if (
+    liveLockState &&
+    typeof liveLockState.locked === 'boolean' &&
+    typeof liveLockState.screenOn === 'boolean' &&
+    Number.isFinite(liveLockState.updatedAtMs)
+  ) {
+    if (candidateMs === null || liveLockState.updatedAtMs >= candidateMs) {
+      candidateLocked = liveLockState.locked;
+      candidateScreenOn = liveLockState.screenOn;
+      candidateMs = liveLockState.updatedAtMs;
+    }
+  }
+
+  if (candidateLocked === null || candidateScreenOn === null || candidateMs === null) {
+    return {
+      kind: 'unknown',
+      label: 'Estado de bloqueio de E desconhecido',
+      detail: 'Aguardando confirmação recente de tela ligada e desbloqueio enviada pelo app E.',
+      canRequestMedia: false,
+      ageMs: null,
+    };
+  }
+
+  const ageMs = Math.max(0, nowMs - candidateMs);
+  if (ageMs > LOCK_STATE_FRESH_WINDOW_MS) {
+    return {
+      kind: 'stale',
+      label: 'Estado de bloqueio de E desatualizado',
+      detail: `Última confirmação recebida ${formatRelativeAgePtBr(ageMs)}. Aguardando nova leitura de E.`,
+      canRequestMedia: false,
+      ageMs,
+    };
+  }
+
+  if (candidateLocked || !candidateScreenOn) {
+    return {
+      kind: 'locked',
+      label: 'Aparelho E bloqueado',
+      detail: 'Solicitações de tela, câmera e áudio ficam bloqueadas enquanto E estiver bloqueado ou com a tela apagada.',
+      canRequestMedia: false,
+      ageMs,
+    };
+  }
+
+  return {
+    kind: 'unlocked',
+    label: 'Aparelho E desbloqueado',
+    detail: 'Tela ligada e desbloqueio confirmados recentemente por E.',
+    canRequestMedia: true,
+    ageMs,
+  };
+}
+
+export function canRequestRemoteMediaFromE(status: DeviceLockStatusSummary): boolean {
+  return status.kind === 'unlocked' && status.canRequestMedia;
+}

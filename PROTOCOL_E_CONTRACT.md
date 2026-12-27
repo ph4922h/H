@@ -244,3 +244,32 @@ No estado atual do app E (`TelemetryReporter.kt`), a localização é publicada 
 
 - **O que H já faz hoje (compatível sem alterar E/Firestore):** o botão circular de atualizar no canto inferior esquerdo do mapa executa `getDocFromServer()` em `rooms/{roomCode}/state/telemetry` (ignorando cache local) e compara `locationUpdatedAt`, `lat`, `lng` e `accuracyMeters` antes de declarar atualização.
 - **O que precisará ser atualizado futuramente em E (e autorizado no `firestore.rules`):** criar um sinal/comando explícito (ex.: `location_refresh` com timestamp/requestId) que H grave e E escute para disparar uma leitura imediata via `LocationManager.getCurrentLocation()` (API 30+) / atualização pontual em `TelemetryReporter.kt`, publicando o novo ponto com `locationUpdatedAt = serverTimestamp()`.
+
+
+---
+
+## 10. Dependência futura para estado de bloqueio e tela do dispositivo E
+
+O app H já exibe o ícone de status (ao lado esquerdo do Wi-Fi) e bloqueia funcionalmente solicitações de tela, câmera e áudio enquanto não houver confirmação recente de que o dispositivo E está com a tela ligada e desbloqueado.
+
+### O que H já aceita hoje (retrocompatível)
+1. **Telemetria Firestore (`rooms/{roomCode}/state/telemetry`):**
+   - `deviceLocked: boolean` (`KeyguardManager.isKeyguardLocked`)
+   - `screenOn: boolean` (`PowerManager.isInteractive`)
+   - `lockStateUpdatedAt: Timestamp` (`FieldValue.serverTimestamp()`)
+2. **Canal de controle WebRTC (`RTCDataChannel` label `"controls"`):**
+   ```json
+   {
+     "type": "device_lock_state",
+     "locked": true,
+     "screenOn": false,
+     "updatedAtMs": 1700000000000
+   }
+   ```
+
+### O que precisará ser atualizado futuramente no app E (`br.familia.e`) e no `firestore.rules`
+- **Sem permissão nova no Manifest:** usar `KeyguardManager.isKeyguardLocked` + `PowerManager.isInteractive`.
+- **`HeConnectionService.kt`:** registrar um `BroadcastReceiver` dinâmico para `Intent.ACTION_SCREEN_ON`, `Intent.ACTION_SCREEN_OFF` e `Intent.ACTION_USER_PRESENT` (além de publicar a leitura inicial ao iniciar o serviço e no heartbeat).
+- **`TelemetryReporter.kt` / `RoomRepository.kt`:** incluir `deviceLocked`, `screenOn` e `lockStateUpdatedAt` nos updates de `state/telemetry`.
+- **`HeWebRtcManager.kt`:** opcionalmente enviar `{ type: "device_lock_state", locked, screenOn, updatedAtMs }` no `RTCDataChannel` `"controls"` sempre que houver mudança imediata de estado durante uma chamada.
+- **`firestore.rules`:** adicionar `deviceLocked`, `screenOn` e `lockStateUpdatedAt` à lista permitida em `isValidTelemetry(...)` com validação de tipos (`bool`, `bool`, `timestamp`).

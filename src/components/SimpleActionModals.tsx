@@ -77,6 +77,8 @@ export function SimpleModal({ title, onClose, children }: SimpleModalProps) {
 
 interface ScreenModalBodyProps {
   isPaired: boolean;
+  canRequestMedia?: boolean;
+  lockBlockedReason?: string | null;
   role: DeviceRole | null;
   myUid: string | null;
   screenSignal: SignalDoc | null;
@@ -91,6 +93,8 @@ interface ScreenModalBodyProps {
 
 export function ScreenModalBody({
   isPaired,
+  canRequestMedia = true,
+  lockBlockedReason = null,
   role,
   myUid,
   screenSignal,
@@ -213,12 +217,17 @@ export function ScreenModalBody({
         <div className="py-3">
           <button
             type="button"
-            disabled={!isPaired}
+            disabled={!isPaired || !canRequestMedia}
             onClick={() => void handleRequestClick()}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             Pedir tela do aparelho E
           </button>
+          {isPaired && !canRequestMedia && lockBlockedReason ? (
+            <p className="mt-2.5 text-center text-[11px] text-[#9AA5B8] leading-relaxed">
+              {lockBlockedReason}
+            </p>
+          ) : null}
         </div>
       )}
     </div>
@@ -228,6 +237,8 @@ export function ScreenModalBody({
 interface MediaModalBodyProps {
   mode: 'camera' | 'mic';
   isPaired: boolean;
+  canRequestMedia?: boolean;
+  lockBlockedReason?: string | null;
   myUid: string | null;
   callSignal: SignalDoc | null;
   localStream: MediaStream | null;
@@ -250,6 +261,8 @@ interface MediaModalBodyProps {
 export function MediaModalBody({
   mode,
   isPaired,
+  canRequestMedia = true,
+  lockBlockedReason = null,
   myUid,
   callSignal,
   localStream,
@@ -438,7 +451,7 @@ export function MediaModalBody({
         <div className="py-2 flex flex-col gap-3">
           <button
             type="button"
-            disabled={!isPaired}
+            disabled={!isPaired || !canRequestMedia}
             onClick={() => void handleStartClick('recvonly')}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
@@ -447,7 +460,7 @@ export function MediaModalBody({
 
           <button
             type="button"
-            disabled={!isPaired}
+            disabled={!isPaired || !canRequestMedia}
             onClick={() => void handleStartClick('sendrecv')}
             className="w-full min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-[#E2E6EF] text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
@@ -455,6 +468,12 @@ export function MediaModalBody({
               ? 'Chamada de vídeo (duas vias)'
               : 'Conversar por voz (duas vias)'}
           </button>
+
+          {isPaired && !canRequestMedia && lockBlockedReason ? (
+            <p className="text-center text-[11px] text-[#9AA5B8] leading-relaxed">
+              {lockBlockedReason}
+            </p>
+          ) : null}
         </div>
       )}
     </div>

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Flashlight,
   FlashlightOff,
+  Loader2,
   MessageSquare,
   PictureInPicture2,
   RotateCw,
@@ -107,8 +108,10 @@ export function FullscreenScreenViewer({
     setHasAudioTrack(Boolean(stream?.getAudioTracks().length));
 
     if (!stream) {
+      setHasFirstFrame(false);
       return;
     }
+    setHasFirstFrame(false);
 
     let cancelled = false;
     let confirmedThisStream = false;
@@ -178,6 +181,12 @@ export function FullscreenScreenViewer({
     el.addEventListener('playing', onVideoEvent);
     el.addEventListener('resize', onVideoEvent);
     el.addEventListener('timeupdate', onVideoEvent);
+    const onTrackEnded = () => {
+      if (!cancelled) setHasFirstFrame(false);
+    };
+    stream.getVideoTracks().forEach((vt) => {
+      vt.addEventListener('ended', onTrackEnded);
+    });
 
     void el.play().catch(() => {
       el.muted = true;
@@ -211,6 +220,9 @@ export function FullscreenScreenViewer({
       el.removeEventListener('playing', onVideoEvent);
       el.removeEventListener('resize', onVideoEvent);
       el.removeEventListener('timeupdate', onVideoEvent);
+      stream.getVideoTracks().forEach((vt) => {
+        vt.removeEventListener('ended', onTrackEnded);
+      });
       if (
         frameCallbackId !== null &&
         typeof videoWithRvfc.cancelVideoFrameCallback === 'function'
@@ -315,15 +327,23 @@ export function FullscreenScreenViewer({
     }
   };
 
-  const isTimedOut = isScreenShare && recoveryState === 'timed_out';
-  const isReconnecting = isScreenShare && recoveryState === 'reconnecting';
+  const supportsRecoveryUi = isScreenShare || showCameraControls;
+  const isConnectionDead =
+    connectionPhase === 'failed' || connectionPhase === 'closed';
+  const isTimedOut =
+    supportsRecoveryUi && (recoveryState === 'timed_out' || isConnectionDead);
+  const isReconnecting =
+    supportsRecoveryUi &&
+    !isTimedOut &&
+    (recoveryState === 'reconnecting' ||
+      connectionPhase === 'connecting' ||
+      connectionPhase === 'reconnecting');
+  const showBlackScreen = !hasFirstFrame || isTimedOut || isReconnecting;
   const showStatusPill =
     !isInPictureInPicture &&
+    !showBlackScreen &&
     !isTimedOut &&
-    (isReconnecting ||
-      connectionPhase === 'connecting' ||
-      connectionPhase === 'reconnecting' ||
-      connectionPhase === 'failed');
+    (connectionPhase === 'connecting' || connectionPhase === 'reconnecting');
 
   const isMyActiveMessage =
     Boolean(myUid) &&
@@ -354,47 +374,47 @@ export function FullscreenScreenViewer({
       aria-label={label}
       onClick={handleSurfaceClick}
       data-pip-root="true"
-      className={`fixed inset-0 z-[60] h-dvh w-screen bg-black flex items-center justify-center overflow-hidden select-none touch-manipulation ${
+      className={`fixed inset-0 z-[60] h-full w-full bg-black flex items-center justify-center overflow-hidden select-none touch-manipulation ${
         isInPictureInPicture ? 'p-0 m-0 border-0' : 'p-1 sm:p-1.5'
       }`}
     >
       <video
         ref={videoRef}
         data-pip-video="true"
+        poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
         autoPlay
         playsInline
         muted={remoteMuted}
         className={`w-full h-full object-contain block pointer-events-none ${
-          isInPictureInPicture ? '' : 'transition-all duration-200'
-        } ${
-          hasFirstFrame ? 'opacity-100' : 'opacity-0'
-        } ${isTimedOut && !isInPictureInPicture ? 'blur-md opacity-45 scale-[1.01]' : ''}`}
+          showBlackScreen ? 'opacity-0' : 'opacity-100'
+        }`}
       />
 
-      {/* Camada preta sólida até os primeiros quadros reais de vídeo chegarem */}
-      {!hasFirstFrame ? (
+      {/* Tela completamente preta sempre que não há imagem real ao vivo (sem play cinza / sem frame antigo) */}
+      {showBlackScreen ? (
         <div
-          aria-hidden="true"
-          className="fixed inset-0 z-[5] bg-black pointer-events-none"
-        />
-      ) : null}
-
-      {/* Após 60s sem recuperação: overlay borrado com único botão transparente "Recarregar" */}
-      {isTimedOut && !isInPictureInPicture ? (
-        <div
-          data-pip-hide="true"
-          className="fixed inset-0 z-15 backdrop-blur-md bg-black/55 flex items-center justify-center"
-          onClick={(event) => event.stopPropagation()}
+          aria-live="polite"
+          className="fixed inset-0 z-[5] bg-black flex items-center justify-center"
+          onClick={isTimedOut && !isInPictureInPicture ? (event) => event.stopPropagation() : undefined}
         >
-          <button
-            type="button"
-            onClick={() => onRetryReconnect?.()}
-            aria-label="Recarregar transmissão de tela"
-            className="min-h-[64px] min-w-[96px] bg-transparent text-white flex flex-col items-center justify-center gap-2 cursor-pointer"
-          >
-            <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
-            <span className="text-xs font-medium text-white">Recarregar</span>
-          </button>
+          {isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
+            <button
+              type="button"
+              data-pip-hide="true"
+              onClick={() => onRetryReconnect()}
+              aria-label={isScreenShare ? 'Recarregar transmissão de tela' : 'Recarregar câmera'}
+              className="min-h-[72px] min-w-[112px] bg-transparent text-white flex flex-col items-center justify-center gap-2.5 cursor-pointer"
+            >
+              <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
+              <span className="text-xs font-medium text-white">Recarregar</span>
+            </button>
+          ) : isReconnecting && !isInPictureInPicture ? (
+            <Loader2
+              data-pip-hide="true"
+              className="w-7 h-7 animate-spin text-[var(--color-accent)]"
+              aria-label="Reconectando transmissão"
+            />
+          ) : null}
         </div>
       ) : null}
 
@@ -414,7 +434,7 @@ export function FullscreenScreenViewer({
             aria-label="Sair e encerrar"
             title="Voltar e encerrar"
             className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
-              controlsVisible || isTimedOut || isReconnecting
+              controlsVisible || showBlackScreen
                 ? 'opacity-100 pointer-events-auto'
                 : 'opacity-0 pointer-events-none'
             }`}
@@ -426,11 +446,7 @@ export function FullscreenScreenViewer({
             <div
               role="status"
               aria-live="polite"
-              className={`px-3.5 py-1.5 rounded-full backdrop-blur-md border text-[11px] font-medium truncate ${
-                connectionPhase === 'failed'
-                  ? 'bg-rose-950/80 border-rose-400/50 text-rose-100'
-                  : 'bg-black/70 border-amber-300/40 text-amber-200'
-              }`}
+              className="px-3.5 py-1.5 rounded-full backdrop-blur-md border text-[11px] font-medium truncate bg-black/70 border-amber-300/40 text-amber-200"
             >
               {isReconnecting
                 ? 'Reconectando…'
@@ -543,7 +559,7 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {isScreenShare && pipSupported ? (
+            {(isScreenShare || showCameraControls) && pipSupported ? (
               <button
                 type="button"
                 onClick={handleEnterPipClick}
