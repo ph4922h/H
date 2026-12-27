@@ -133,6 +133,12 @@ def main() -> int:
         f"Added optional features: {added_features or 'none'}. "
         f"MainActivity updates: {pip_changes or 'none'}."
     )
+
+    he_native_script = Path(__file__).with_name("configure-he-native.py")
+    if he_native_script.exists():
+        import subprocess
+        subprocess.run([sys.executable, str(he_native_script)], check=True)
+
     return 0
 
 
