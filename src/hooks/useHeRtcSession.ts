@@ -1067,13 +1067,6 @@ export function useHeRtcSession({
       direction: MediaCallDirection = 'recvonly',
     ) => {
       if (!roomCode || !userUid || !peerUid) return;
-      if (!canRequestRemoteMediaRef.current) {
-        setCallError(
-          remoteMediaBlockedReasonRef.current ??
-            'Aguardando confirmação recente de que o outro aparelho está desbloqueado.',
-        );
-        return;
-      }
       userEndedCallRef.current = false;
       lastCallDirectionRef.current = direction;
       setCallError(null);

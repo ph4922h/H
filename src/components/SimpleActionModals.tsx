@@ -492,13 +492,6 @@ export function MediaModalBody({
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-center pt-1 pb-1">
-        <DeviceLockStatusIcon
-          kind={lockStatusKind}
-          label={lockStatusLabel}
-          size="lg"
-        />
-      </div>
 
       {!isVideo && remoteStream ? (
         <audio ref={remoteRef} autoPlay playsInline className="hidden" />

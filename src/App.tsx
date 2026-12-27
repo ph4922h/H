@@ -509,8 +509,8 @@ export default function App() {
     peerUid,
     callSignal,
     screenSignal,
-    canRequestRemoteMedia,
-    remoteMediaBlockedReason: lockStatus.detail,
+    canRequestRemoteMedia: true,
+    remoteMediaBlockedReason: null,
     onLiveLockState: handleLiveLockState,
     onCameraReady: useCallback(() => {
       setActiveModal((prev) => (prev === 'camera' ? null : prev));
@@ -821,10 +821,6 @@ export default function App() {
       type: 'audio_call' | 'video_call',
       direction: MediaCallDirection = 'recvonly',
     ) => {
-      if (!canRequestRemoteMedia) {
-        setActiveModal(type === 'video_call' ? 'camera' : 'mic');
-        return;
-      }
       if (direction === 'sendrecv') {
         const check = await ensureSequentialPermissions(
           type === 'video_call' ? 'camera_sendrecv' : 'mic_sendrecv',
