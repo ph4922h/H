@@ -81,6 +81,7 @@ export function useHeRtcSession({
   const [torchPending, setTorchPending] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [cameraMuted, setCameraMuted] = useState(false);
+  const [localFacingMode, setLocalFacingMode] = useState<'user' | 'environment'>('user');
   const [switchingLocalCamera, setSwitchingLocalCamera] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
 
@@ -498,6 +499,7 @@ export function useHeRtcSession({
     setMicMuted(false);
     setCameraMuted(false);
     localFacingModeRef.current = 'user';
+    setLocalFacingMode('user');
     switchingLocalCameraRef.current = false;
     setSwitchingLocalCamera(false);
   }, [clearCameraRecoveryTimers, disposeCallPeerConnectionOnly]);
@@ -1092,7 +1094,9 @@ export function useHeRtcSession({
             return;
           }
           const startFacing = localStream.getVideoTracks()[0]?.getSettings?.().facingMode;
-          localFacingModeRef.current = startFacing === 'environment' ? 'environment' : 'user';
+          const resolvedStartFacing = startFacing === 'environment' ? 'environment' : 'user';
+          localFacingModeRef.current = resolvedStartFacing;
+          setLocalFacingMode(resolvedStartFacing);
           setLocalCallStream(localStream);
         }
 
@@ -1251,7 +1255,9 @@ export function useHeRtcSession({
         video: callSignal.type === 'video_call',
       });
       const acceptFacing = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
-      localFacingModeRef.current = acceptFacing === 'environment' ? 'environment' : 'user';
+      const resolvedAcceptFacing = acceptFacing === 'environment' ? 'environment' : 'user';
+      localFacingModeRef.current = resolvedAcceptFacing;
+      setLocalFacingMode(resolvedAcceptFacing);
       setLocalCallStream(stream);
       const pc = new RTCPeerConnection(DEFAULT_RTC_CONFIGURATION);
       callPcRef.current = pc;
@@ -1988,6 +1994,7 @@ export function useHeRtcSession({
         newVideoTrack,
       ]);
       localFacingModeRef.current = nextFacing;
+      setLocalFacingMode(nextFacing);
       setLocalCallStream(updatedStream);
       showTimedControlFeedback(
         nextFacing === 'environment' ? 'Sua câmera: traseira' : 'Sua câmera: frontal',
@@ -2073,6 +2080,7 @@ export function useHeRtcSession({
     handleStopScreen,
     handleToggleTorch,
     handleSwitchCamera,
+    localFacingMode,
     handleSwitchLocalCamera,
     switchingLocalCamera,
     cleanupAllMedia,

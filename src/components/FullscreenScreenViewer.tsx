@@ -5,6 +5,8 @@ import {
   FlashlightOff,
   Loader2,
   MessageSquare,
+  Mic,
+  MicOff,
   PictureInPicture2,
   RotateCw,
   Send,
@@ -21,7 +23,9 @@ import {
   type ScreenRecoveryState,
 } from '../lib/rtcHelpers';
 import type { SignalDoc } from '../services/webrtcService';
+import { formatSafeFirebaseError } from '../lib/firebase';
 import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
+import { LocalCameraPipVisor } from './LocalCameraPipVisor';
 
 interface FullscreenScreenViewerProps {
   stream: MediaStream | null;
@@ -47,6 +51,10 @@ interface FullscreenScreenViewerProps {
   connectionPhase?: PeerConnPhase;
   torchOn?: boolean;
   torchPending?: boolean;
+  localStream?: MediaStream | null;
+  localFacingMode?: 'user' | 'environment';
+  micMuted?: boolean;
+  onToggleMic?: () => void;
   hasLocalCamera?: boolean;
   switchingLocalCamera?: boolean;
   onSwitchLocalCamera?: () => void;
@@ -77,6 +85,10 @@ export function FullscreenScreenViewer({
   controlsReady = false,
   controlFeedback = null,
   connectionPhase = 'connected',
+  localStream = null,
+  localFacingMode = 'user',
+  micMuted = false,
+  onToggleMic,
   hasLocalCamera = false,
   switchingLocalCamera = false,
   onSwitchLocalCamera,
@@ -89,6 +101,7 @@ export function FullscreenScreenViewer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const messageInputRef = useRef<HTMLInputElement | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [localVisorDisabled, setLocalVisorDisabled] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [hasAudioTrack, setHasAudioTrack] = useState(false);
@@ -338,7 +351,7 @@ export function FullscreenScreenViewer({
       setMessageText('');
     } catch (err) {
       setMessageError(
-        err instanceof Error ? err.message : 'Falha ao enviar mensagem.',
+        formatSafeFirebaseError(err, 'Falha ao enviar mensagem.'),
       );
     } finally {
       setSendingMessage(false);
@@ -353,7 +366,7 @@ export function FullscreenScreenViewer({
       await onCancelPendingMessage();
     } catch (err) {
       setMessageError(
-        err instanceof Error ? err.message : 'Falha ao cancelar mensagem.',
+        formatSafeFirebaseError(err, 'Falha ao cancelar mensagem.'),
       );
     } finally {
       setCancelingMessage(false);
@@ -383,7 +396,7 @@ export function FullscreenScreenViewer({
   const isMyActiveMessage =
     Boolean(myUid) &&
     messageSignal?.fromUid === myUid &&
-    Boolean(messageSignal?.messageText);
+    (Boolean(messageSignal?.messageText) || (messageSignal?.chunkCount ?? 0) > 1);
   const canCancelPending =
     isMyActiveMessage && messageSignal?.status === 'ringing';
 
@@ -463,10 +476,23 @@ export function FullscreenScreenViewer({
         </div>
       ) : null}
 
+      {/* Visor flutuante arrastável da câmera local do H durante chamadas de vídeo */}
+      {showCameraControls && hasLocalCamera && localStream ? (
+        <LocalCameraPipVisor
+          stream={localStream}
+          facingMode={localFacingMode}
+          disabled={localVisorDisabled}
+          onDisable={() => setLocalVisorDisabled(true)}
+          onEnable={() => setLocalVisorDisabled(false)}
+          hiddenForPip={isInPictureInPicture}
+        />
+      ) : null}
+
       {/* Cabeçalho ocultado automaticamente no modo Picture-in-Picture */}
       {!isInPictureInPicture ? (
         <div
           data-pip-hide="true"
+          data-pip-top-bar="true"
           style={{ top: 'max(2.25rem, calc(env(safe-area-inset-top) + 1rem))' }}
           className="fixed inset-x-4 z-20 flex items-center justify-between gap-3 pointer-events-none"
         >
@@ -536,7 +562,7 @@ export function FullscreenScreenViewer({
           onClick={(event) => event.stopPropagation()}
         >
           {messageError ? (
-            <p className="text-[11px] text-amber-300 bg-[#11141B]/95 px-3 py-1 rounded-full">
+            <p className="w-fit max-w-[min(100%,28rem)] max-h-24 overflow-y-auto text-[11px] leading-snug text-amber-300 bg-[#11141B]/95 px-3.5 py-1.5 rounded-2xl text-center break-words [overflow-wrap:anywhere]">
               {messageError}
             </p>
           ) : canCancelPending ? (
@@ -601,7 +627,7 @@ export function FullscreenScreenViewer({
           onClick={(event) => event.stopPropagation()}
         >
           {showCameraControls && controlFeedback ? (
-            <p className="px-3 py-1 rounded-full bg-black/75 border border-white/15 text-[11px] text-[#C5CDDC] whitespace-nowrap">
+            <p className="max-w-[calc(100vw-2rem)] px-3 py-1 rounded-2xl bg-black/75 border border-white/15 text-[11px] text-[#C5CDDC] text-center break-words [overflow-wrap:anywhere]">
               {controlFeedback}
             </p>
           ) : null}
@@ -684,6 +710,28 @@ export function FullscreenScreenViewer({
                   <Flashlight className="w-5 h-5" aria-hidden="true" />
                 ) : (
                   <FlashlightOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+
+            {showCameraControls && onToggleMic ? (
+              <button
+                type="button"
+                data-testid="video_call_mic_toggle"
+                onClick={() => onToggleMic()}
+                aria-label={micMuted ? 'Ativar meu microfone' : 'Silenciar meu microfone'}
+                aria-pressed={micMuted}
+                title={micMuted ? 'Ativar meu microfone' : 'Silenciar meu microfone'}
+                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  micMuted
+                    ? 'bg-amber-400/90 border-amber-200/70 text-[#0A0C10]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                }`}
+              >
+                {micMuted ? (
+                  <MicOff className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <Mic className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
               </button>
             ) : null}

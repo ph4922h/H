@@ -10,6 +10,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  where,
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -142,18 +143,24 @@ export async function writeSignal(
   }
 }
 
-async function clearMessageChunksBestEffort(roomCode: string): Promise<void> {
+export async function clearMessageChunksBestEffort(
+  roomCode: string,
+  messageId?: string | null,
+  maxBatches = 120,
+): Promise<void> {
   try {
-    const q = query(
-      collection(db, 'rooms', roomCode, 'signals', 'message', 'chunks'),
-      limit(100),
-    );
-    const snap = await getDocs(q);
-    if (!snap.empty) {
+    const chunksCol = collection(db, 'rooms', roomCode, 'signals', 'message', 'chunks');
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const q = messageId
+        ? query(chunksCol, where('messageId', '==', messageId), limit(100))
+        : query(chunksCol, limit(100));
+      const snap = await getDocs(q);
+      if (snap.empty) break;
       await Promise.allSettled(snap.docs.map((item) => deleteDoc(item.ref)));
+      if (snap.size < 100) break;
     }
   } catch {
-    // Limpeza auxiliar não deve impedir o envio de nova mensagem
+    // Limpeza auxiliar não deve impedir o fluxo principal de mensagens
   }
 }
 
@@ -218,20 +225,26 @@ export async function sendScreenMessage(
       );
     }
   } catch (error) {
+    await clearMessageChunksBestEffort(roomCode, messageId);
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 
-  await writeSignal(roomCode, 'message', {
-    type: 'screen_message',
-    status: 'ringing',
-    fromUid,
-    toUid,
-    messageText: null,
-    messageId,
-    chunkCount: chunks.length,
-    offerSdp: null,
-    answerSdp: null,
-  });
+  try {
+    await writeSignal(roomCode, 'message', {
+      type: 'screen_message',
+      status: 'ringing',
+      fromUid,
+      toUid,
+      messageText: null,
+      messageId,
+      chunkCount: chunks.length,
+      offerSdp: null,
+      answerSdp: null,
+    });
+  } catch (error) {
+    await clearMessageChunksBestEffort(roomCode, messageId);
+    throw error;
+  }
 
   return { messageId, chunkCount: chunks.length };
 }

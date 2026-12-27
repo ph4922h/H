@@ -98,6 +98,7 @@ import {
   type TelemetryDoc,
 } from './services/roomService';
 import {
+  clearMessageChunksBestEffort,
   sendScreenMessage,
   subscribeSignal,
   writeSignal,
@@ -945,12 +946,16 @@ export default function App() {
 
   const handleCancelPendingMessage = async () => {
     if (!roomCode || !messageSignal) return;
+    const prevMessageId = messageSignal.messageId ?? null;
     try {
       await writeSignal(roomCode, 'message', {
         ...messageSignal,
         status: 'ended',
         messageText: messageSignal.messageText ?? null,
       });
+      if (prevMessageId) {
+        void clearMessageChunksBestEffort(roomCode, prevMessageId);
+      }
     } catch (err) {
       throw new Error(
         formatSafeFirebaseError(err, 'Falha ao cancelar mensagem.'),
@@ -960,12 +965,16 @@ export default function App() {
 
   const handleDismissMessage = async () => {
     if (!roomCode || !messageSignal) return;
+    const prevMessageId = messageSignal.messageId ?? null;
     try {
       await writeSignal(roomCode, 'message', {
         ...messageSignal,
         status: 'ended',
         messageText: messageSignal.messageText ?? null,
       });
+      if (prevMessageId) {
+        void clearMessageChunksBestEffort(roomCode, prevMessageId);
+      }
     } catch (err) {
       setPairingError(
         formatSafeFirebaseError(err, 'Falha ao confirmar leitura da mensagem.'),
@@ -1699,6 +1708,10 @@ export default function App() {
           controlsReady={rtc.callDataChannelState === 'open'}
           controlFeedback={rtc.controlFeedback}
           connectionPhase={rtc.callConnPhase}
+          localStream={rtc.localCallStream}
+          localFacingMode={rtc.localFacingMode}
+          micMuted={rtc.micMuted}
+          onToggleMic={rtc.handleToggleMic}
           hasLocalCamera={Boolean(rtc.localCallStream?.getVideoTracks().length)}
           switchingLocalCamera={rtc.switchingLocalCamera}
           onSwitchLocalCamera={() => void rtc.handleSwitchLocalCamera()}

@@ -36,6 +36,7 @@ import {
   type DeviceNotificationDoc,
   type DeviceRole,
 } from '../services/roomService';
+import { formatSafeFirebaseError } from '../lib/firebase';
 import type { SignalDoc } from '../services/webrtcService';
 
 export type ActiveModalType =
@@ -158,7 +159,7 @@ export function SimpleModal({
               }
             : undefined
         }
-        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-[#11141B] border border-white/[0.1] overflow-hidden max-h-[88dvh] flex flex-col will-change-transform"
+        className="w-full max-w-md min-w-0 rounded-t-3xl sm:rounded-2xl bg-[#11141B] border border-white/[0.1] overflow-hidden max-h-[88dvh] flex flex-col will-change-transform"
         onClick={(event) => event.stopPropagation()}
       >
         <div
@@ -185,7 +186,7 @@ export function SimpleModal({
         <div className="flex items-center px-5 py-3.5 border-b border-white/[0.07]">
           <h2 className="text-sm font-semibold text-[#F2F4F8]">{title}</h2>
         </div>
-        <div className="p-5 overflow-y-auto">{children}</div>
+        <div className="p-5 min-w-0 max-w-full overflow-x-hidden overflow-y-auto">{children}</div>
       </div>
     </div>
   );
@@ -687,9 +688,10 @@ export function MessageModalBody({
       setText('');
     } catch (err) {
       setSendError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível enviar a mensagem agora.',
+        formatSafeFirebaseError(
+          err,
+          'Não foi possível enviar a mensagem agora.',
+        ),
       );
     } finally {
       setSending(false);
@@ -703,9 +705,10 @@ export function MessageModalBody({
       await onCancelPendingMessage();
     } catch (err) {
       setSendError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível cancelar a mensagem.',
+        formatSafeFirebaseError(
+          err,
+          'Não foi possível cancelar a mensagem.',
+        ),
       );
     } finally {
       setCanceling(false);
@@ -713,7 +716,7 @@ export function MessageModalBody({
   };
 
   return (
-    <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
+    <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4 min-w-0 max-w-full overflow-x-hidden">
       <textarea
         ref={textareaRef}
         rows={5}
@@ -729,7 +732,7 @@ export function MessageModalBody({
       />
 
       {sendError ? (
-        <p className="text-xs text-amber-300 leading-relaxed">{sendError}</p>
+        <p className="min-w-0 max-w-full max-h-32 overflow-y-auto text-xs text-amber-300 leading-relaxed break-words [overflow-wrap:anywhere] whitespace-normal">{sendError}</p>
       ) : null}
 
       <div className="flex items-center justify-end gap-3">
@@ -744,8 +747,8 @@ export function MessageModalBody({
       </div>
 
       {shownText ? (
-        <div className="pt-3 border-t border-white/[0.06] space-y-2">
-          <p className="text-xs text-[#E2E6EF] break-words">
+        <div className="pt-3 border-t border-white/[0.06] space-y-2 min-w-0 max-w-full">
+          <p className="min-w-0 max-w-full max-h-40 overflow-y-auto text-xs text-[#E2E6EF] break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
             Última enviada: “{shownText}”
           </p>
           <div className="flex items-center justify-between gap-2">

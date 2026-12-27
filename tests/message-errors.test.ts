@@ -47,4 +47,28 @@ describe('unlimited chunked messaging and Firestore rules alignment', () => {
     assert.match(fb, /authInfo/);
     assert.match(fb, /Não foi possível concluir por falta de permissão no servidor\./);
   });
+
+  it('ensures modal and screen-share error containers wrap long text and clean orphan chunks', () => {
+    const modal = fs.readFileSync(
+      new URL('../src/components/SimpleActionModals.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(modal, /overflow-x-hidden/);
+    assert.match(modal, /\[overflow-wrap:anywhere\]/);
+    assert.match(modal, /formatSafeFirebaseError/);
+
+    const viewer = fs.readFileSync(
+      new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(viewer, /\[overflow-wrap:anywhere\]/);
+    assert.match(viewer, /formatSafeFirebaseError/);
+
+    const service = fs.readFileSync(
+      new URL('../src/services/webrtcService.ts', import.meta.url),
+      'utf8',
+    );
+    assert.match(service, /clearMessageChunksBestEffort\(roomCode,\s*messageId\)/);
+    assert.match(service, /where\('messageId',\s*'==',\s*messageId\)/);
+  });
 });
