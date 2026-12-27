@@ -88,6 +88,32 @@ function sanitizeTechnicalText(raw: string): string {
     .slice(0, 180);
 }
 
+function extractStructuredErrorDetails(rawMessage: string): {
+  isStructured: boolean;
+  innerError: string;
+} {
+  const trimmed = rawMessage.trim();
+  if (!trimmed.startsWith('{')) {
+    return { isStructured: false, innerError: trimmed };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      ('authInfo' in parsed || 'operationType' in parsed || 'providerInfo' in parsed)
+    ) {
+      const inner = typeof parsed.error === 'string' ? parsed.error : '';
+      return { isStructured: true, innerError: inner };
+    }
+  } catch {
+    if (trimmed.includes('"authInfo"') || trimmed.includes('"providerInfo"')) {
+      return { isStructured: true, innerError: '' };
+    }
+  }
+  return { isStructured: false, innerError: trimmed };
+}
+
 export function formatSafeFirebaseError(
   error: unknown,
   fallbackMessage: string,
@@ -97,24 +123,61 @@ export function formatSafeFirebaseError(
       ? (error as { code?: unknown; message?: unknown })
       : null;
   const code =
-    typeof errObj?.code === 'string' && errObj.code.trim()
-      ? sanitizeTechnicalText(errObj.code)
-      : null;
+    typeof errObj?.code === 'string' ? errObj.code.trim().toLowerCase() : '';
   const rawMessage =
     error instanceof Error
       ? error.message
       : typeof errObj?.message === 'string'
         ? errObj.message
         : '';
-  const cleanMessage = rawMessage ? sanitizeTechnicalText(rawMessage) : '';
 
-  if (code && cleanMessage && !cleanMessage.includes(code)) {
-    return `${fallbackMessage} (${code}: ${cleanMessage})`;
+  const { isStructured, innerError } = extractStructuredErrorDetails(rawMessage);
+  const combined = `${code} ${innerError}`.toLowerCase();
+
+  if (
+    combined.includes('permission-denied') ||
+    combined.includes('missing or insufficient permissions')
+  ) {
+    return `${fallbackMessage} Não foi possível concluir por falta de permissão no servidor.`;
   }
-  if (code) {
-    return `${fallbackMessage} (${code})`;
+  if (
+    combined.includes('unauthenticated') ||
+    combined.includes('auth/user-token-expired') ||
+    combined.includes('requires-recent-login')
+  ) {
+    return `${fallbackMessage} Sua sessão expirou. Entre novamente.`;
   }
-  if (cleanMessage) {
+  if (
+    combined.includes('unavailable') ||
+    combined.includes('offline') ||
+    combined.includes('network-request-failed')
+  ) {
+    return `${fallbackMessage} Verifique sua conexão com a internet e tente novamente.`;
+  }
+  if (combined.includes('resource-exhausted') || combined.includes('quota')) {
+    return `${fallbackMessage} O servidor atingiu um limite temporário. Tente novamente em instantes.`;
+  }
+  if (
+    combined.includes('invalid-argument') ||
+    combined.includes('exceeds the maximum') ||
+    combined.includes('excede o limite')
+  ) {
+    return `${fallbackMessage} O conteúdo excede o tamanho ou formato permitido.`;
+  }
+
+  // Nunca exibir JSON interno, authInfo, UIDs, e-mails ou dados sensíveis de autenticação
+  if (
+    isStructured ||
+    rawMessage.includes('authInfo') ||
+    rawMessage.includes('providerInfo') ||
+    rawMessage.includes('@') ||
+    rawMessage.trim().startsWith('{')
+  ) {
+    return fallbackMessage;
+  }
+
+  const cleanMessage = rawMessage ? sanitizeTechnicalText(rawMessage) : '';
+  if (cleanMessage && !cleanMessage.toLowerCase().includes('firebase')) {
     return `${fallbackMessage} (${cleanMessage})`;
   }
   return fallbackMessage;

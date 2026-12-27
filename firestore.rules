@@ -123,7 +123,7 @@ service cloud.firestore {
         && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
         && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
         && data.fromUid != data.toUid
-        && (!('messageText' in data) || data.messageText == null || (data.messageText is string && data.messageText.size() <= 280))
+        && (!('messageText' in data) || data.messageText == null || (data.messageText is string && data.messageText.size() <= 4922))
         && (!('offerSdp' in data) || data.offerSdp == null || (data.offerSdp is string && data.offerSdp.size() <= 16000))
         && (!('answerSdp' in data) || data.answerSdp == null || (data.answerSdp is string && data.answerSdp.size() <= 16000))
         && data.updatedAt == request.time;
