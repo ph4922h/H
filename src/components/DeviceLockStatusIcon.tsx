@@ -37,19 +37,7 @@ export function DeviceLockStatusIcon({
         strokeWidth={size === 'lg' ? '1.75' : '2'}
       />
       {kind === 'unlocked' ? (
-        <>
-          {size === 'lg' ? (
-            <circle
-              cx="12"
-              cy="16.5"
-              r="2.8"
-              stroke="currentColor"
-              strokeWidth="1.15"
-              strokeOpacity="0.4"
-            />
-          ) : null}
-          <circle cx="12" cy="16.5" r="1.35" fill="currentColor" />
-        </>
+        <circle cx="12" cy="16.5" r="1.35" fill="currentColor" />
       ) : kind === 'locked' ? (
         <>
           <path

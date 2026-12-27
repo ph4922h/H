@@ -1091,39 +1091,41 @@ export default function App() {
               aria-label="Estado, bateria e Wi-Fi do dispositivo conectado"
               className="flex items-center justify-end gap-2.5 text-xs text-[#C5CDDC] min-w-0 flex-1 overflow-hidden"
             >
-              <span
-                className="inline-flex items-center justify-center w-4 h-4 shrink-0"
-                role="img"
-                aria-label={lockStatus.label}
-                title={lockStatus.label}
-              >
-                <DeviceLockStatusIcon kind={lockStatus.kind} size="sm" />
-              </span>
+              <div className="flex items-center gap-[3px] min-w-0 justify-end">
+                <span
+                  className="inline-flex items-center justify-center w-4 h-4 shrink-0"
+                  role="img"
+                  aria-label={lockStatus.label}
+                  title={lockStatus.label}
+                >
+                  <DeviceLockStatusIcon kind={lockStatus.kind} size="sm" />
+                </span>
 
-              <span
-                className="inline-flex items-center gap-1 min-w-0 justify-end"
-                title={
-                  wifiName
-                    ? `Wi-Fi conectado: ${wifiName}`
-                    : 'Nome do Wi-Fi aguardando aparelho conectado'
-                }
-              >
-                <span className="inline-flex items-center justify-center w-[19px] h-[19px] shrink-0">
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-[19px] h-[19px] shrink-0 text-[var(--color-accent)]"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <path d="M1.22 8.44A15.8 15.8 0 0 1 22.78 8.44L20.59 10.78A12.6 12.6 0 0 0 3.41 10.78Z" />
-                    <path d="M4.77 12.25A10.6 10.6 0 0 1 19.23 12.25L17.05 14.59A7.4 7.4 0 0 0 6.95 14.59Z" />
-                    <path d="M12 20L8.32 16.05A5.4 5.4 0 0 1 15.68 16.05Z" />
-                  </svg>
+                <span
+                  className="inline-flex items-center gap-1 min-w-0 justify-end"
+                  title={
+                    wifiName
+                      ? `Wi-Fi conectado: ${wifiName}`
+                      : 'Nome do Wi-Fi aguardando aparelho conectado'
+                  }
+                >
+                  <span className="inline-flex items-center justify-center w-[19px] h-[19px] shrink-0">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="w-[19px] h-[19px] shrink-0 text-[var(--color-accent)]"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M1.22 8.44A15.8 15.8 0 0 1 22.78 8.44L20.59 10.78A12.6 12.6 0 0 0 3.41 10.78Z" />
+                      <path d="M4.77 12.25A10.6 10.6 0 0 1 19.23 12.25L17.05 14.59A7.4 7.4 0 0 0 6.95 14.59Z" />
+                      <path d="M12 20L8.32 16.05A5.4 5.4 0 0 1 15.68 16.05Z" />
+                    </svg>
+                  </span>
+                  <span className="min-w-0 text-white [overflow-wrap:anywhere] text-right leading-tight">
+                    {wifiName ?? '—'}
+                  </span>
                 </span>
-                <span className="min-w-0 text-white [overflow-wrap:anywhere] text-right leading-tight">
-                  {wifiName ?? '—'}
-                </span>
-              </span>
+              </div>
 
               <span className="inline-flex items-center gap-[1px] shrink-0">
                 <span
