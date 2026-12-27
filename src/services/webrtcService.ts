@@ -20,7 +20,10 @@ import {
   reportFirestoreError,
 } from '../lib/firebase';
 import {
+  MESSAGE_CHUNK_MAX_BYTES,
   buildRtcConfiguration,
+  splitMessageIntoUtf8Chunks,
+  utf8ByteLength,
   validateCandidatePayload,
   validateSignalPayload,
 } from '../lib/rtcHelpers';
@@ -35,6 +38,8 @@ export interface SignalDoc {
   fromUid: string;
   toUid: string;
   messageText?: string | null;
+  messageId?: string | null;
+  chunkCount?: number | null;
   offerSdp?: string | null;
   answerSdp?: string | null;
   updatedAt?: Timestamp | null;
@@ -115,7 +120,7 @@ export async function writeSignal(
   }
 
   try {
-    await setDoc(doc(db, 'rooms', roomCode, 'signals', channel), {
+    const docData: Record<string, unknown> = {
       type: payload.type,
       status: payload.status,
       fromUid: payload.fromUid,
@@ -124,10 +129,111 @@ export async function writeSignal(
       offerSdp: payload.offerSdp ?? null,
       answerSdp: payload.answerSdp ?? null,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (payload.messageId) {
+      docData.messageId = payload.messageId;
+    }
+    if (typeof payload.chunkCount === 'number' && payload.chunkCount > 0) {
+      docData.chunkCount = payload.chunkCount;
+    }
+    await setDoc(doc(db, 'rooms', roomCode, 'signals', channel), docData);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+async function clearMessageChunksBestEffort(roomCode: string): Promise<void> {
+  try {
+    const q = query(
+      collection(db, 'rooms', roomCode, 'signals', 'message', 'chunks'),
+      limit(100),
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      await Promise.allSettled(snap.docs.map((item) => deleteDoc(item.ref)));
+    }
+  } catch {
+    // Limpeza auxiliar não deve impedir o envio de nova mensagem
+  }
+}
+
+/**
+ * Envia mensagens sem limite artificial de caracteres:
+ * - Se couber em um único documento (<= 180 KB UTF-8), grava direto em signals/message.
+ * - Caso contrário, fragmenta por bytes UTF-8 (sem quebrar emojis) na subcoleção
+ *   signals/message/chunks em lotes pequenos e publica o sinal ringing somente ao final.
+ */
+export async function sendScreenMessage(
+  roomCode: string,
+  fromUid: string,
+  toUid: string,
+  rawText: string,
+): Promise<{ messageId: string | null; chunkCount: number }> {
+  const cleaned = rawText.trim();
+  if (!cleaned) {
+    throw new Error('Digite uma mensagem antes de enviar.');
+  }
+
+  if (utf8ByteLength(cleaned) <= MESSAGE_CHUNK_MAX_BYTES) {
+    await writeSignal(roomCode, 'message', {
+      type: 'screen_message',
+      status: 'ringing',
+      fromUid,
+      toUid,
+      messageText: cleaned,
+      offerSdp: null,
+      answerSdp: null,
+    });
+    return { messageId: null, chunkCount: 1 };
+  }
+
+  const chunks = splitMessageIntoUtf8Chunks(cleaned, MESSAGE_CHUNK_MAX_BYTES);
+  const rand = Math.random().toString(36).slice(2, 10);
+  const messageId = `m_${Date.now()}_${rand}`;
+  const path = `rooms/${roomCode}/signals/message/chunks`;
+
+  await clearMessageChunksBestEffort(roomCode);
+
+  // Grava em pequenos lotes sequenciais para manter baixo consumo de memória/rede
+  const batchSize = 5;
+  try {
+    for (let i = 0; i < chunks.length; i += batchSize) {
+      const slice = chunks.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map((text, offset) => {
+          const index = i + offset;
+          const chunkId = `${messageId}_${String(index).padStart(6, '0')}`;
+          return setDoc(
+            doc(db, 'rooms', roomCode, 'signals', 'message', 'chunks', chunkId),
+            {
+              fromUid,
+              messageId,
+              index,
+              total: chunks.length,
+              text,
+              createdAt: serverTimestamp(),
+            },
+          );
+        }),
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  await writeSignal(roomCode, 'message', {
+    type: 'screen_message',
+    status: 'ringing',
+    fromUid,
+    toUid,
+    messageText: null,
+    messageId,
+    chunkCount: chunks.length,
+    offerSdp: null,
+    answerSdp: null,
+  });
+
+  return { messageId, chunkCount: chunks.length };
 }
 
 export async function addIceCandidate(

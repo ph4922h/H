@@ -14,8 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  MAX_MESSAGE_LENGTH,
-  clampMessageLength,
   describeRtcPhaseLabel,
   hasVideoFrameAdvanced,
   mergePastedMessageText,
@@ -318,7 +316,6 @@ export function FullscreenScreenViewer({
       pastedText: pasted,
       selectionStart: start,
       selectionEnd: end,
-      maxLength: MAX_MESSAGE_LENGTH,
     });
     setMessageText(nextText);
     if (messageError) setMessageError(null);
@@ -332,7 +329,7 @@ export function FullscreenScreenViewer({
 
   const handleMessageSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const cleaned = clampMessageLength(messageText.trim(), MAX_MESSAGE_LENGTH);
+    const cleaned = messageText.trim();
     if (!cleaned || !onSendMessage || sendingMessage) return;
     setSendingMessage(true);
     setMessageError(null);
@@ -562,11 +559,10 @@ export function FullscreenScreenViewer({
               ref={messageInputRef}
               type="text"
               autoFocus
-              maxLength={MAX_MESSAGE_LENGTH}
-              value={messageText}
+                    value={messageText}
               onPaste={handleMessagePaste}
               onChange={(event) => {
-                setMessageText(clampMessageLength(event.target.value, MAX_MESSAGE_LENGTH));
+                setMessageText(event.target.value);
                 if (messageError) setMessageError(null);
               }}
               placeholder="Digite aqui…"

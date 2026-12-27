@@ -2,35 +2,43 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  MAX_MESSAGE_LENGTH,
-  clampMessageLength,
-  validateSignalPayload,
+  MESSAGE_CHUNK_MAX_BYTES,
+  reassembleMessageChunks,
+  splitMessageIntoUtf8Chunks,
+  utf8ByteLength,
 } from '../src/lib/rtcHelpers.ts';
 
-// Pure local verification of the error sanitization & rule/limit alignment
-describe('long message limits and Firestore rules alignment', () => {
-  it('supports short, medium, long, emoji-heavy, and special-char messages up to 4922', () => {
+describe('unlimited chunked messaging and Firestore rules alignment', () => {
+  it('round-trips short, medium, 200KB, 600KB, emoji-heavy, and special-char messages intact', () => {
     const samples = [
       'Oi',
-      'a'.repeat(500),
-      'x'.repeat(MAX_MESSAGE_LENGTH),
-      '😀🔥❤️🎉'.repeat(500),
-      'Teste especial: @#$%&*()_+-=[]{}|;\':",.<>?/\\\n\t éãõç!',
+      'a'.repeat(5_000),
+      'x'.repeat(210_000),
+      '😀🔥❤️🎉'.repeat(30_000), // ~480 KB UTF-8 emojis
+      ('Teste especial: @#$%&*()_+-=[]{}|;\':",.<>?/\\\n\t éãõç!\n').repeat(12_000),
     ];
     for (const msg of samples) {
-      assert.equal(clampMessageLength(msg), msg);
-      assert.equal(validateSignalPayload({ messageText: msg }).ok, true);
+      const chunks = splitMessageIntoUtf8Chunks(msg, MESSAGE_CHUNK_MAX_BYTES);
+      assert.ok(chunks.length >= 1);
+      for (const c of chunks) {
+        assert.ok(utf8ByteLength(c) <= MESSAGE_CHUNK_MAX_BYTES);
+      }
+      const map = new Map<number, string>(chunks.map((t, i) => [i, t]));
+      assert.equal(reassembleMessageChunks(map, chunks.length), msg);
+      // Detect missing chunk safely
+      if (chunks.length > 1) {
+        map.delete(0);
+        assert.equal(reassembleMessageChunks(map, chunks.length), null);
+      }
     }
-    assert.equal(
-      validateSignalPayload({ messageText: 'z'.repeat(MAX_MESSAGE_LENGTH + 1) }).ok,
-      false,
-    );
   });
 
-  it('matches firestore.rules messageText size limit to MAX_MESSAGE_LENGTH', () => {
+  it('defines strict chunk rules and removes 280/4922 caps in firestore.rules', () => {
     const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
-    assert.match(rules, /data\.messageText\.size\(\)\s*<=\s*4922/);
-    assert.doesNotMatch(rules, /data\.messageText\.size\(\)\s*<=\s*280/);
+    assert.match(rules, /function isValidMessageChunk\(data\)/);
+    assert.match(rules, /match \/chunks\/\{chunkId\}/);
+    assert.match(rules, /data\.messageText\.size\(\)\s*<=\s*200000/);
+    assert.doesNotMatch(rules, /data\.messageText\.size\(\)\s*<=\s*(280|4922)/);
   });
 
   it('never leaks authInfo, email, or uid in formatSafeFirebaseError source contract', () => {

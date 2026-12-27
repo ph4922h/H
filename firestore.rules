@@ -117,16 +117,29 @@ service cloud.firestore {
 
     function isValidSignal(data) {
       return data.keys().hasAll(['type', 'status', 'fromUid', 'toUid', 'updatedAt'])
-        && data.keys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'offerSdp', 'answerSdp', 'updatedAt'])
+        && data.keys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'messageId', 'chunkCount', 'offerSdp', 'answerSdp', 'updatedAt'])
         && data.type in ['audio_call', 'video_call', 'screen_share', 'screen_message']
         && data.status in ['idle', 'ringing', 'accepted', 'rejected', 'ended']
         && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
         && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
         && data.fromUid != data.toUid
-        && (!('messageText' in data) || data.messageText == null || (data.messageText is string && data.messageText.size() <= 4922))
+        && (!('messageText' in data) || data.messageText == null || (data.messageText is string && data.messageText.size() <= 200000))
+        && (!('messageId' in data) || data.messageId == null || (data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 128))
+        && (!('chunkCount' in data) || data.chunkCount == null || (data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 10000))
         && (!('offerSdp' in data) || data.offerSdp == null || (data.offerSdp is string && data.offerSdp.size() <= 16000))
         && (!('answerSdp' in data) || data.answerSdp == null || (data.answerSdp is string && data.answerSdp.size() <= 16000))
         && data.updatedAt == request.time;
+    }
+
+    function isValidMessageChunk(data) {
+      return data.keys().hasAll(['fromUid', 'messageId', 'index', 'total', 'text', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'messageId', 'index', 'total', 'text', 'createdAt'])
+        && data.fromUid is string && data.fromUid == request.auth.uid && data.fromUid.size() <= 128
+        && data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 128
+        && data.index is number && data.index >= 0 && data.index < data.total
+        && data.total is number && data.total >= 1 && data.total <= 10000
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 200000
+        && data.createdAt == request.time;
     }
 
     function isValidCandidate(data) {
@@ -226,7 +239,7 @@ service cloud.firestore {
         allow update: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message']
           && isValidSignal(incoming())
           && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'offerSdp', 'answerSdp', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'messageId', 'chunkCount', 'offerSdp', 'answerSdp', 'updatedAt']);
         allow delete: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message'] && isRoomMember(roomId);
 
         match /candidates/{candidateId} {
@@ -238,6 +251,17 @@ service cloud.firestore {
             && isRoomMember(roomId);
           allow update: if false;
           allow delete: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen'] && isValidId(candidateId) && isRoomMember(roomId);
+        }
+
+        match /chunks/{chunkId} {
+          allow list: if isRoomCode(roomId) && signalId == 'message' && isRoomMember(roomId);
+          allow get: if isRoomCode(roomId) && signalId == 'message' && isValidId(chunkId) && isRoomMember(roomId);
+          allow create: if isVerified() && isRoomCode(roomId) && signalId == 'message'
+            && isValidId(chunkId)
+            && isValidMessageChunk(incoming())
+            && isRoomMember(roomId);
+          allow update: if false;
+          allow delete: if isVerified() && isRoomCode(roomId) && signalId == 'message' && isValidId(chunkId) && isRoomMember(roomId);
         }
       }
 

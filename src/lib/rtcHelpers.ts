@@ -1,6 +1,7 @@
 import type { SignalChannel, SignalDoc, SignalStatus } from '../services/webrtcService';
 
-export const MAX_MESSAGE_LENGTH = 4922;
+export const MESSAGE_CHUNK_MAX_BYTES = 180_000;
+export const MAX_MESSAGE_DOCUMENT_CHARS = 200_000;
 export const MAX_SDP_LENGTH = 16000;
 export const MAX_CANDIDATE_LENGTH = 2048;
 export const MAX_SDP_MID_LENGTH = 64;
@@ -170,10 +171,73 @@ export async function flushIceCandidateQueue(
   return added;
 }
 
-export function clampMessageLength(
+export function utf8ByteLengthOfCodePoint(codePoint: number): number {
+  if (codePoint <= 0x7f) return 1;
+  if (codePoint <= 0x7ff) return 2;
+  if (codePoint <= 0xffff) return 3;
+  return 4;
+}
+
+export function utf8ByteLength(value: string): number {
+  let total = 0;
+  for (let i = 0; i < value.length; ) {
+    const cp = value.codePointAt(i)!;
+    total += utf8ByteLengthOfCodePoint(cp);
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return total;
+}
+
+/**
+ * Divide mensagens longas em partes seguras por bytes UTF-8, respeitando fronteiras
+ * de code point (nunca corta emojis/pares substitutos ao meio).
+ */
+export function splitMessageIntoUtf8Chunks(
   value: string,
-  maxLength: number = MAX_MESSAGE_LENGTH,
-): string {
+  maxBytes: number = MESSAGE_CHUNK_MAX_BYTES,
+): string[] {
+  if (!value) return [];
+  const limit = Math.max(4, maxBytes);
+  const chunks: string[] = [];
+  let start = 0;
+  let bytes = 0;
+  for (let i = 0; i < value.length; ) {
+    const cp = value.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const cpBytes = utf8ByteLengthOfCodePoint(cp);
+    if (bytes + cpBytes > limit && i > start) {
+      chunks.push(value.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += cpBytes;
+    i += step;
+  }
+  if (start < value.length) {
+    chunks.push(value.slice(start));
+  }
+  return chunks;
+}
+
+export function reassembleMessageChunks(
+  chunks: Map<number, string>,
+  expectedCount: number,
+): string | null {
+  if (expectedCount <= 0 || chunks.size !== expectedCount) return null;
+  let out = '';
+  for (let i = 0; i < expectedCount; i++) {
+    const part = chunks.get(i);
+    if (part === undefined) return null;
+    out += part;
+  }
+  return out;
+}
+
+/**
+ * Mantida para compatibilidade; sem limite artificial quando maxLength não é especificado.
+ */
+export function clampMessageLength(value: string, maxLength?: number): string {
+  if (maxLength === undefined) return value;
   if (maxLength <= 0) return '';
   return value.slice(0, maxLength);
 }
@@ -185,19 +249,15 @@ export function mergePastedMessageText(params: {
   selectionEnd: number;
   maxLength?: number;
 }): { nextText: string; nextCursor: number } {
-  const {
-    currentText,
-    pastedText,
-    selectionStart,
-    selectionEnd,
-    maxLength = MAX_MESSAGE_LENGTH,
-  } = params;
+  const { currentText, pastedText, selectionStart, selectionEnd, maxLength } = params;
   const safeStart = Math.max(0, Math.min(currentText.length, selectionStart));
   const safeEnd = Math.max(safeStart, Math.min(currentText.length, selectionEnd));
   const before = currentText.slice(0, safeStart);
   const after = currentText.slice(safeEnd);
-  const available = Math.max(0, maxLength - (before.length + after.length));
-  const acceptedPaste = pastedText.slice(0, available);
+  const acceptedPaste =
+    maxLength === undefined
+      ? pastedText
+      : pastedText.slice(0, Math.max(0, maxLength - (before.length + after.length)));
   const nextText = clampMessageLength(`${before}${acceptedPaste}${after}`, maxLength);
   const nextCursor = Math.min(nextText.length, safeStart + acceptedPaste.length);
   return { nextText, nextCursor };
@@ -206,10 +266,10 @@ export function mergePastedMessageText(params: {
 export function validateSignalPayload(
   payload: Pick<SignalDoc, 'messageText' | 'offerSdp' | 'answerSdp'>,
 ): { ok: true } | { ok: false; reason: string } {
-  if (payload.messageText && payload.messageText.length > MAX_MESSAGE_LENGTH) {
+  if (payload.messageText && payload.messageText.length > MAX_MESSAGE_DOCUMENT_CHARS) {
     return {
       ok: false,
-      reason: `Mensagem excede o limite de ${MAX_MESSAGE_LENGTH} caracteres.`,
+      reason: 'Use envio fragmentado para mensagens acima da capacidade de um único documento do Firestore.',
     };
   }
   if (payload.offerSdp && payload.offerSdp.length > MAX_SDP_LENGTH) {

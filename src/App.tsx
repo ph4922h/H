@@ -77,7 +77,6 @@ import {
   type PermissionGuidanceInfo,
 } from './lib/permissionsManager';
 import {
-  MAX_MESSAGE_LENGTH,
   resolveIncomingMessageSenderLabel,
   shouldAutoRetryScreenOnUnlock,
   type MediaCallDirection,
@@ -99,6 +98,7 @@ import {
   type TelemetryDoc,
 } from './services/roomService';
 import {
+  sendScreenMessage,
   subscribeSignal,
   writeSignal,
   type SignalDoc,
@@ -933,20 +933,9 @@ export default function App() {
     if (!cleaned) {
       throw new Error('Digite uma mensagem antes de enviar.');
     }
-    if (cleaned.length > MAX_MESSAGE_LENGTH) {
-      throw new Error(`Mensagem excede o limite de ${MAX_MESSAGE_LENGTH} caracteres.`);
-    }
     try {
-      await writeSignal(roomCode, 'message', {
-        type: 'screen_message',
-        status: 'ringing',
-        fromUid: user.uid,
-        toUid: peerUid,
-        messageText: cleaned,
-        offerSdp: null,
-        answerSdp: null,
-      });
-      setLastSentMessage(cleaned);
+      await sendScreenMessage(roomCode, user.uid, peerUid, cleaned);
+      setLastSentMessage(cleaned.length > 500 ? `${cleaned.slice(0, 500)}…` : cleaned);
     } catch (err) {
       throw new Error(
         formatSafeFirebaseError(err, 'Falha ao gravar mensagem no Firestore.'),

@@ -24,8 +24,6 @@ import {
   type DeviceLockStatusKind,
 } from '../lib/connectionState';
 import {
-  MAX_MESSAGE_LENGTH,
-  clampMessageLength,
   describeRtcPhaseLabel,
   mergePastedMessageText,
   resolveOutgoingMessageStatusLabel,
@@ -641,8 +639,15 @@ export function MessageModalBody({
   const [sendError, setSendError] = useState<string | null>(null);
 
   const isMySignal =
-    Boolean(myUid) && messageSignal?.fromUid === myUid && Boolean(messageSignal.messageText);
-  const shownText = isMySignal ? messageSignal!.messageText! : lastSentMessage;
+    Boolean(myUid) &&
+    messageSignal?.fromUid === myUid &&
+    (Boolean(messageSignal.messageText) || (messageSignal.chunkCount ?? 0) > 1);
+  const shownText =
+    isMySignal && messageSignal?.messageText
+      ? messageSignal.messageText.length > 500
+        ? `${messageSignal.messageText.slice(0, 500)}…`
+        : messageSignal.messageText
+      : lastSentMessage;
   const statusInfo = isMySignal
     ? resolveOutgoingMessageStatusLabel(messageSignal!.status)
     : null;
@@ -660,7 +665,6 @@ export function MessageModalBody({
       pastedText: pasted,
       selectionStart: start,
       selectionEnd: end,
-      maxLength: MAX_MESSAGE_LENGTH,
     });
     setText(nextText);
     if (sendError) setSendError(null);
@@ -674,7 +678,7 @@ export function MessageModalBody({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const cleaned = clampMessageLength(text.trim(), MAX_MESSAGE_LENGTH);
+    const cleaned = text.trim();
     if (!cleaned || !isPaired) return;
     setSending(true);
     setSendError(null);
@@ -713,11 +717,10 @@ export function MessageModalBody({
       <textarea
         ref={textareaRef}
         rows={5}
-        maxLength={MAX_MESSAGE_LENGTH}
         value={text}
         onPaste={handlePaste}
         onChange={(event) => {
-          setText(clampMessageLength(event.target.value, MAX_MESSAGE_LENGTH));
+          setText(event.target.value);
           if (sendError) setSendError(null);
         }}
         placeholder="Digite aqui…"

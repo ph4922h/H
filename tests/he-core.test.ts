@@ -23,7 +23,11 @@ import {
   CAMERA_RECONNECT_WINDOW_MS,
   IceCandidateQueue,
   MAX_CANDIDATE_LENGTH,
-  MAX_MESSAGE_LENGTH,
+  MAX_MESSAGE_DOCUMENT_CHARS,
+  MESSAGE_CHUNK_MAX_BYTES,
+  reassembleMessageChunks,
+  splitMessageIntoUtf8Chunks,
+  utf8ByteLength,
   MAX_SDP_LENGTH,
   RECONNECT_RESPONSE_TIMEOUT_MS,
   SCREEN_RECONNECT_WINDOW_MS,
@@ -220,9 +224,9 @@ describe('IceCandidateQueue', () => {
 });
 
 describe('signaling validation and role resolution', () => {
-  it('enforces exact 4922 character limit across input, paste truncation, and payload validation', () => {
-    assert.equal(MAX_MESSAGE_LENGTH, 4922);
-    assert.equal(clampMessageLength('x'.repeat(5000)).length, 4922);
+  it('removes artificial 4922 limit and preserves full pasted text losslessly', () => {
+    const big = 'x'.repeat(50_000);
+    assert.equal(clampMessageLength(big).length, 50_000);
 
     const pasted = mergePastedMessageText({
       currentText: 'a'.repeat(4910),
@@ -230,34 +234,41 @@ describe('signaling validation and role resolution', () => {
       selectionStart: 4910,
       selectionEnd: 4910,
     });
-    assert.equal(pasted.nextText.length, 4922);
-    assert.equal(pasted.nextText.endsWith('bcdefghijklm'), true);
-    assert.equal(pasted.nextCursor, 4922);
+    assert.equal(pasted.nextText.length, 4935);
+    assert.equal(pasted.nextCursor, 4935);
 
     const replaced = mergePastedMessageText({
       currentText: 'hello world',
       pastedText: 'XYZ',
       selectionStart: 6,
       selectionEnd: 11,
-      maxLength: 10,
     });
     assert.equal(replaced.nextText, 'hello XYZ');
     assert.equal(replaced.nextCursor, 9);
   });
 
-  it('validates Firestore rule size limits strictly', () => {
+  it('splits and reassembles huge UTF-8/emoji messages cleanly without losing data', () => {
     assert.equal(
-      validateSignalPayload({ messageText: 'a'.repeat(MAX_MESSAGE_LENGTH) }).ok,
+      validateSignalPayload({ messageText: 'a'.repeat(MAX_MESSAGE_DOCUMENT_CHARS) }).ok,
       true,
     );
     assert.equal(
-      validateSignalPayload({ messageText: 'a'.repeat(MAX_MESSAGE_LENGTH + 1) }).ok,
+      validateSignalPayload({ messageText: 'a'.repeat(MAX_MESSAGE_DOCUMENT_CHARS + 1) }).ok,
       false,
     );
     assert.equal(
       validateSignalPayload({ offerSdp: 'x'.repeat(MAX_SDP_LENGTH + 1) }).ok,
       false,
     );
+
+    const emojiHeavy = 'Olá 🌍🔥❤️✨\n'.repeat(25_000);
+    const chunks = splitMessageIntoUtf8Chunks(emojiHeavy, MESSAGE_CHUNK_MAX_BYTES);
+    assert.ok(chunks.length >= 2);
+    for (const part of chunks) {
+      assert.ok(utf8ByteLength(part) <= MESSAGE_CHUNK_MAX_BYTES);
+    }
+    const map = new Map<number, string>(chunks.map((text, idx) => [idx, text]));
+    assert.equal(reassembleMessageChunks(map, chunks.length), emojiHeavy);
     assert.equal(
       validateCandidatePayload({ candidate: 'c'.repeat(MAX_CANDIDATE_LENGTH) }).ok,
       true,
