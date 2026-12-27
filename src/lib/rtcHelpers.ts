@@ -312,10 +312,17 @@ export function parseDeviceControlAck(raw: string): DeviceControlAckPayload | nu
       typeof parsed.locked === 'boolean' &&
       typeof parsed.screenOn === 'boolean'
     ) {
-      const updatedAtMs =
-        typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
-          ? parsed.updatedAtMs
-          : undefined;
+      let updatedAtMs: number | undefined;
+      if (parsed.updatedAtMs !== undefined && parsed.updatedAtMs !== null) {
+        if (
+          typeof parsed.updatedAtMs !== 'number' ||
+          !Number.isFinite(parsed.updatedAtMs) ||
+          parsed.updatedAtMs <= 0
+        ) {
+          return null;
+        }
+        updatedAtMs = parsed.updatedAtMs;
+      }
       return {
         type: 'device_lock_state',
         locked: parsed.locked,
@@ -410,6 +417,12 @@ export function describeDeviceControlError(code: string): string {
     case 'front_camera':
     case 'front_camera_active':
       return 'Lanterna indisponível na câmera frontal. Inverta para a câmera traseira.';
+    case 'video_inactive':
+      return 'A câmera do aparelho E não está ativa para este controle.';
+    case 'single_camera':
+      return 'O aparelho E possui apenas uma câmera disponível.';
+    case 'switch_failed':
+      return 'Não foi possível alternar a câmera no aparelho E.';
     case 'camera_in_use':
     case 'camera_busy':
       return 'Câmera ocupada ou bloqueada por outro aplicativo no aparelho E.';

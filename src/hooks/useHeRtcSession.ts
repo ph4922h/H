@@ -41,7 +41,7 @@ interface UseHeRtcSessionParams {
   onCallAcceptedModal?: (type: 'audio_call' | 'video_call') => void;
   canRequestRemoteMedia?: boolean;
   remoteMediaBlockedReason?: string | null;
-  onLiveLockState?: (reading: LiveDeviceLockReading) => void;
+  onLiveLockState?: (reading: LiveDeviceLockReading | null) => void;
   onCallEndedModal?: () => void;
   onScreenEndedModal?: () => void;
 }
@@ -320,6 +320,8 @@ export function useHeRtcSession({
         setTorchPending(false);
         confirmedTorchOnRef.current = false;
         setTorchOn(false);
+        setLiveLockState(null);
+        onLiveLockStateRef.current?.(null);
         clearControlTimers();
       };
       channel.onerror = () => {
@@ -337,10 +339,12 @@ export function useHeRtcSession({
         if (!ack) return;
 
         if (ack.type === 'device_lock_state') {
+          const receivedAtMs = Date.now();
           const reading: LiveDeviceLockReading = {
             locked: ack.locked,
             screenOn: ack.screenOn,
-            updatedAtMs: ack.updatedAtMs ?? Date.now(),
+            updatedAtMs: ack.updatedAtMs ?? receivedAtMs,
+            receivedAtMs,
           };
           setLiveLockState(reading);
           onLiveLockStateRef.current?.(reading);
@@ -447,6 +451,8 @@ export function useHeRtcSession({
     setCallConnPhase('idle');
     setCallDataChannelState('closed');
     setControlFeedback(null);
+    setLiveLockState(null);
+    onLiveLockStateRef.current?.(null);
     confirmedTorchOnRef.current = false;
     setTorchOn(false);
     setTorchPending(false);

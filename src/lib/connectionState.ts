@@ -279,6 +279,7 @@ export function hasNewerLocationReading(
 }
 
 export const LOCK_STATE_FRESH_WINDOW_MS = 2 * 60 * 1000;
+export const LOCK_STATE_MAX_FUTURE_SKEW_MS = 30 * 1000;
 
 export type DeviceLockStatusKind =
   | 'unpaired'
@@ -287,10 +288,13 @@ export type DeviceLockStatusKind =
   | 'locked'
   | 'unlocked';
 
+export type DeviceLockStatusSource = 'telemetry' | 'datachannel' | null;
+
 export interface LiveDeviceLockReading {
   locked: boolean;
   screenOn: boolean;
   updatedAtMs: number;
+  receivedAtMs?: number;
 }
 
 export interface DeviceLockStatusSummary {
@@ -299,12 +303,22 @@ export interface DeviceLockStatusSummary {
   detail: string;
   canRequestMedia: boolean;
   ageMs: number | null;
+  source?: DeviceLockStatusSource;
+  expiresAtMs?: number | null;
+}
+
+function isReasonableTimestampMs(tsMs: number, nowMs: number): boolean {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return false;
+  return tsMs - nowMs <= LOCK_STATE_MAX_FUTURE_SKEW_MS;
 }
 
 /**
  * Avalia o estado de bloqueio/tela do dispositivo E de forma honesta e conservadora.
- * Nunca assume que estar conectado no Wi-Fi ou WebRTC significa que E está desbloqueado.
- * Só libera solicitações de tela, câmera e áudio quando há confirmação recente de desbloqueio.
+ * - Prioriza serverTimestamp() do Firestore para leituras persistidas.
+ * - Usa receivedAtMs local para leituras recebidas ao vivo via RTCDataChannel,
+ *   impedindo que relógios adiantados ou atrasados no aparelho E distorçam a validade.
+ * - Rejeita timestamps ausentes, inválidos ou adiantados além da tolerância de skew.
+ * - Só libera solicitações de tela, câmera e áudio quando há confirmação recente de desbloqueio.
  */
 export function evaluateDeviceLockStatus(params: {
   isPaired: boolean;
@@ -324,51 +338,77 @@ export function evaluateDeviceLockStatus(params: {
       detail: 'Conecte o aplicativo E para verificar se está desbloqueado.',
       canRequestMedia: false,
       ageMs: null,
+      source: null,
+      expiresAtMs: null,
     };
   }
 
   let candidateLocked: boolean | null = null;
   let candidateScreenOn: boolean | null = null;
-  let candidateMs: number | null = null;
+  let candidateFreshnessMs: number | null = null;
+  let candidateSource: DeviceLockStatusSource = null;
 
   const hasTelemetryLock =
     telemetry &&
     typeof telemetry.deviceLocked === 'boolean' &&
     typeof telemetry.screenOn === 'boolean';
-  const telemetryMs = hasTelemetryLock
+  const rawTelemetryMs = hasTelemetryLock
     ? extractTimestampMs(telemetry.lockStateUpdatedAt ?? null)
     : null;
+  const telemetryMs =
+    rawTelemetryMs !== null && isReasonableTimestampMs(rawTelemetryMs, nowMs)
+      ? rawTelemetryMs
+      : null;
 
   if (hasTelemetryLock && telemetryMs !== null) {
     candidateLocked = telemetry.deviceLocked!;
     candidateScreenOn = telemetry.screenOn!;
-    candidateMs = telemetryMs;
+    candidateFreshnessMs = telemetryMs;
+    candidateSource = 'telemetry';
   }
 
   if (
     liveLockState &&
     typeof liveLockState.locked === 'boolean' &&
     typeof liveLockState.screenOn === 'boolean' &&
-    Number.isFinite(liveLockState.updatedAtMs)
+    Number.isFinite(liveLockState.updatedAtMs) &&
+    liveLockState.updatedAtMs > 0
   ) {
-    if (candidateMs === null || liveLockState.updatedAtMs >= candidateMs) {
-      candidateLocked = liveLockState.locked;
-      candidateScreenOn = liveLockState.screenOn;
-      candidateMs = liveLockState.updatedAtMs;
+    const hasValidReceivedAt =
+      typeof liveLockState.receivedAtMs === 'number' &&
+      Number.isFinite(liveLockState.receivedAtMs) &&
+      liveLockState.receivedAtMs > 0;
+    const liveFreshnessMs = hasValidReceivedAt
+      ? liveLockState.receivedAtMs!
+      : liveLockState.updatedAtMs;
+
+    if (isReasonableTimestampMs(liveFreshnessMs, nowMs)) {
+      if (candidateFreshnessMs === null || liveFreshnessMs >= candidateFreshnessMs) {
+        candidateLocked = liveLockState.locked;
+        candidateScreenOn = liveLockState.screenOn;
+        candidateFreshnessMs = liveFreshnessMs;
+        candidateSource = 'datachannel';
+      }
     }
   }
 
-  if (candidateLocked === null || candidateScreenOn === null || candidateMs === null) {
+  if (
+    candidateLocked === null ||
+    candidateScreenOn === null ||
+    candidateFreshnessMs === null
+  ) {
     return {
       kind: 'unknown',
       label: 'Estado de bloqueio de E desconhecido',
       detail: 'Aguardando confirmação recente de tela ligada e desbloqueio enviada pelo app E.',
       canRequestMedia: false,
       ageMs: null,
+      source: null,
+      expiresAtMs: null,
     };
   }
 
-  const ageMs = Math.max(0, nowMs - candidateMs);
+  const ageMs = Math.max(0, nowMs - candidateFreshnessMs);
   if (ageMs > LOCK_STATE_FRESH_WINDOW_MS) {
     return {
       kind: 'stale',
@@ -376,8 +416,12 @@ export function evaluateDeviceLockStatus(params: {
       detail: `Última confirmação recebida ${formatRelativeAgePtBr(ageMs)}. Aguardando nova leitura de E.`,
       canRequestMedia: false,
       ageMs,
+      source: candidateSource,
+      expiresAtMs: null,
     };
   }
+
+  const expiresAtMs = candidateFreshnessMs + LOCK_STATE_FRESH_WINDOW_MS;
 
   if (candidateLocked || !candidateScreenOn) {
     return {
@@ -386,6 +430,8 @@ export function evaluateDeviceLockStatus(params: {
       detail: 'Solicitações de tela, câmera e áudio ficam bloqueadas enquanto E estiver bloqueado ou com a tela apagada.',
       canRequestMedia: false,
       ageMs,
+      source: candidateSource,
+      expiresAtMs,
     };
   }
 
@@ -395,6 +441,8 @@ export function evaluateDeviceLockStatus(params: {
     detail: 'Tela ligada e desbloqueio confirmados recentemente por E.',
     canRequestMedia: true,
     ageMs,
+    source: candidateSource,
+    expiresAtMs,
   };
 }
 

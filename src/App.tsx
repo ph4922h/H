@@ -411,6 +411,20 @@ export default function App() {
   );
   const canRequestRemoteMedia = canRequestRemoteMediaFromE(lockStatus);
 
+  // Reavalia imediatamente no limite exato da janela de 2 min (sem esperar o tick de 30s)
+  useEffect(() => {
+    const expiresAtMs = lockStatus.expiresAtMs;
+    if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) return;
+    const delayMs = Math.max(50, expiresAtMs - Date.now() + 25);
+    const timer = window.setTimeout(() => setNowMs(Date.now()), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [lockStatus.expiresAtMs]);
+
+  const handleLiveLockState = useCallback((reading: LiveDeviceLockReading | null) => {
+    setLiveLockState(reading);
+    setNowMs(Date.now());
+  }, []);
+
   const rtc = useHeRtcSession({
     roomCode,
     userUid: user?.uid ?? null,
@@ -419,7 +433,7 @@ export default function App() {
     screenSignal,
     canRequestRemoteMedia,
     remoteMediaBlockedReason: lockStatus.detail,
-    onLiveLockState: setLiveLockState,
+    onLiveLockState: handleLiveLockState,
     onCameraReady: useCallback(() => {
       setActiveModal((prev) => (prev === 'camera' ? null : prev));
     }, []),

@@ -636,3 +636,129 @@ describe('device_lock_state parsing and E lock gating', () => {
     assert.equal(canRequestRemoteMediaFromE(liveOverrideLocked), false);
   });
 });
+
+
+describe('device lock clock skew, expiry boundary, session cleanup, and E error codes', () => {
+  it('rejects malformed or non-positive updatedAtMs in device_lock_state', () => {
+    assert.equal(
+      parseDeviceControlAck(
+        JSON.stringify({ type: 'device_lock_state', locked: false, screenOn: true, updatedAtMs: -1 }),
+      ),
+      null,
+    );
+    assert.equal(
+      parseDeviceControlAck(
+        JSON.stringify({ type: 'device_lock_state', locked: false, screenOn: true, updatedAtMs: 0 }),
+      ),
+      null,
+    );
+    assert.equal(
+      parseDeviceControlAck(
+        JSON.stringify({ type: 'device_lock_state', locked: false, screenOn: true, updatedAtMs: '123' }),
+      ),
+      null,
+    );
+  });
+
+  it('maps specific E camera/control error codes cleanly', () => {
+    assert.match(describeDeviceControlError('video_inactive'), /câmera/i);
+    assert.match(describeDeviceControlError('single_camera'), /apenas uma câmera/i);
+    assert.match(describeDeviceControlError('switch_failed'), /alternar/i);
+    assert.match(describeDeviceControlError('front_camera'), /frontal/i);
+  });
+
+  it('rejects future timestamps beyond skew tolerance and anchors DataChannel freshness to receivedAtMs', () => {
+    const now = 1_700_000_200_000;
+
+    // Relógio adiantado 5 min no Firestore -> nunca liberar como unlocked
+    const futureTelemetry = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: false,
+        screenOn: true,
+        lockStateUpdatedAt: { toMillis: () => now + 5 * 60 * 1000 } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(futureTelemetry.kind, 'unknown');
+    assert.equal(canRequestRemoteMediaFromE(futureTelemetry), false);
+
+    // DataChannel com relógio de E adiantado 10 min, mas receivedAtMs real de H:
+    // válido enquanto receivedAtMs está dentro da janela, expira corretamente após 2 min!
+    const skewedLiveFresh = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: null,
+      liveLockState: {
+        locked: false,
+        screenOn: true,
+        updatedAtMs: now + 10 * 60 * 1000,
+        receivedAtMs: now - 10_000,
+      },
+      nowMs: now,
+    });
+    assert.equal(skewedLiveFresh.kind, 'unlocked');
+    assert.equal(skewedLiveFresh.source, 'datachannel');
+    assert.equal(skewedLiveFresh.expiresAtMs, now - 10_000 + LOCK_STATE_FRESH_WINDOW_MS);
+
+    const skewedLiveExpired = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: null,
+      liveLockState: {
+        locked: false,
+        screenOn: true,
+        updatedAtMs: now + 10 * 60 * 1000,
+        receivedAtMs: now - LOCK_STATE_FRESH_WINDOW_MS - 1,
+      },
+      nowMs: now,
+    });
+    assert.equal(skewedLiveExpired.kind, 'stale');
+    assert.equal(canRequestRemoteMediaFromE(skewedLiveExpired), false);
+
+    // DataChannel com relógio de E atrasado 10 min, mas recebido agora por H:
+    const laggingClockLive = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: null,
+      liveLockState: {
+        locked: true,
+        screenOn: false,
+        updatedAtMs: now - 10 * 60 * 1000,
+        receivedAtMs: now - 5_000,
+      },
+      nowMs: now,
+    });
+    assert.equal(laggingClockLive.kind, 'locked');
+    assert.equal(canRequestRemoteMediaFromE(laggingClockLive), false);
+  });
+
+  it('prefers fresher server timestamp over older DataChannel reading and clears cleanly to unknown', () => {
+    const now = 1_700_000_300_000;
+
+    const serverNewer = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: {
+        deviceLocked: true,
+        screenOn: true,
+        lockStateUpdatedAt: { toMillis: () => now - 2_000 } as never,
+      },
+      liveLockState: {
+        locked: false,
+        screenOn: true,
+        updatedAtMs: now - 25_000,
+        receivedAtMs: now - 25_000,
+      },
+      nowMs: now,
+    });
+    assert.equal(serverNewer.kind, 'locked');
+    assert.equal(serverNewer.source, 'telemetry');
+
+    // Após encerramento da chamada (liveLockState = null) sem telemetria de bloqueio -> unknown
+    const afterCleanup = evaluateDeviceLockStatus({
+      isPaired: true,
+      telemetry: { deviceLocked: null, screenOn: null, lockStateUpdatedAt: null },
+      liveLockState: null,
+      nowMs: now,
+    });
+    assert.equal(afterCleanup.kind, 'unknown');
+    assert.equal(canRequestRemoteMediaFromE(afterCleanup), false);
+  });
+});

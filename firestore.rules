@@ -91,6 +91,9 @@ service cloud.firestore {
           'cameraSharing',
           'micSharing',
           'screenSharing',
+          'deviceLocked',
+          'screenOn',
+          'lockStateUpdatedAt',
           'updatedAt'
         ])
         && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
@@ -106,6 +109,9 @@ service cloud.firestore {
         && data.cameraSharing is bool
         && data.micSharing is bool
         && data.screenSharing is bool
+        && (!('deviceLocked' in data) || data.deviceLocked == null || data.deviceLocked is bool)
+        && (!('screenOn' in data) || data.screenOn == null || data.screenOn is bool)
+        && (!('lockStateUpdatedAt' in data) || data.lockStateUpdatedAt == null || data.lockStateUpdatedAt is timestamp)
         && data.updatedAt == request.time;
     }
 
