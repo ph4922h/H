@@ -549,7 +549,7 @@ export function MediaModalBody({
               <button
                 type="button"
                 onClick={onToggleMic}
-                className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[48px] w-[112px] min-w-[112px] justify-center shrink-0 px-3 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
               >
                 {micMuted ? (
                   <MicOff className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />

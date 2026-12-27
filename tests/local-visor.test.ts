@@ -121,5 +121,17 @@ describe('local camera visor geometry and interactions', () => {
     );
     assert.match(rtcSrc, /scheduleBackgroundRetry/);
     assert.match(rtcSrc, /restartIce/);
+    const modalUpdatedSrc = fs.readFileSync(
+      new URL('../src/components/SimpleActionModals.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(modalUpdatedSrc, /w-\[112px\] min-w-\[112px\]/);
+
+    const appUpdatedSrc = fs.readFileSync(
+      new URL('../src/App.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(appUpdatedSrc, /Localização mais recente confirmada\./);
+
   });
 });

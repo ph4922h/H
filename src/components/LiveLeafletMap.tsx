@@ -145,11 +145,18 @@ export function LiveLeafletMap({
       {onRefresh ? (
         <button
           type="button"
-          onClick={onRefresh}
+          onClick={() => {
+            if (mapRef.current && typeof lat === 'number' && typeof lng === 'number') {
+              mapRef.current.flyTo([lat, lng], Math.max(mapRef.current.getZoom(), 16), {
+                duration: 0.6,
+              });
+            }
+            onRefresh();
+          }}
           disabled={refreshing}
           aria-busy={refreshing}
-          aria-label="Solicitar atualização de localização"
-          title="Atualizar localização"
+          aria-label="Atualizar e centralizar localização"
+          title="Atualizar e centralizar"
           className="absolute bottom-3 left-3 z-[400] min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-70"
         >
           <RefreshCw

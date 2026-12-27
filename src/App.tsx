@@ -693,13 +693,20 @@ export default function App() {
     const previous = telemetryRef.current;
     try {
       const latest = await fetchTelemetryFromServer(roomCode);
-      if (latest) {
+      if (latest && typeof latest.lat === 'number' && typeof latest.lng === 'number') {
         setTelemetry(latest);
         if (hasNewerLocationReading(previous, latest)) {
           showLocationFeedback('Localização atualizada.');
         } else {
-          showLocationFeedback('Não foi possível localizar o dispositivo.');
+          showLocationFeedback('Localização mais recente confirmada.');
         }
+      } else if (latest) {
+        setTelemetry(latest);
+        showLocationFeedback(
+          latest.locationSharing === false
+            ? 'Compartilhamento de localização desativado no outro aparelho.'
+            : 'Aguardando coordenadas GPS do outro aparelho.',
+        );
       } else {
         showLocationFeedback('Nenhuma localização disponível no momento.');
       }

@@ -1168,6 +1168,9 @@ export function useHeRtcSession({
 
       try {
         let localStream: MediaStream | null = null;
+        const startsMuted = !(type === 'audio_call' && direction === 'sendrecv');
+        setMicMuted(startsMuted);
+
         if (direction === 'sendrecv') {
           if (!navigator.mediaDevices?.getUserMedia) {
             setCallError(
@@ -1183,11 +1186,34 @@ export function useHeRtcSession({
             localStream.getTracks().forEach((t) => t.stop());
             return;
           }
+          localStream.getAudioTracks().forEach((t) => {
+            t.enabled = !startsMuted;
+          });
           const startFacing = localStream.getVideoTracks()[0]?.getSettings?.().facingMode;
           const resolvedStartFacing = startFacing === 'environment' ? 'environment' : 'user';
           localFacingModeRef.current = resolvedStartFacing;
           setLocalFacingMode(resolvedStartFacing);
           setLocalCallStream(localStream);
+        } else if (type === 'video_call' && direction === 'recvonly') {
+          // No modo "Iniciar" da câmera, adquire o microfone preemptivamente mutado para uso imediato no botão da barra
+          if (navigator.mediaDevices?.getUserMedia) {
+            try {
+              localStream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: false,
+              });
+              if (callSessionNonceRef.current !== sessionNonce || userEndedCallRef.current) {
+                localStream.getTracks().forEach((t) => t.stop());
+                return;
+              }
+              localStream.getAudioTracks().forEach((t) => {
+                t.enabled = false;
+              });
+              setLocalCallStream(localStream);
+            } catch {
+              // Permissão negada ou indisponível: mantém visualização sem falhar
+            }
+          }
         }
 
         await clearCandidates(roomCode, 'call').catch(() => {});
@@ -1256,6 +1282,9 @@ export function useHeRtcSession({
 
         if (localStream) {
           localStream.getTracks().forEach((track) => pc.addTrack(track, localStream!));
+          if (type === 'video_call' && localStream.getVideoTracks().length === 0) {
+            pc.addTransceiver('video', { direction: 'recvonly' });
+          }
         } else {
           pc.addTransceiver('audio', { direction: 'recvonly' });
           if (type === 'video_call') {
@@ -1739,14 +1768,64 @@ export function useHeRtcSession({
     onCallEndedModal?.();
   }, [cleanupCallMedia, clearCameraRecoveryTimers, onCallEndedModal]);
 
-  const handleToggleMic = useCallback(() => {
-    if (!localCallStream) return;
+  const handleToggleMic = useCallback(async () => {
     const next = !micMuted;
-    localCallStream.getAudioTracks().forEach((t) => {
-      t.enabled = !next;
-    });
     setMicMuted(next);
-  }, [localCallStream, micMuted]);
+
+    let stream = localCallStreamRef.current;
+    if (!next) {
+      // Ativando microfone: se ainda não houver faixa de áudio, adquire
+      if (!stream || stream.getAudioTracks().length === 0) {
+        if (navigator.mediaDevices?.getUserMedia) {
+          try {
+            const audioStream = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+              video: false,
+            });
+            if (userEndedCallRef.current || userStoppedScreenRef.current) {
+              audioStream.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            audioStream.getAudioTracks().forEach((t) => {
+              t.enabled = true;
+            });
+            if (stream) {
+              const combined = new MediaStream([
+                ...stream.getVideoTracks(),
+                ...audioStream.getAudioTracks(),
+              ]);
+              localCallStreamRef.current = combined;
+              setLocalCallStream(combined);
+              stream = combined;
+            } else {
+              localCallStreamRef.current = audioStream;
+              setLocalCallStream(audioStream);
+              stream = audioStream;
+            }
+            const pc = callPcRef.current || screenPcRef.current;
+            if (pc && pc.connectionState !== 'closed') {
+              audioStream.getAudioTracks().forEach((t) => {
+                pc.addTrack(t, stream!);
+              });
+            }
+          } catch {
+            // Permissão negada ou indisponível
+          }
+        }
+      } else {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = true;
+        });
+      }
+    } else {
+      // Silenciando microfone
+      if (stream) {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+      }
+    }
+  }, [micMuted]);
 
   const handleToggleCamera = useCallback(() => {
     if (!localCallStream) return;
@@ -1770,6 +1849,7 @@ export function useHeRtcSession({
     userStoppedScreenRef.current = false;
     setScreenError(null);
     cleanupScreenMedia();
+    setMicMuted(true);
     const sessionNonce = ++screenSessionNonceRef.current;
     try {
       await sendFreshScreenRequestSignal({ forceNewPairing: true, sessionNonce });
