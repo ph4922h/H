@@ -658,34 +658,28 @@ export function useHeRtcSession({
 
   const scheduleBackgroundRetry = useCallback(
     (channel: 'call' | 'screen') => {
-      const isHidden =
-        typeof document !== 'undefined' && document.visibilityState === 'hidden';
       if (channel === 'call') {
         if (userEndedCallRef.current || !cameraViewOpenRef.current) return;
         bgCallRetryPendingRef.current = true;
-        if (!isHidden || bgCallRetryCountRef.current >= 2) return;
         if (bgCallRetryTimerRef.current !== null) return;
-        bgCallRetryCountRef.current += 1;
         bgCallRetryTimerRef.current = window.setTimeout(() => {
           bgCallRetryTimerRef.current = null;
           if (!userEndedCallRef.current && cameraViewOpenRef.current) {
             void retryCameraFnRef.current?.();
           }
-        }, 1500);
+        }, 2000);
         return;
       }
 
       if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
       bgScreenRetryPendingRef.current = true;
-      if (!isHidden || bgScreenRetryCountRef.current >= 2) return;
       if (bgScreenRetryTimerRef.current !== null) return;
-      bgScreenRetryCountRef.current += 1;
       bgScreenRetryTimerRef.current = window.setTimeout(() => {
         bgScreenRetryTimerRef.current = null;
         if (!userStoppedScreenRef.current && screenViewOpenRef.current) {
           void retryScreenFnRef.current?.();
         }
-      }, 1500);
+      }, 2000);
     },
     [],
   );

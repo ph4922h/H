@@ -10,8 +10,8 @@ import {
   RotateCw,
   Send,
   SwitchCamera,
-  Volume2,
-  VolumeX,
+  
+  
   X,
 } from 'lucide-react';
 import {
@@ -125,8 +125,8 @@ export function FullscreenScreenViewer({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [localVisorDisabled, setLocalVisorDisabled] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
-  const [remoteMuted, setRemoteMuted] = useState(false);
-  const [hasAudioTrack, setHasAudioTrack] = useState(false);
+  
+  
 
   // Caixa compacta de mensagem durante a transmissão de tela
   const [messageOpen, setMessageOpen] = useState(false);
@@ -150,7 +150,7 @@ export function FullscreenScreenViewer({
     if (!el) return;
 
     el.srcObject = stream;
-    setHasAudioTrack(Boolean(stream?.getAudioTracks().length));
+    
 
     if (!stream) {
       setHasFirstFrame(false);
@@ -235,7 +235,7 @@ export function FullscreenScreenViewer({
 
     void el.play().catch(() => {
       el.muted = true;
-      setRemoteMuted(true);
+      // muted always
       void el.play().catch(() => {});
     });
 
@@ -277,11 +277,7 @@ export function FullscreenScreenViewer({
     };
   }, [stream]);
 
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.muted = remoteMuted;
-    }
-  }, [remoteMuted]);
+  
 
   useEffect(() => {
     const wasInPip = prevInPipRef.current;
@@ -425,7 +421,7 @@ export function FullscreenScreenViewer({
   const showBottomControls =
     !isInPictureInPicture &&
     !isTimedOut &&
-    (showCameraControls || hasAudioTrack || isScreenShare);
+    (showCameraControls || false || isScreenShare);
 
   const handleEnterPipClick = () => {
     const el = videoRef.current;
@@ -451,7 +447,7 @@ export function FullscreenScreenViewer({
         poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
         autoPlay
         playsInline
-        muted={remoteMuted}
+        muted
         className={`w-full h-full object-contain block pointer-events-none ${
           showBlackScreen ? 'opacity-0' : 'opacity-100'
         }`}
@@ -711,6 +707,24 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
+            {onToggleMic ? (
+              <button
+                type="button"
+                data-testid="screen_share_mic_toggle"
+                onClick={() => onToggleMic()}
+                aria-label={micMuted ? 'Ativar meu microfone' : 'Silenciar meu microfone'}
+                aria-pressed={micMuted}
+                title={micMuted ? 'Ativar meu microfone' : 'Silenciar meu microfone'}
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {micMuted ? (
+                  <MicOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                ) : (
+                  <Mic className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+
             {showCameraControls && onSwitchCamera ? (
               <button
                 type="button"
@@ -724,23 +738,7 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {showCameraControls || isScreenShare || hasAudioTrack ? (
-              <button
-                type="button"
-                data-testid="video_call_volume_toggle"
-                onClick={() => setRemoteMuted((prev) => !prev)}
-                aria-label={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
-                aria-pressed={remoteMuted}
-                title={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
-                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                {remoteMuted ? (
-                  <VolumeX className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                )}
-              </button>
-            ) : null}
+
 
             {showCameraControls ? (
               <button

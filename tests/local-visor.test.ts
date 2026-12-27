@@ -100,18 +100,12 @@ describe('local camera visor geometry and interactions', () => {
       'utf8',
     );
     assert.match(viewerSrc, /local_camera_visor_reactivate/);
-    assert.match(viewerSrc, /video_call_volume_toggle/);
+    assert.match(viewerSrc, /screen_share_mic_toggle/);
     assert.match(viewerSrc, /video_call_torch_toggle/);
     assert.match(viewerSrc, /video_call_mic_toggle/);
     assert.match(viewerSrc, /FlashlightOnIcon/);
-    assert.ok(
-      viewerSrc.indexOf('video_call_volume_toggle') <
-        viewerSrc.indexOf('video_call_torch_toggle'),
-      'Volume button must appear to the left of Torch button',
-    );
     assert.doesNotMatch(viewerSrc, /video_call_torch_toggle[\s\S]{0,360}amber/);
     assert.doesNotMatch(viewerSrc, /MicOff[\s\S]{0,120}amber/);
-    assert.doesNotMatch(viewerSrc, /VolumeX[\s\S]{0,120}amber/);
 
     const modalSrc = fs.readFileSync(
       new URL('../src/components/SimpleActionModals.tsx', import.meta.url),

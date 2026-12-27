@@ -1640,6 +1640,9 @@ export default function App() {
           myUid={user?.uid ?? null}
           onSendMessage={handleSendMessage}
           onCancelPendingMessage={handleCancelPendingMessage}
+          localStream={rtc.localCallStream}
+          micMuted={rtc.micMuted}
+          onToggleMic={rtc.handleToggleMic}
           connectionPhase={rtc.screenConnPhase}
           onExit={() => void rtc.handleStopScreen()}
         />
