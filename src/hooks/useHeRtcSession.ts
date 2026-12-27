@@ -616,8 +616,8 @@ export function useHeRtcSession({
         await new Promise((resolve) => window.setTimeout(resolve, 120));
       }
 
+      suppressScreenSignalEndedRef.current = false;
       if (isCancelled()) {
-        suppressScreenSignalEndedRef.current = false;
         return false;
       }
 
@@ -629,12 +629,6 @@ export function useHeRtcSession({
         offerSdp: null,
         answerSdp: null,
       });
-
-      if (shouldResetSignal) {
-        window.setTimeout(() => {
-          suppressScreenSignalEndedRef.current = false;
-        }, 220);
-      }
       return !isCancelled();
     },
     [],
@@ -865,7 +859,7 @@ export function useHeRtcSession({
     }
 
     if (screenSignal.status === 'ended' || screenSignal.status === 'rejected') {
-      if (suppressScreenSignalEndedRef.current) {
+      if (suppressScreenSignalEndedRef.current && screenSignal.status === 'ended') {
         return;
       }
       if (screenViewOpenRef.current && !userStoppedScreenRef.current) {
@@ -1690,14 +1684,6 @@ export function useHeRtcSession({
       screenReconnectingInFlightRef.current ||
       screenRecoveryStateRef.current === 'reconnecting'
     ) {
-      return;
-    }
-    if (!canRequestRemoteMediaRef.current) {
-      setScreenError(
-        remoteMediaBlockedReasonRef.current ||
-          'Outro aparelho bloqueado ou sem confirmação recente de desbloqueio.',
-      );
-      markScreenRecoveryTimedOut(false);
       return;
     }
 

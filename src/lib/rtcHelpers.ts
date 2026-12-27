@@ -479,3 +479,17 @@ export function describeDeviceControlError(code: string): string {
       return 'Não foi possível acionar o controle no outro aparelho.';
   }
 }
+
+export function shouldAutoRetryScreenOnUnlock(params: {
+  screenViewOpen: boolean;
+  recoveryState: ScreenRecoveryState;
+  lockKind: string;
+  wasLockedDuringSession: boolean;
+}): boolean {
+  return (
+    params.screenViewOpen &&
+    params.recoveryState === 'timed_out' &&
+    params.lockKind === 'unlocked' &&
+    params.wasLockedDuringSession
+  );
+}

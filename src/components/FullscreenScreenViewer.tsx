@@ -23,11 +23,14 @@ import {
   type ScreenRecoveryState,
 } from '../lib/rtcHelpers';
 import type { SignalDoc } from '../services/webrtcService';
+import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
 
 interface FullscreenScreenViewerProps {
   stream: MediaStream | null;
   label?: string;
   isScreenShare?: boolean;
+  isRemoteLocked?: boolean;
+  lockStatusLabel?: string;
   recoveryState?: ScreenRecoveryState;
   onFramesConfirmed?: () => void;
   onGetInboundFramesDecoded?: () => Promise<number>;
@@ -58,6 +61,8 @@ export function FullscreenScreenViewer({
   stream,
   label = 'Transmissão em tela cheia',
   isScreenShare = false,
+  isRemoteLocked = false,
+  lockStatusLabel,
   recoveryState = 'idle',
   onFramesConfirmed,
   onGetInboundFramesDecoded,
@@ -428,16 +433,29 @@ export function FullscreenScreenViewer({
           onClick={isTimedOut && !isInPictureInPicture ? (event) => event.stopPropagation() : undefined}
         >
           {isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
-            <button
-              type="button"
+            <div
               data-pip-hide="true"
-              onClick={() => onRetryReconnect()}
-              aria-label="Recarregar"
-              className="min-h-[72px] min-w-[112px] bg-transparent text-white flex flex-col items-center justify-center gap-2.5 cursor-pointer"
+              className="flex flex-col items-center justify-center gap-5"
             >
-              <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
-              <span className="text-xs font-medium text-white">Recarregar</span>
-            </button>
+              {isScreenShare && isRemoteLocked ? (
+                <DeviceLockStatusIcon
+                  kind="locked"
+                  label={lockStatusLabel || 'Dispositivo bloqueado'}
+                  size="lg"
+                  className="pointer-events-none"
+                />
+              ) : null}
+              <button
+                type="button"
+                data-pip-hide="true"
+                onClick={() => onRetryReconnect()}
+                aria-label="Recarregar"
+                className="min-h-[72px] min-w-[112px] bg-transparent text-white flex flex-col items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
+                <span className="text-xs font-medium text-white">Recarregar</span>
+              </button>
+            </div>
           ) : isReconnecting && !isInPictureInPicture ? (
             <Loader2
               data-pip-hide="true"

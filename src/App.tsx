@@ -79,6 +79,7 @@ import {
 import {
   MAX_MESSAGE_LENGTH,
   resolveIncomingMessageSenderLabel,
+  shouldAutoRetryScreenOnUnlock,
   type MediaCallDirection,
 } from './lib/rtcHelpers';
 import {
@@ -536,19 +537,44 @@ export default function App() {
     screenViewOpen: rtcScreenViewOpen,
     screenRecoveryState: rtcScreenRecoveryState,
     handleRemoteLockedDuringScreenShare,
+    retryScreenConnection,
   } = rtc;
+  const wasLockedDuringScreenShareRef = useRef(false);
 
   useEffect(() => {
+    if (!rtcScreenViewOpen) {
+      wasLockedDuringScreenShareRef.current = false;
+      return;
+    }
+
+    if (lockStatus.kind === 'locked') {
+      wasLockedDuringScreenShareRef.current = true;
+      if (rtcScreenRecoveryState === 'idle') {
+        handleRemoteLockedDuringScreenShare();
+      }
+      return;
+    }
+
+    if (rtcScreenRecoveryState === 'idle') {
+      wasLockedDuringScreenShareRef.current = false;
+      return;
+    }
+
     if (
-      rtcScreenViewOpen &&
-      rtcScreenRecoveryState === 'idle' &&
-      lockStatus.kind === 'locked'
+      shouldAutoRetryScreenOnUnlock({
+        screenViewOpen: rtcScreenViewOpen,
+        recoveryState: rtcScreenRecoveryState,
+        lockKind: lockStatus.kind,
+        wasLockedDuringSession: wasLockedDuringScreenShareRef.current,
+      })
     ) {
-      handleRemoteLockedDuringScreenShare();
+      wasLockedDuringScreenShareRef.current = false;
+      void retryScreenConnection();
     }
   }, [
     handleRemoteLockedDuringScreenShare,
     lockStatus.kind,
+    retryScreenConnection,
     rtcScreenRecoveryState,
     rtcScreenViewOpen,
   ]);
@@ -1597,6 +1623,8 @@ export default function App() {
           stream={rtc.remoteScreenStream}
           label="Transmissão em tela cheia"
           isScreenShare
+          isRemoteLocked={lockStatus.kind === 'locked'}
+          lockStatusLabel={lockStatus.label}
           recoveryState={rtc.screenRecoveryState}
           onFramesConfirmed={rtc.confirmScreenFramesRecovered}
           onGetInboundFramesDecoded={rtc.getScreenInboundVideoStats}

@@ -38,6 +38,7 @@ import {
   isScreenRecoveryExpired,
   mergePastedMessageText,
   parseDeviceControlAck,
+  shouldAutoRetryScreenOnUnlock,
   resolveIncomingMessageSenderLabel,
   resolveOutgoingMessageStatusLabel,
   shouldAnswerIncomingScreenOffer,
@@ -810,5 +811,48 @@ describe('device lock clock skew, expiry boundary, session cleanup, and E error 
     });
     assert.equal(afterCleanup.kind, 'unknown');
     assert.equal(canRequestRemoteMediaFromE(afterCleanup), false);
+  });
+});
+
+describe('shouldAutoRetryScreenOnUnlock', () => {
+  it('triggers automatic screen request only once E unlocks after being locked in timed_out screen share', () => {
+    assert.equal(
+      shouldAutoRetryScreenOnUnlock({
+        screenViewOpen: true,
+        recoveryState: 'timed_out',
+        lockKind: 'unlocked',
+        wasLockedDuringSession: true,
+      }),
+      true,
+    );
+
+    assert.equal(
+      shouldAutoRetryScreenOnUnlock({
+        screenViewOpen: true,
+        recoveryState: 'timed_out',
+        lockKind: 'unlocked',
+        wasLockedDuringSession: false,
+      }),
+      false,
+    );
+
+    assert.equal(
+      shouldAutoRetryScreenOnUnlock({
+        screenViewOpen: true,
+        recoveryState: 'timed_out',
+        lockKind: 'locked',
+        wasLockedDuringSession: true,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldAutoRetryScreenOnUnlock({
+        screenViewOpen: true,
+        recoveryState: 'reconnecting',
+        lockKind: 'unlocked',
+        wasLockedDuringSession: true,
+      }),
+      false,
+    );
   });
 });
