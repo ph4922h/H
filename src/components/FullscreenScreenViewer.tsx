@@ -25,7 +25,7 @@ import {
 import type { SignalDoc } from '../services/webrtcService';
 import { formatSafeFirebaseError } from '../lib/firebase';
 import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
-import { LocalCameraPipVisor } from './LocalCameraPipVisor';
+import { LocalCameraPipVisor, PersonCameraOutlineIcon } from './LocalCameraPipVisor';
 
 interface FullscreenScreenViewerProps {
   stream: MediaStream | null;
@@ -481,9 +481,9 @@ export function FullscreenScreenViewer({
         <LocalCameraPipVisor
           stream={localStream}
           facingMode={localFacingMode}
+          switchingCamera={switchingLocalCamera}
           disabled={localVisorDisabled}
           onDisable={() => setLocalVisorDisabled(true)}
-          onEnable={() => setLocalVisorDisabled(false)}
           hiddenForPip={isInPictureInPicture}
         />
       ) : null}
@@ -494,7 +494,7 @@ export function FullscreenScreenViewer({
           data-pip-hide="true"
           data-pip-top-bar="true"
           style={{ top: 'max(2.25rem, calc(env(safe-area-inset-top) + 1rem))' }}
-          className="fixed inset-x-4 z-20 flex items-center justify-between gap-3 pointer-events-none"
+          className="fixed inset-x-4 z-20 flex items-start justify-between gap-3 pointer-events-none"
         >
           <button
             type="button"
@@ -527,24 +527,51 @@ export function FullscreenScreenViewer({
             <span className="flex-1" aria-hidden="true" />
           )}
 
-          {showCameraControls && hasLocalCamera && onSwitchLocalCamera && !isTimedOut ? (
-            <button
-              type="button"
-              disabled={switchingLocalCamera}
-              onClick={(event) => {
-                event.stopPropagation();
-                onSwitchLocalCamera();
-              }}
-              aria-label="Inverter câmera deste aparelho"
-              title="Inverter câmera deste aparelho"
-              className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
-                controlsVisible || showBlackScreen
-                  ? 'opacity-100 pointer-events-auto'
-                  : 'opacity-0 pointer-events-none'
-              }`}
-            >
-              <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-            </button>
+          {showCameraControls && hasLocalCamera && !isTimedOut ? (
+            <div className="flex flex-col items-end gap-3 shrink-0">
+              {onSwitchLocalCamera ? (
+                <button
+                  type="button"
+                  data-pip-top-anchor="true"
+                  disabled={switchingLocalCamera}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSwitchLocalCamera();
+                  }}
+                  aria-label="Inverter câmera deste aparelho"
+                  title="Inverter câmera deste aparelho"
+                  className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+                    controlsVisible || showBlackScreen
+                      ? 'opacity-100 pointer-events-auto'
+                      : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                </button>
+              ) : (
+                <span data-pip-top-anchor="true" className="w-12 h-12 shrink-0" aria-hidden="true" />
+              )}
+
+              {localVisorDisabled && localStream ? (
+                <button
+                  type="button"
+                  data-testid="local_camera_visor_reactivate"
+                  aria-label="Mostrar visor da minha câmera"
+                  title="Mostrar minha câmera"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setLocalVisorDisabled(false);
+                  }}
+                  className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-[var(--color-accent)] flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
+                    controlsVisible || showBlackScreen
+                      ? 'opacity-100 pointer-events-auto'
+                      : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <PersonCameraOutlineIcon className="w-6 h-6 text-[var(--color-accent)]" />
+                </button>
+              ) : null}
+            </div>
           ) : (
             <span className="w-12 shrink-0" aria-hidden="true" />
           )}
@@ -633,23 +660,6 @@ export function FullscreenScreenViewer({
           ) : null}
 
           <div className="flex items-center gap-3">
-            {hasAudioTrack ? (
-              <button
-                type="button"
-                onClick={() => setRemoteMuted((prev) => !prev)}
-                aria-label={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
-                aria-pressed={remoteMuted}
-                title={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
-                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                {remoteMuted ? (
-                  <VolumeX className="w-5 h-5 text-amber-300" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                )}
-              </button>
-            ) : null}
-
             {(isScreenShare || showCameraControls) && pipSupported ? (
               <button
                 type="button"
@@ -722,16 +732,30 @@ export function FullscreenScreenViewer({
                 aria-label={micMuted ? 'Ativar meu microfone' : 'Silenciar meu microfone'}
                 aria-pressed={micMuted}
                 title={micMuted ? 'Ativar meu microfone' : 'Silenciar meu microfone'}
-                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
-                  micMuted
-                    ? 'bg-amber-400/90 border-amber-200/70 text-[#0A0C10]'
-                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
-                }`}
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 {micMuted ? (
-                  <MicOff className="w-5 h-5" aria-hidden="true" />
+                  <MicOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 ) : (
                   <Mic className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+
+            {hasAudioTrack ? (
+              <button
+                type="button"
+                data-testid="video_call_volume_toggle"
+                onClick={() => setRemoteMuted((prev) => !prev)}
+                aria-label={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
+                aria-pressed={remoteMuted}
+                title={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {remoteMuted ? (
+                  <VolumeX className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
               </button>
             ) : null}

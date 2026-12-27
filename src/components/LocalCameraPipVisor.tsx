@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { VideoOff, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   LOCAL_VISOR_CLOSE_TIMEOUT_MS,
   LOCAL_VISOR_EDGE_PADDING_PX,
-  LOCAL_VISOR_REACTIVATE_SIZE_PX,
   clampLocalVisorPosition,
   computeInitialLocalVisorPosition,
   computeLocalVisorSize,
-  computeReactivationButtonPosition,
   isLocalVisorDragMove,
   type LocalVisorPosition,
 } from '../lib/localVisorHelpers';
 
+const TRANSPARENT_POSTER_GIF =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 interface LocalCameraPipVisorProps {
   stream: MediaStream | null;
   facingMode?: 'user' | 'environment';
+  switchingCamera?: boolean;
   disabled: boolean;
   onDisable: () => void;
-  onEnable: () => void;
   hiddenForPip?: boolean;
   topOffsetPx?: number;
 }
@@ -26,7 +27,7 @@ interface LocalCameraPipVisorProps {
  * Ícone de reativação do visor local baseado exclusivamente no contorno
  * de pessoa com câmera anexado como referência, pintado com o azul do H.
  */
-function PersonCameraOutlineIcon({ className = 'w-6 h-6' }: { className?: string }) {
+export function PersonCameraOutlineIcon({ className = 'w-6 h-6' }: { className?: string }) {
   const maskId = useId();
   return (
     <svg
@@ -74,7 +75,7 @@ function readSafeViewportBounds(): { width: number; height: number } {
 
 function readHeaderSafeTopOffset(): number {
   if (typeof window === 'undefined') return 96;
-  const topBtn = document.querySelector<HTMLElement>('[data-pip-top-bar="true"]');
+  const topBtn = document.querySelector<HTMLElement>('[data-pip-top-anchor="true"]');
   if (topBtn) {
     const rect = topBtn.getBoundingClientRect();
     if (rect.bottom > 0) {
@@ -84,12 +85,29 @@ function readHeaderSafeTopOffset(): number {
   return 96;
 }
 
+function captureVideoFrameDataUrl(video: HTMLVideoElement | null): string | null {
+  if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    const maxDim = 240;
+    const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.65);
+  } catch {
+    return null;
+  }
+}
+
 export function LocalCameraPipVisor({
   stream,
   facingMode = 'user',
+  switchingCamera = false,
   disabled,
   onDisable,
-  onEnable,
   hiddenForPip = false,
   topOffsetPx,
 }: LocalCameraPipVisorProps) {
@@ -97,6 +115,7 @@ export function LocalCameraPipVisor({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const hasUserMovedRef = useRef(false);
+  const prevSwitchingRef = useRef(switchingCamera);
   const dragStateRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -125,6 +144,11 @@ export function LocalCameraPipVisor({
 
   const [showClose, setShowClose] = useState(false);
   const [hasLiveVideo, setHasLiveVideo] = useState(false);
+  const [hasFirstFrame, setHasFirstFrame] = useState(false);
+  const [frozenFrame, setFrozenFrame] = useState<{
+    url: string;
+    mirrored: boolean;
+  } | null>(null);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -154,6 +178,33 @@ export function LocalCameraPipVisor({
     }
     return () => clearCloseTimer();
   }, [clearCloseTimer, disabled, hiddenForPip, hideCloseNow]);
+
+  // Captura o último frame ao iniciar troca de câmera para exibir Blur suave sem ícone de play cinza
+  useEffect(() => {
+    const wasSwitching = prevSwitchingRef.current;
+    prevSwitchingRef.current = switchingCamera;
+    if (switchingCamera && !wasSwitching) {
+      const snap = captureVideoFrameDataUrl(videoRef.current);
+      if (snap) {
+        setFrozenFrame({ url: snap, mirrored: facingMode === 'user' });
+      }
+      setHasFirstFrame(false);
+      try {
+        videoRef.current?.pause();
+      } catch {
+        // Ignora caso o elemento ainda não esteja pronto
+      }
+    } else if (!switchingCamera && wasSwitching) {
+      const el = videoRef.current;
+      if (el && stream) {
+        if (el.videoWidth > 0 && el.videoHeight > 0) {
+          setHasFirstFrame(true);
+          setFrozenFrame(null);
+        }
+        void el.play().catch(() => {});
+      }
+    }
+  }, [facingMode, stream, switchingCamera]);
 
   // Atualiza dimensões e re-enquadra posição ao redimensionar ou girar a tela
   useEffect(() => {
@@ -195,7 +246,7 @@ export function LocalCameraPipVisor({
     };
   }, [topOffsetPx]);
 
-  // Reaproveita o stream local existente (nunca chama getUserMedia de novo)
+  // Reaproveita o stream local existente (nunca chama getUserMedia) e aguarda frame real
   useEffect(() => {
     if (hiddenForPip || disabled) return;
     const el = videoRef.current;
@@ -203,33 +254,63 @@ export function LocalCameraPipVisor({
 
     if (el.srcObject !== stream) {
       el.srcObject = stream;
+      setHasFirstFrame(false);
     }
 
     const syncTrackState = () => {
       const tracks = stream?.getVideoTracks() ?? [];
-      setHasLiveVideo(tracks.some((t) => t.readyState === 'live' && t.enabled));
+      const live = tracks.some((t) => t.readyState === 'live' && t.enabled);
+      setHasLiveVideo(live);
+      if (!live) {
+        setHasFirstFrame(false);
+      }
     };
-    syncTrackState();
 
-    if (stream) {
+    const handleFrameReady = () => {
+      syncTrackState();
+      if (el.videoWidth > 0 && el.videoHeight > 0 && !switchingCamera) {
+        setHasFirstFrame(true);
+        setFrozenFrame(null);
+      }
+    };
+
+    syncTrackState();
+    if (!switchingCamera && stream) {
+      if (el.videoWidth > 0 && el.videoHeight > 0) {
+        setHasFirstFrame(true);
+        setFrozenFrame(null);
+      }
       void el.play().catch(() => {});
     }
+
+    el.addEventListener('loadedmetadata', handleFrameReady);
+    el.addEventListener('loadeddata', handleFrameReady);
+    el.addEventListener('canplay', handleFrameReady);
+    el.addEventListener('playing', handleFrameReady);
+    el.addEventListener('resize', handleFrameReady);
+    el.addEventListener('timeupdate', handleFrameReady);
 
     const videoTracks = stream?.getVideoTracks() ?? [];
     videoTracks.forEach((track) => {
       track.addEventListener('ended', syncTrackState);
       track.addEventListener('mute', syncTrackState);
-      track.addEventListener('unmute', syncTrackState);
+      track.addEventListener('unmute', handleFrameReady);
     });
 
     return () => {
+      el.removeEventListener('loadedmetadata', handleFrameReady);
+      el.removeEventListener('loadeddata', handleFrameReady);
+      el.removeEventListener('canplay', handleFrameReady);
+      el.removeEventListener('playing', handleFrameReady);
+      el.removeEventListener('resize', handleFrameReady);
+      el.removeEventListener('timeupdate', handleFrameReady);
       videoTracks.forEach((track) => {
         track.removeEventListener('ended', syncTrackState);
         track.removeEventListener('mute', syncTrackState);
-        track.removeEventListener('unmute', syncTrackState);
+        track.removeEventListener('unmute', handleFrameReady);
       });
     };
-  }, [disabled, hiddenForPip, stream]);
+  }, [disabled, hiddenForPip, stream, switchingCamera]);
 
   // Fecha o botão X imediatamente ao tocar fora do visor
   useEffect(() => {
@@ -247,44 +328,9 @@ export function LocalCameraPipVisor({
     };
   }, [disabled, hiddenForPip, hideCloseNow, showClose]);
 
-  // Em PiP nativo, oculta temporariamente visor e botão de reativação sem perder o estado disabled
-  if (hiddenForPip) {
+  // Oculta em PiP ou quando desativado (botão fixo de reativação fica no cabeçalho)
+  if (hiddenForPip || disabled) {
     return null;
-  }
-
-  // Visor desativado manualmente: exibe apenas o botão de reativação com o ícone azul de referência
-  if (disabled) {
-    const btnPos = computeReactivationButtonPosition({
-      visorX: position.x,
-      visorY: position.y,
-      visorWidth: visorSize.width,
-      buttonSize: LOCAL_VISOR_REACTIVATE_SIZE_PX,
-      boundsWidth: bounds.width,
-      boundsHeight: bounds.height,
-    });
-    return (
-      <button
-        type="button"
-        data-pip-hide="true"
-        data-testid="local_camera_visor_reactivate"
-        aria-label="Mostrar visor da minha câmera"
-        title="Mostrar minha câmera"
-        style={{
-          left: `${btnPos.x}px`,
-          top: `${btnPos.y}px`,
-          width: `${LOCAL_VISOR_REACTIVATE_SIZE_PX}px`,
-          height: `${LOCAL_VISOR_REACTIVATE_SIZE_PX}px`,
-        }}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          onEnable();
-        }}
-        className="fixed z-30 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-[var(--color-accent)] shadow-lg flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
-      >
-        <PersonCameraOutlineIcon className="w-6 h-6 text-[var(--color-accent)]" />
-      </button>
-    );
   }
 
   const clampedPos = clampLocalVisorPosition({
@@ -295,6 +341,9 @@ export function LocalCameraPipVisor({
     boundsWidth: bounds.width,
     boundsHeight: bounds.height,
   });
+
+  const showLiveFrame = hasLiveVideo && hasFirstFrame && !switchingCamera;
+  const showSwitchBlur = switchingCamera || (hasLiveVideo && !hasFirstFrame);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
@@ -354,7 +403,9 @@ export function LocalCameraPipVisor({
     }
   };
 
-  const handleCloseButtonClick = (event: ReactPointerEvent<HTMLButtonElement> | ReactMouseEvent<HTMLButtonElement>) => {
+  const handleCloseButtonPointerUp = (
+    event: ReactPointerEvent<HTMLButtonElement> | ReactMouseEvent<HTMLButtonElement>,
+  ) => {
     event.stopPropagation();
   };
 
@@ -380,18 +431,41 @@ export function LocalCameraPipVisor({
     >
       <video
         ref={videoRef}
+        poster={TRANSPARENT_POSTER_GIF}
         autoPlay
         playsInline
         muted
-        className={`w-full h-full object-cover block pointer-events-none ${
+        className={`w-full h-full object-cover block pointer-events-none transition-opacity duration-150 ${
           facingMode === 'user' ? 'scale-x-[-1]' : ''
-        } ${hasLiveVideo ? 'opacity-100' : 'opacity-0'}`}
+        } ${showLiveFrame ? 'opacity-100' : 'opacity-0'}`}
       />
 
-      {!hasLiveVideo ? (
-        <div className="absolute inset-0 bg-[#0D1017] flex items-center justify-center pointer-events-none">
-          <VideoOff className="w-5 h-5 text-[#7C879C]" aria-hidden="true" />
-        </div>
+      {/* Quadro congelado com Blur durante a troca de câmera (evita ícone de play cinza do WebView) */}
+      {showSwitchBlur && frozenFrame ? (
+        <img
+          src={frozenFrame.url}
+          alt=""
+          aria-hidden="true"
+          className={`absolute inset-0 w-full h-full object-cover scale-105 blur-md pointer-events-none ${
+            frozenFrame.mirrored ? 'scale-x-[-1]' : ''
+          }`}
+        />
+      ) : null}
+
+      {/* Véu de blur escuro na troca de câmera */}
+      {showSwitchBlur ? (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-black/40 backdrop-blur-md pointer-events-none"
+        />
+      ) : null}
+
+      {/* Blur escuro sobre todo o visor enquanto o X estiver visível */}
+      {showClose ? (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 z-[5] bg-black/45 backdrop-blur-md pointer-events-none transition-opacity duration-150"
+        />
       ) : null}
 
       {showClose ? (
@@ -403,17 +477,19 @@ export function LocalCameraPipVisor({
           onPointerDown={(event) => {
             event.stopPropagation();
           }}
-          onPointerUp={handleCloseButtonClick}
+          onPointerUp={handleCloseButtonPointerUp}
           onClick={(event) => {
             event.stopPropagation();
             hideCloseNow();
             onDisable();
           }}
-          className="absolute top-0 right-0 z-10 min-h-[40px] min-w-[40px] flex items-start justify-end p-1.5 cursor-pointer"
+          className="absolute top-0 right-0 z-10 min-h-[44px] min-w-[44px] flex items-start justify-end p-2 bg-transparent border-0 cursor-pointer"
         >
-          <span className="w-6 h-6 rounded-full bg-black/75 border border-white/30 text-white flex items-center justify-center shadow-md backdrop-blur-sm">
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </span>
+          <X
+            className="w-6 h-6 text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
+            strokeWidth={3}
+            aria-hidden="true"
+          />
         </button>
       ) : null}
     </div>

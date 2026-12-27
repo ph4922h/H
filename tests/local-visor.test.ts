@@ -82,21 +82,33 @@ describe('local camera visor geometry and interactions', () => {
     assert.equal(LOCAL_VISOR_CLOSE_TIMEOUT_MS, 2000);
   });
 
-  it('reuses existing localStream without calling getUserMedia and wires mic mute toggle', () => {
+  it('reuses existing localStream, applies blur/transparent poster on switch, frameless thick X, fixed reactivate below switch, and blue mic/volume order', () => {
     const visorSrc = fs.readFileSync(
       new URL('../src/components/LocalCameraPipVisor.tsx', import.meta.url),
       'utf8',
     );
     assert.doesNotMatch(visorSrc, /getUserMedia\s*\(/);
-    assert.match(visorSrc, /hiddenForPip/);
+    assert.match(visorSrc, /TRANSPARENT_POSTER_GIF/);
+    assert.match(visorSrc, /backdrop-blur-md/);
+    assert.match(visorSrc, /switchingCamera/);
     assert.match(visorSrc, /local_camera_visor_close/);
-    assert.match(visorSrc, /local_camera_visor_reactivate/);
+    assert.match(visorSrc, /bg-transparent border-0/);
+    assert.match(visorSrc, /strokeWidth=\{3\}/);
 
     const viewerSrc = fs.readFileSync(
       new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),
       'utf8',
     );
+    assert.match(viewerSrc, /local_camera_visor_reactivate/);
     assert.match(viewerSrc, /video_call_mic_toggle/);
+    assert.match(viewerSrc, /video_call_volume_toggle/);
+    assert.ok(
+      viewerSrc.indexOf('video_call_mic_toggle') <
+        viewerSrc.indexOf('video_call_volume_toggle'),
+      'Volume button must appear to the right of Mic button',
+    );
+    assert.doesNotMatch(viewerSrc, /MicOff[\s\S]{0,120}amber/);
+    assert.doesNotMatch(viewerSrc, /VolumeX[\s\S]{0,120}amber/);
     assert.match(viewerSrc, /chunkCount\s*\?\?\s*0\)\s*>\s*1/);
     assert.match(viewerSrc, /LocalCameraPipVisor/);
   });
