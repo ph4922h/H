@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Flashlight,
@@ -15,8 +15,10 @@ import {
 } from 'lucide-react';
 import {
   MAX_MESSAGE_LENGTH,
+  clampMessageLength,
   describeRtcPhaseLabel,
   hasVideoFrameAdvanced,
+  mergePastedMessageText,
   type PeerConnPhase,
   type ScreenRecoveryState,
 } from '../lib/rtcHelpers';
@@ -51,7 +53,7 @@ interface FullscreenScreenViewerProps {
 
 export function FullscreenScreenViewer({
   stream,
-  label = 'Transmissão de tela em tela cheia',
+  label = 'Transmissão em tela cheia',
   isScreenShare = false,
   recoveryState = 'idle',
   onFramesConfirmed,
@@ -76,6 +78,7 @@ export function FullscreenScreenViewer({
   onExit,
 }: FullscreenScreenViewerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const messageInputRef = useRef<HTMLInputElement | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
@@ -284,7 +287,7 @@ export function FullscreenScreenViewer({
   }, [messageOpen, onExit]);
 
   const handleSurfaceClick = () => {
-    if (isInPictureInPicture || recoveryState === 'timed_out') return;
+    if (isInPictureInPicture || isTimedOut) return;
     const el = videoRef.current;
     if (el && el.paused && stream) {
       void el.play().catch(() => {});
@@ -292,9 +295,33 @@ export function FullscreenScreenViewer({
     setControlsVisible((prev) => !prev);
   };
 
+  const handleMessagePaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    event.preventDefault();
+    const el = event.currentTarget;
+    const start = el.selectionStart ?? messageText.length;
+    const end = el.selectionEnd ?? start;
+    const { nextText, nextCursor } = mergePastedMessageText({
+      currentText: messageText,
+      pastedText: pasted,
+      selectionStart: start,
+      selectionEnd: end,
+      maxLength: MAX_MESSAGE_LENGTH,
+    });
+    setMessageText(nextText);
+    if (messageError) setMessageError(null);
+    window.requestAnimationFrame(() => {
+      const target = messageInputRef.current;
+      if (target) {
+        target.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const handleMessageSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const cleaned = messageText.trim();
+    const cleaned = clampMessageLength(messageText.trim(), MAX_MESSAGE_LENGTH);
     if (!cleaned || !onSendMessage || sendingMessage) return;
     setSendingMessage(true);
     setMessageError(null);
@@ -394,36 +421,12 @@ export function FullscreenScreenViewer({
           className="fixed inset-0 z-[5] bg-black flex items-center justify-center"
           onClick={isTimedOut && !isInPictureInPicture ? (event) => event.stopPropagation() : undefined}
         >
-          {!isInPictureInPicture && isScreenShare && (isReconnecting || isTimedOut) ? (
-            <div
-              data-pip-hide="true"
-              className="flex flex-col items-center justify-center gap-4"
-            >
-              <Loader2
-                className="w-7 h-7 animate-spin text-[var(--color-accent)]"
-                aria-label={
-                  isTimedOut
-                    ? 'Transmissão interrompida'
-                    : 'Reconectando transmissão'
-                }
-              />
-              {isTimedOut && onRetryReconnect ? (
-                <button
-                  type="button"
-                  onClick={() => onRetryReconnect()}
-                  aria-label="Tentar novamente"
-                  className="min-h-[48px] px-5 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold cursor-pointer shadow-lg transition-colors"
-                >
-                  Tentar novamente
-                </button>
-              ) : null}
-            </div>
-          ) : isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
+          {isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
             <button
               type="button"
               data-pip-hide="true"
               onClick={() => onRetryReconnect()}
-              aria-label="Recarregar câmera"
+              aria-label="Recarregar"
               className="min-h-[72px] min-w-[112px] bg-transparent text-white flex flex-col items-center justify-center gap-2.5 cursor-pointer"
             >
               <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
@@ -433,7 +436,7 @@ export function FullscreenScreenViewer({
             <Loader2
               data-pip-hide="true"
               className="w-7 h-7 animate-spin text-[var(--color-accent)]"
-              aria-label="Reconectando transmissão"
+              aria-label="Reconectando"
             />
           ) : null}
         </div>
@@ -474,7 +477,29 @@ export function FullscreenScreenViewer({
                 : describeRtcPhaseLabel(connectionPhase)}
             </div>
           ) : (
-            <span aria-hidden="true" />
+            <span className="flex-1" aria-hidden="true" />
+          )}
+
+          {showCameraControls && onSwitchCamera && !isTimedOut ? (
+            <button
+              type="button"
+              disabled={!controlsReady}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSwitchCamera();
+              }}
+              aria-label="Inverter câmera em E"
+              title="Inverter câmera"
+              className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+                controlsVisible || showBlackScreen
+                  ? 'opacity-100 pointer-events-auto'
+                  : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="w-12 shrink-0" aria-hidden="true" />
           )}
         </div>
       ) : null}
@@ -510,12 +535,14 @@ export function FullscreenScreenViewer({
             className="w-full max-w-md flex items-center gap-2"
           >
             <input
+              ref={messageInputRef}
               type="text"
               autoFocus
               maxLength={MAX_MESSAGE_LENGTH}
               value={messageText}
+              onPaste={handleMessagePaste}
               onChange={(event) => {
-                setMessageText(event.target.value);
+                setMessageText(clampMessageLength(event.target.value, MAX_MESSAGE_LENGTH));
                 if (messageError) setMessageError(null);
               }}
               placeholder="Digite aqui…"
@@ -595,7 +622,7 @@ export function FullscreenScreenViewer({
                 onClick={() => setMessageOpen((prev) => !prev)}
                 aria-label={messageOpen ? 'Fechar mensagem rápida' : 'Enviar mensagem na transmissão'}
                 aria-pressed={messageOpen}
-                title="Enviar mensagem"
+                title="Mensagem"
                 className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
                   messageOpen
                     ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
@@ -607,38 +634,25 @@ export function FullscreenScreenViewer({
             ) : null}
 
             {showCameraControls ? (
-              <>
-                <button
-                  type="button"
-                  disabled={!controlsReady || torchPending}
-                  onClick={() => onToggleTorch?.()}
-                  aria-label={torchOn ? 'Desligar lanterna em E' : 'Ligar lanterna em E'}
-                  aria-pressed={torchOn}
-                  title={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
-                  className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                    torchOn
-                      ? 'bg-amber-400/90 border-amber-200/70 text-[#0A0C10]'
-                      : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
-                  }`}
-                >
-                  {torchOn ? (
-                    <Flashlight className="w-5 h-5" aria-hidden="true" />
-                  ) : (
-                    <FlashlightOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!controlsReady}
-                  onClick={() => onSwitchCamera?.()}
-                  aria-label="Inverter câmera em E"
-                  title="Inverter câmera"
-                  className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={!controlsReady || torchPending}
+                onClick={() => onToggleTorch?.()}
+                aria-label={torchOn ? 'Desligar lanterna em E' : 'Ligar lanterna em E'}
+                aria-pressed={torchOn}
+                title={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
+                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  torchOn
+                    ? 'bg-amber-400/90 border-amber-200/70 text-[#0A0C10]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                }`}
+              >
+                {torchOn ? (
+                  <Flashlight className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <FlashlightOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                )}
+              </button>
             ) : null}
           </div>
         </div>

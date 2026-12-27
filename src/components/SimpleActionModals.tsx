@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+} from 'react';
 import {
   Bell,
   Camera,
@@ -13,14 +19,20 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { formatDurationSeconds } from '../lib/connectionState';
+import {
+  formatDurationSeconds,
+  type DeviceLockStatusKind,
+} from '../lib/connectionState';
 import {
   MAX_MESSAGE_LENGTH,
+  clampMessageLength,
   describeRtcPhaseLabel,
+  mergePastedMessageText,
   resolveOutgoingMessageStatusLabel,
   type MediaCallDirection,
   type PeerConnPhase,
 } from '../lib/rtcHelpers';
+import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
 import {
   formatFirestoreTimestamp,
   type DeviceNotificationDoc,
@@ -57,6 +69,11 @@ export function SimpleModal({
   const closeTimerRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    dragOffsetRef.current = 0;
+    setDragOffsetY(0);
+  }, [title]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -151,7 +168,7 @@ export function SimpleModal({
           onPointerMove={draggableSheet ? handleDragPointerMove : undefined}
           onPointerUp={draggableSheet ? finishDrag : undefined}
           onPointerCancel={draggableSheet ? finishDrag : undefined}
-          className={`sm:hidden flex justify-center pt-3 pb-1 ${
+          className={`sm:hidden flex justify-center pt-3 pb-2 ${
             draggableSheet ? 'touch-none select-none cursor-grab active:cursor-grabbing' : ''
           }`}
           aria-hidden={!draggableSheet}
@@ -180,6 +197,8 @@ interface ScreenModalBodyProps {
   isPaired: boolean;
   canRequestMedia?: boolean;
   lockBlockedReason?: string | null;
+  lockStatusKind?: DeviceLockStatusKind;
+  lockStatusLabel?: string;
   role: DeviceRole | null;
   myUid: string | null;
   screenSignal: SignalDoc | null;
@@ -196,6 +215,8 @@ export function ScreenModalBody({
   isPaired,
   canRequestMedia = true,
   lockBlockedReason = null,
+  lockStatusKind = 'unknown',
+  lockStatusLabel,
   role,
   myUid,
   screenSignal,
@@ -267,6 +288,16 @@ export function ScreenModalBody({
 
   return (
     <div className="space-y-4">
+      {role !== 'E' ? (
+        <div className="flex justify-center pt-1 pb-1">
+          <DeviceLockStatusIcon
+            kind={lockStatusKind}
+            label={lockStatusLabel}
+            size="lg"
+          />
+        </div>
+      ) : null}
+
       {screenError ? (
         <p className="text-xs text-amber-300 leading-relaxed">{screenError}</p>
       ) : null}
@@ -340,6 +371,8 @@ interface MediaModalBodyProps {
   isPaired: boolean;
   canRequestMedia?: boolean;
   lockBlockedReason?: string | null;
+  lockStatusKind?: DeviceLockStatusKind;
+  lockStatusLabel?: string;
   myUid: string | null;
   callSignal: SignalDoc | null;
   localStream: MediaStream | null;
@@ -364,6 +397,8 @@ export function MediaModalBody({
   isPaired,
   canRequestMedia = true,
   lockBlockedReason = null,
+  lockStatusKind = 'unknown',
+  lockStatusLabel,
   myUid,
   callSignal,
   localStream,
@@ -457,6 +492,14 @@ export function MediaModalBody({
 
   return (
     <div className="space-y-4">
+      <div className="flex justify-center pt-1 pb-1">
+        <DeviceLockStatusIcon
+          kind={lockStatusKind}
+          label={lockStatusLabel}
+          size="lg"
+        />
+      </div>
+
       {!isVideo && remoteStream ? (
         <audio ref={remoteRef} autoPlay playsInline className="hidden" />
       ) : null}
@@ -598,6 +641,7 @@ export function MessageModalBody({
   onSendMessage,
   onCancelPendingMessage,
 }: MessageModalBodyProps) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [canceling, setCanceling] = useState(false);
@@ -611,9 +655,33 @@ export function MessageModalBody({
     : null;
   const canCancel = isMySignal && messageSignal?.status === 'ringing';
 
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    event.preventDefault();
+    const el = event.currentTarget;
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? start;
+    const { nextText, nextCursor } = mergePastedMessageText({
+      currentText: text,
+      pastedText: pasted,
+      selectionStart: start,
+      selectionEnd: end,
+      maxLength: MAX_MESSAGE_LENGTH,
+    });
+    setText(nextText);
+    if (sendError) setSendError(null);
+    window.requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (target) {
+        target.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const cleaned = text.trim();
+    const cleaned = clampMessageLength(text.trim(), MAX_MESSAGE_LENGTH);
     if (!cleaned || !isPaired) return;
     setSending(true);
     setSendError(null);
@@ -650,11 +718,13 @@ export function MessageModalBody({
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
       <textarea
+        ref={textareaRef}
         rows={5}
         maxLength={MAX_MESSAGE_LENGTH}
         value={text}
+        onPaste={handlePaste}
         onChange={(event) => {
-          setText(event.target.value);
+          setText(clampMessageLength(event.target.value, MAX_MESSAGE_LENGTH));
           if (sendError) setSendError(null);
         }}
         placeholder="Digite aqui…"

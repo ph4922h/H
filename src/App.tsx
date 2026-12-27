@@ -19,9 +19,8 @@ import {
   Monitor,
   Settings,
   Unlink,
-  Wifi,
-  Zap,
 } from 'lucide-react';
+import { DeviceLockStatusIcon } from './components/DeviceLockStatusIcon';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullscreenScreenViewer } from './components/FullscreenScreenViewer';
 import { LocationScreen } from './components/LocationScreen';
@@ -78,6 +77,7 @@ import {
   type PermissionGuidanceInfo,
 } from './lib/permissionsManager';
 import {
+  MAX_MESSAGE_LENGTH,
   resolveIncomingMessageSenderLabel,
   type MediaCallDirection,
 } from './lib/rtcHelpers';
@@ -671,7 +671,7 @@ export default function App() {
         if (hasNewerLocationReading(previous, latest)) {
           showLocationFeedback('Localização atualizada.');
         } else {
-          showLocationFeedback('Não foi possível obter nova leitura agora.');
+          showLocationFeedback('Não foi possível localizar o dispositivo.');
         }
       } else {
         showLocationFeedback('Nenhuma localização disponível no momento.');
@@ -907,17 +907,24 @@ export default function App() {
     if (!roomCode || !user || !peerUid) {
       throw new Error('Pareie o outro aparelho antes de enviar mensagens.');
     }
+    const cleaned = text.trim();
+    if (!cleaned) {
+      throw new Error('Digite uma mensagem antes de enviar.');
+    }
+    if (cleaned.length > MAX_MESSAGE_LENGTH) {
+      throw new Error(`Mensagem excede o limite de ${MAX_MESSAGE_LENGTH} caracteres.`);
+    }
     try {
       await writeSignal(roomCode, 'message', {
         type: 'screen_message',
         status: 'ringing',
         fromUid: user.uid,
         toUid: peerUid,
-        messageText: text,
+        messageText: cleaned,
         offerSdp: null,
         answerSdp: null,
       });
-      setLastSentMessage(text);
+      setLastSentMessage(cleaned);
     } catch (err) {
       throw new Error(
         formatSafeFirebaseError(err, 'Falha ao gravar mensagem no Firestore.'),
@@ -1084,71 +1091,13 @@ export default function App() {
               aria-label="Estado, bateria e Wi-Fi do dispositivo conectado"
               className="flex items-center justify-end gap-2.5 text-xs text-[#C5CDDC] min-w-0 flex-1 overflow-hidden"
             >
-              <span className="inline-flex items-center gap-0.5 shrink-0">
-                <span
-                  className="inline-flex items-center justify-center w-4 h-4 shrink-0"
-                  role="img"
-                  aria-label={lockStatus.label}
-                  title={lockStatus.label}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    className={`w-4 h-4 shrink-0 ${
-                      lockStatus.kind === 'locked' || lockStatus.kind === 'unlocked'
-                        ? 'text-[var(--color-accent)]'
-                        : 'text-[#7C879C]'
-                    }`}
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <rect
-                      x="5"
-                      y="2"
-                      width="14"
-                      height="20"
-                      rx="2.5"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    />
-                    {lockStatus.kind === 'unlocked' ? (
-                      <circle cx="12" cy="16.5" r="1.35" fill="currentColor" />
-                    ) : lockStatus.kind === 'locked' ? (
-                      <>
-                        <path
-                          d="M10 11.2V9.5a2 2 0 0 1 4 0v1.7"
-                          stroke="currentColor"
-                          strokeWidth="1.65"
-                          strokeLinecap="round"
-                        />
-                        <rect
-                          x="8.8"
-                          y="11.2"
-                          width="6.4"
-                          height="4.8"
-                          rx="1"
-                          stroke="currentColor"
-                          strokeWidth="1.65"
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <path
-                          d="M9.75 9.2a2.25 2.25 0 0 1 4.45.45c0 1.35-2.2 1.85-2.2 3.25"
-                          stroke="currentColor"
-                          strokeWidth="1.75"
-                          strokeLinecap="round"
-                        />
-                        <circle cx="12" cy="16.5" r="1.35" fill="currentColor" />
-                      </>
-                    )}
-                  </svg>
-                </span>
-                {batteryCharging ? (
-                  <Zap
-                    className="w-3 h-3 text-[var(--color-accent)] fill-current shrink-0"
-                    aria-label="Carregando"
-                  />
-                ) : null}
+              <span
+                className="inline-flex items-center justify-center w-4 h-4 shrink-0"
+                role="img"
+                aria-label={lockStatus.label}
+                title={lockStatus.label}
+              >
+                <DeviceLockStatusIcon kind={lockStatus.kind} size="sm" />
               </span>
 
               <span
@@ -1159,65 +1108,114 @@ export default function App() {
                     : 'Nome do Wi-Fi aguardando aparelho conectado'
                 }
               >
-                <Wifi
-                  className="w-4 h-4 shrink-0 text-[var(--color-accent)]"
-                  aria-hidden="true"
-                />
+                <span className="inline-flex items-center justify-center w-4 h-4 shrink-0">
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-4 h-4 shrink-0 text-[var(--color-accent)]"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 7.8a13 13 0 0 1 18 0"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M6.5 11.5a8 8 0 0 1 11 0"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M10 15.1a3.2 3.2 0 0 1 4 0"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                    <circle cx="12" cy="18.6" r="1.25" fill="currentColor" />
+                  </svg>
+                </span>
                 <span className="min-w-0 text-white [overflow-wrap:anywhere] text-right leading-tight">
                   {wifiName ?? '—'}
                 </span>
               </span>
 
-              <span
-                className="inline-flex items-center justify-center shrink-0"
-                role="img"
-                aria-label={
-                  batteryPercent !== null
-                    ? `Bateria do aparelho conectado: ${batteryPercent}%${batteryCharging ? ' (carregando)' : ''}`
-                    : 'Bateria aguardando leitura do outro aparelho'
-                }
-                title={
-                  batteryPercent !== null
-                    ? `Bateria do aparelho conectado: ${batteryPercent}%${batteryCharging ? ' (carregando)' : ''}`
-                    : 'Bateria aguardando leitura do outro aparelho'
-                }
-              >
-                <svg
-                  viewBox="0 0 28 16"
-                  className="w-7 h-4 text-[var(--color-accent)] shrink-0"
-                  fill="none"
-                  aria-hidden="true"
+              <span className="inline-flex items-center gap-1 shrink-0">
+                <span
+                  className="inline-flex items-center justify-center h-4 shrink-0"
+                  role="img"
+                  aria-label={
+                    batteryPercent !== null
+                      ? `Bateria do aparelho conectado: ${batteryPercent}%${batteryCharging ? ' (carregando)' : ''}`
+                      : 'Bateria aguardando leitura do outro aparelho'
+                  }
+                  title={
+                    batteryPercent !== null
+                      ? `Bateria do aparelho conectado: ${batteryPercent}%${batteryCharging ? ' (carregando)' : ''}`
+                      : 'Bateria aguardando leitura do outro aparelho'
+                  }
                 >
-                  <rect
-                    x="1.25"
-                    y="2.25"
-                    width="22.5"
-                    height="11.5"
-                    rx="2.5"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                  />
-                  <rect
-                    x="24.5"
-                    y="5.75"
-                    width="2"
-                    height="4.5"
-                    rx="0.8"
-                    fill="currentColor"
-                  />
-                  <text
-                    x="12.5"
-                    y="8.4"
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="#F2F4F8"
-                    fontSize={batteryPercent === 100 ? '7.4' : '8.5'}
-                    fontWeight="700"
-                    fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                  <svg
+                    viewBox="0 0 28 16"
+                    className="w-7 h-4 text-[var(--color-accent)] shrink-0"
+                    fill="none"
+                    aria-hidden="true"
                   >
-                    {batteryPercent !== null ? String(batteryPercent) : '--'}
-                  </text>
-                </svg>
+                    <rect
+                      x="1.25"
+                      y="2.25"
+                      width="22.5"
+                      height="11.5"
+                      rx="2.5"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                    />
+                    <rect
+                      x="24.5"
+                      y="5.75"
+                      width="2"
+                      height="4.5"
+                      rx="0.8"
+                      fill="currentColor"
+                    />
+                    <text
+                      x="12.5"
+                      y="8.4"
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="currentColor"
+                      fontSize={batteryPercent === 100 ? '7.4' : '8.5'}
+                      fontWeight="700"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                    >
+                      {batteryPercent !== null ? String(batteryPercent) : '--'}
+                    </text>
+                  </svg>
+                </span>
+                {batteryCharging ? (
+                  <span
+                    className="inline-flex items-center justify-center w-3.5 h-4 shrink-0"
+                    role="img"
+                    aria-label="Carregando"
+                    title="Carregando"
+                  >
+                    <svg
+                      viewBox="0 0 16 24"
+                      className="w-3.5 h-4 text-[var(--color-accent)] shrink-0"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M9.5 2.5L4.5 12H8.2L6.5 21.5L11.5 12H7.8Z"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </span>
+                ) : null}
               </span>
             </div>
           </header>
@@ -1350,7 +1348,7 @@ export default function App() {
                     aria-hidden="true"
                   />
                   <span className="text-xs font-medium leading-snug">
-                    Transmissão de tela
+                    Transmissão
                   </span>
                 </button>
 
@@ -1396,7 +1394,7 @@ export default function App() {
                     aria-hidden="true"
                   />
                   <span className="text-xs font-medium leading-snug">
-                    Enviar mensagem
+                    Mensagem
                   </span>
                 </button>
               </main>
@@ -1585,13 +1583,16 @@ export default function App() {
       {/* Modais simples sob demanda */}
       {activeModal === 'screen' && !rtc.screenViewOpen ? (
         <SimpleModal
-          title="Transmissão de tela"
+          title="Transmissão"
+          draggableSheet
           onClose={() => setActiveModal(null)}
         >
           <ScreenModalBody
             isPaired={isPaired}
             canRequestMedia={canRequestRemoteMedia}
             lockBlockedReason={lockStatus.detail}
+            lockStatusKind={lockStatus.kind}
+            lockStatusLabel={lockStatus.label}
             role={role}
             myUid={user?.uid ?? null}
             screenSignal={screenSignal}
@@ -1609,7 +1610,7 @@ export default function App() {
       {rtc.screenViewOpen ? (
         <FullscreenScreenViewer
           stream={rtc.remoteScreenStream}
-          label="Transmissão de tela em tela cheia"
+          label="Transmissão em tela cheia"
           isScreenShare
           recoveryState={rtc.screenRecoveryState}
           onFramesConfirmed={rtc.confirmScreenFramesRecovered}
@@ -1641,6 +1642,7 @@ export default function App() {
       activeModal === 'mic' ? (
         <SimpleModal
           title={activeModal === 'camera' ? 'Câmera' : 'Microfone'}
+          draggableSheet
           onClose={() => setActiveModal(null)}
         >
           <MediaModalBody
@@ -1648,6 +1650,8 @@ export default function App() {
             isPaired={isPaired}
             canRequestMedia={canRequestRemoteMedia}
             lockBlockedReason={lockStatus.detail}
+            lockStatusKind={lockStatus.kind}
+            lockStatusLabel={lockStatus.label}
             myUid={user?.uid ?? null}
             callSignal={callSignal}
             localStream={rtc.localCallStream}
@@ -1707,7 +1711,7 @@ export default function App() {
 
       {activeModal === 'message' ? (
         <SimpleModal
-          title="Enviar mensagem"
+          title="Mensagem"
           draggableSheet
           onClose={() => setActiveModal(null)}
         >

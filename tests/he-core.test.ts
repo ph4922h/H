@@ -20,12 +20,15 @@ import {
   hasVersionChangedForPermissionRecheck,
 } from '../src/lib/permissionsManager.ts';
 import {
+  CAMERA_RECONNECT_WINDOW_MS,
   IceCandidateQueue,
   MAX_CANDIDATE_LENGTH,
   MAX_MESSAGE_LENGTH,
   MAX_SDP_LENGTH,
+  RECONNECT_RESPONSE_TIMEOUT_MS,
   SCREEN_RECONNECT_WINDOW_MS,
   buildRtcConfiguration,
+  clampMessageLength,
   describeDeviceControlError,
   describeRtcPhaseLabel,
   describeRtcState,
@@ -33,6 +36,7 @@ import {
   hasTurnServerConfigured,
   hasVideoFrameAdvanced,
   isScreenRecoveryExpired,
+  mergePastedMessageText,
   parseDeviceControlAck,
   resolveIncomingMessageSenderLabel,
   resolveOutgoingMessageStatusLabel,
@@ -215,6 +219,31 @@ describe('IceCandidateQueue', () => {
 });
 
 describe('signaling validation and role resolution', () => {
+  it('enforces exact 4922 character limit across input, paste truncation, and payload validation', () => {
+    assert.equal(MAX_MESSAGE_LENGTH, 4922);
+    assert.equal(clampMessageLength('x'.repeat(5000)).length, 4922);
+
+    const pasted = mergePastedMessageText({
+      currentText: 'a'.repeat(4910),
+      pastedText: 'bcdefghijklmnopqrstuvwxyz',
+      selectionStart: 4910,
+      selectionEnd: 4910,
+    });
+    assert.equal(pasted.nextText.length, 4922);
+    assert.equal(pasted.nextText.endsWith('bcdefghijklm'), true);
+    assert.equal(pasted.nextCursor, 4922);
+
+    const replaced = mergePastedMessageText({
+      currentText: 'hello world',
+      pastedText: 'XYZ',
+      selectionStart: 6,
+      selectionEnd: 11,
+      maxLength: 10,
+    });
+    assert.equal(replaced.nextText, 'hello XYZ');
+    assert.equal(replaced.nextCursor, 9);
+  });
+
   it('validates Firestore rule size limits strictly', () => {
     assert.equal(
       validateSignalPayload({ messageText: 'a'.repeat(MAX_MESSAGE_LENGTH) }).ok,
@@ -339,7 +368,9 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
     assert.doesNotMatch(genericNoFlash, /15%|bateria/i);
   });
 
-  it('computes screen reconnect backoff, 3s expiry, and real decoded frame checks', () => {
+  it('unifies 3s retry window for camera and screen share plus decoded frame checks', () => {
+    assert.equal(RECONNECT_RESPONSE_TIMEOUT_MS, 3_000);
+    assert.equal(CAMERA_RECONNECT_WINDOW_MS, 3_000);
     assert.equal(SCREEN_RECONNECT_WINDOW_MS, 3_000);
     assert.equal(getScreenReconnectDelayMs(0), 200);
     assert.equal(getScreenReconnectDelayMs(1), 1400);

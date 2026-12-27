@@ -2,17 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveDeviceLockReading } from '../lib/connectionState';
 import { formatSafeFirebaseError } from '../lib/firebase';
 import {
-  CAMERA_RECONNECT_WINDOW_MS,
   IceCandidateQueue,
   MEDIA_REQUEST_TIMEOUT_MS,
-  SCREEN_RECONNECT_WINDOW_MS,
+  RECONNECT_RESPONSE_TIMEOUT_MS,
   addOrQueueIceCandidate,
   describeDeviceControlError,
   describeRtcState,
   flushIceCandidateQueue,
-  getScreenReconnectDelayMs,
   hasTurnServerConfigured,
-  isScreenRecoveryExpired,
   parseDeviceControlAck,
   shouldAnswerIncomingScreenOffer,
   shouldApplyAnswerSdp,
@@ -48,6 +45,7 @@ interface UseHeRtcSessionParams {
 }
 
 const TORCH_ACK_TIMEOUT_MS = 4000;
+const POST_ACCEPT_CONNECT_TIMEOUT_MS = 12_000;
 
 export function useHeRtcSession({
   roomCode,
@@ -90,14 +88,23 @@ export function useHeRtcSession({
   const callCandidatesUnsubRef = useRef<(() => void) | null>(null);
   const callIceQueueRef = useRef<IceCandidateQueue>(new IceCandidateQueue());
   const callTimeoutRef = useRef<number | null>(null);
+  const localCallStreamRef = useRef<MediaStream | null>(null);
+  localCallStreamRef.current = localCallStream;
 
   const confirmedTorchOnRef = useRef(false);
   const controlFeedbackTimerRef = useRef<number | null>(null);
   const torchPendingTimerRef = useRef<number | null>(null);
   const cameraViewOpenRef = useRef(false);
+  const cameraRecoveryStateRef = useRef<ScreenRecoveryState>('idle');
   const userEndedCallRef = useRef(false);
   const lastCallDirectionRef = useRef<MediaCallDirection>('recvonly');
   const cameraExpiryTimerRef = useRef<number | null>(null);
+  const cameraIceDisconnectTimerRef = useRef<number | null>(null);
+  const cameraConnectGuardTimerRef = useRef<number | null>(null);
+  const cameraReconnectingInFlightRef = useRef(false);
+  const callSessionNonceRef = useRef(0);
+  const suppressCallSignalEndedRef = useRef(false);
+  const activeCameraRetryOfferSdpRef = useRef<string | null>(null);
   const canRequestRemoteMediaRef = useRef(canRequestRemoteMedia);
   const remoteMediaBlockedReasonRef = useRef(remoteMediaBlockedReason);
   const onLiveLockStateRef = useRef(onLiveLockState);
@@ -105,7 +112,7 @@ export function useHeRtcSession({
   remoteMediaBlockedReasonRef.current = remoteMediaBlockedReason;
   onLiveLockStateRef.current = onLiveLockState;
 
-  // Transmissão de tela + janela de reconexão automática de 3s
+  // Transmissão de tela
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [remoteScreenStream, setRemoteScreenStream] = useState<MediaStream | null>(null);
   const [screenStreamReady, setScreenStreamReady] = useState(false);
@@ -122,23 +129,23 @@ export function useHeRtcSession({
 
   const screenViewOpenRef = useRef(false);
   const screenRecoveryStateRef = useRef<ScreenRecoveryState>('idle');
-  const screenRecoveryStartedAtRef = useRef<number | null>(null);
-  const screenReconnectAttemptRef = useRef(0);
-  const screenReconnectTimerRef = useRef<number | null>(null);
   const screenExpiryTimerRef = useRef<number | null>(null);
+  const screenIceDisconnectTimerRef = useRef<number | null>(null);
+  const screenConnectGuardTimerRef = useRef<number | null>(null);
   const screenReconnectingInFlightRef = useRef(false);
   const userStoppedScreenRef = useRef(false);
   const screenSessionNonceRef = useRef(0);
   const suppressScreenSignalEndedRef = useRef(false);
-  const screenUnlockPollTimerRef = useRef<number | null>(null);
 
   const roomCodeRef = useRef(roomCode);
   const userUidRef = useRef(userUid);
   const peerUidRef = useRef(peerUid);
+  const callSignalRef = useRef(callSignal);
   const screenSignalRef = useRef(screenSignal);
   roomCodeRef.current = roomCode;
   userUidRef.current = userUid;
   peerUidRef.current = peerUid;
+  callSignalRef.current = callSignal;
   screenSignalRef.current = screenSignal;
 
   // Cronômetro real enquanto chamada estiver conectada
@@ -196,30 +203,41 @@ export function useHeRtcSession({
     }
   }, []);
 
-  const clearScreenRecoveryTimers = useCallback(() => {
-    if (screenReconnectTimerRef.current !== null) {
-      window.clearTimeout(screenReconnectTimerRef.current);
-      screenReconnectTimerRef.current = null;
-    }
-    if (screenExpiryTimerRef.current !== null) {
-      window.clearTimeout(screenExpiryTimerRef.current);
-      screenExpiryTimerRef.current = null;
-    }
-    if (screenUnlockPollTimerRef.current !== null) {
-      window.clearInterval(screenUnlockPollTimerRef.current);
-      screenUnlockPollTimerRef.current = null;
-    }
-    screenReconnectingInFlightRef.current = false;
-  }, []);
-
-  const clearCameraExpiryTimer = useCallback(() => {
+  const clearCameraRecoveryTimers = useCallback(() => {
     if (cameraExpiryTimerRef.current !== null) {
       window.clearTimeout(cameraExpiryTimerRef.current);
       cameraExpiryTimerRef.current = null;
     }
+    if (cameraIceDisconnectTimerRef.current !== null) {
+      window.clearTimeout(cameraIceDisconnectTimerRef.current);
+      cameraIceDisconnectTimerRef.current = null;
+    }
+    if (cameraConnectGuardTimerRef.current !== null) {
+      window.clearTimeout(cameraConnectGuardTimerRef.current);
+      cameraConnectGuardTimerRef.current = null;
+    }
+    cameraReconnectingInFlightRef.current = false;
+    activeCameraRetryOfferSdpRef.current = null;
+  }, []);
+
+  const clearScreenRecoveryTimers = useCallback(() => {
+    if (screenExpiryTimerRef.current !== null) {
+      window.clearTimeout(screenExpiryTimerRef.current);
+      screenExpiryTimerRef.current = null;
+    }
+    if (screenIceDisconnectTimerRef.current !== null) {
+      window.clearTimeout(screenIceDisconnectTimerRef.current);
+      screenIceDisconnectTimerRef.current = null;
+    }
+    if (screenConnectGuardTimerRef.current !== null) {
+      window.clearTimeout(screenConnectGuardTimerRef.current);
+      screenConnectGuardTimerRef.current = null;
+    }
+    screenReconnectingInFlightRef.current = false;
   }, []);
 
   const disposeCallPeerConnectionOnly = useCallback(() => {
+    callSessionNonceRef.current += 1;
     clearCallTimeout();
     clearControlTimers();
     callCandidatesUnsubRef.current?.();
@@ -246,6 +264,7 @@ export function useHeRtcSession({
       callPcRef.current.ontrack = null;
       callPcRef.current.onconnectionstatechange = null;
       callPcRef.current.oniceconnectionstatechange = null;
+      callPcRef.current.ondatachannel = null;
       callPcRef.current.close();
       callPcRef.current = null;
     }
@@ -253,23 +272,59 @@ export function useHeRtcSession({
     setCameraStreamReady(false);
   }, [clearCallTimeout, clearControlTimers]);
 
-  const markCameraRecoveryTimedOut = useCallback(() => {
-    clearCameraExpiryTimer();
-    disposeCallPeerConnectionOnly();
-    setCameraRecoveryState('timed_out');
-    setCallConnPhase('failed');
-  }, [clearCameraExpiryTimer, disposeCallPeerConnectionOnly]);
+  const markCameraRecoveryTimedOut = useCallback(
+    (cancelPendingSignal = true) => {
+      if (userEndedCallRef.current || !cameraViewOpenRef.current) return;
+      clearCameraRecoveryTimers();
+      disposeCallPeerConnectionOnly();
+      cameraRecoveryStateRef.current = 'timed_out';
+      setCameraRecoveryState('timed_out');
+      setCallConnPhase('failed');
+
+      if (!cancelPendingSignal) return;
+      const activeRoom = roomCodeRef.current;
+      const activeUid = userUidRef.current;
+      const activePeer = peerUidRef.current;
+      const activeSignal = callSignalRef.current;
+      if (
+        activeRoom &&
+        activeUid &&
+        activePeer &&
+        activeSignal?.status === 'ringing' &&
+        activeSignal.fromUid === activeUid
+      ) {
+        suppressCallSignalEndedRef.current = true;
+        void writeSignal(activeRoom, 'call', {
+          type: 'video_call',
+          status: 'ended',
+          fromUid: activeUid,
+          toUid: activePeer,
+          offerSdp: null,
+          answerSdp: null,
+        })
+          .catch(() => {})
+          .finally(() => {
+            void clearCandidates(activeRoom, 'call').catch(() => {});
+            window.setTimeout(() => {
+              suppressCallSignalEndedRef.current = false;
+            }, 220);
+          });
+      }
+    },
+    [clearCameraRecoveryTimers, disposeCallPeerConnectionOnly],
+  );
 
   const confirmCameraFramesRecovered = useCallback(() => {
-    clearCameraExpiryTimer();
+    clearCameraRecoveryTimers();
+    cameraRecoveryStateRef.current = 'idle';
     setCameraRecoveryState('idle');
     setCallError(null);
     setCallConnPhase('connected');
-  }, [clearCameraExpiryTimer]);
+  }, [clearCameraRecoveryTimers]);
 
   const getCameraInboundVideoStats = useCallback(async (): Promise<number> => {
     const pc = callPcRef.current;
-    if (!pc) return 0;
+    if (!pc || pc.connectionState === 'closed') return 0;
     try {
       const stats = await pc.getStats();
       let decoded = 0;
@@ -420,58 +475,29 @@ export function useHeRtcSession({
   );
 
   const cleanupCallMedia = useCallback(() => {
-    clearCallTimeout();
-    clearControlTimers();
-    callCandidatesUnsubRef.current?.();
-    callCandidatesUnsubRef.current = null;
-    callIceQueueRef.current.clear();
-    if (callDataChannelRef.current) {
-      callDataChannelRef.current.onopen = null;
-      callDataChannelRef.current.onclose = null;
-      callDataChannelRef.current.onerror = null;
-      callDataChannelRef.current.onmessage = null;
-      callDataChannelRef.current.close();
-      callDataChannelRef.current = null;
-    }
-    if (callPcRef.current) {
-      callPcRef.current.onconnectionstatechange = null;
-      callPcRef.current.oniceconnectionstatechange = null;
-      callPcRef.current.onicecandidate = null;
-      callPcRef.current.ontrack = null;
-      callPcRef.current.ondatachannel = null;
-      callPcRef.current.close();
-      callPcRef.current = null;
-    }
+    clearCameraRecoveryTimers();
+    disposeCallPeerConnectionOnly();
+    suppressCallSignalEndedRef.current = false;
     setLocalCallStream((prev) => {
       prev?.getTracks().forEach((t) => t.stop());
       return null;
     });
-    setRemoteCallStream(null);
-    if (cameraExpiryTimerRef.current !== null) {
-      window.clearTimeout(cameraExpiryTimerRef.current);
-      cameraExpiryTimerRef.current = null;
-    }
     cameraViewOpenRef.current = false;
     setCameraViewOpen(false);
+    cameraRecoveryStateRef.current = 'idle';
     setCameraRecoveryState('idle');
-    setCameraStreamReady(false);
     setCallConnPhase('idle');
-    setCallDataChannelState('closed');
     setControlFeedback(null);
     setLiveLockState(null);
     onLiveLockStateRef.current?.(null);
-    confirmedTorchOnRef.current = false;
-    setTorchOn(false);
-    setTorchPending(false);
     setMicMuted(false);
     setCameraMuted(false);
-  }, [clearCallTimeout, clearControlTimers]);
+  }, [clearCameraRecoveryTimers, disposeCallPeerConnectionOnly]);
 
   const cleanupScreenMedia = useCallback(() => {
     clearScreenRecoveryTimers();
     disposeScreenPeerConnectionOnly();
-    screenRecoveryStartedAtRef.current = null;
-    screenReconnectAttemptRef.current = 0;
+    suppressScreenSignalEndedRef.current = false;
     screenRecoveryStateRef.current = 'idle';
     setScreenRecoveryState('idle');
     screenViewOpenRef.current = false;
@@ -486,6 +512,7 @@ export function useHeRtcSession({
   }, [clearScreenRecoveryTimers, disposeScreenPeerConnectionOnly]);
 
   const cleanupAllMedia = useCallback(() => {
+    userEndedCallRef.current = true;
     userStoppedScreenRef.current = true;
     cleanupCallMedia();
     cleanupScreenMedia();
@@ -500,14 +527,62 @@ export function useHeRtcSession({
     };
   }, [cleanupCallMedia, cleanupScreenMedia]);
 
-  const sendFreshScreenRequestSignal = useCallback(
-    async (options?: { forceNewPairing?: boolean }) => {
+  const markScreenRecoveryTimedOut = useCallback(
+    (cancelPendingSignal = true) => {
+      if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
+      clearScreenRecoveryTimers();
+      disposeScreenPeerConnectionOnly();
+      screenRecoveryStateRef.current = 'timed_out';
+      setScreenRecoveryState('timed_out');
+      setScreenConnPhase('failed');
+
+      if (!cancelPendingSignal) return;
       const activeRoom = roomCodeRef.current;
       const activeUid = userUidRef.current;
       const activePeer = peerUidRef.current;
-      if (!activeRoom || !activeUid || !activePeer) return;
+      const activeSignal = screenSignalRef.current;
+      if (
+        activeRoom &&
+        activeUid &&
+        activePeer &&
+        activeSignal?.status === 'ringing' &&
+        activeSignal.fromUid === activeUid
+      ) {
+        suppressScreenSignalEndedRef.current = true;
+        void writeSignal(activeRoom, 'screen', {
+          type: 'screen_share',
+          status: 'ended',
+          fromUid: activeUid,
+          toUid: activePeer,
+          offerSdp: null,
+          answerSdp: null,
+        })
+          .catch(() => {})
+          .finally(() => {
+            void clearCandidates(activeRoom, 'screen').catch(() => {});
+            window.setTimeout(() => {
+              suppressScreenSignalEndedRef.current = false;
+            }, 220);
+          });
+      }
+    },
+    [clearScreenRecoveryTimers, disposeScreenPeerConnectionOnly],
+  );
+
+  const sendFreshScreenRequestSignal = useCallback(
+    async (options?: { forceNewPairing?: boolean; sessionNonce?: number }) => {
+      const activeRoom = roomCodeRef.current;
+      const activeUid = userUidRef.current;
+      const activePeer = peerUidRef.current;
+      if (!activeRoom || !activeUid || !activePeer) return false;
 
       const forceNewPairing = Boolean(options?.forceNewPairing);
+      const expectedNonce = options?.sessionNonce;
+      const isCancelled = () =>
+        userStoppedScreenRef.current ||
+        (typeof expectedNonce === 'number' &&
+          screenSessionNonceRef.current !== expectedNonce);
+
       const currentSignal = screenSignalRef.current;
       const shouldResetSignal =
         forceNewPairing &&
@@ -531,14 +606,11 @@ export function useHeRtcSession({
 
       if (shouldResetSignal) {
         await new Promise((resolve) => window.setTimeout(resolve, 120));
-        if (
-          userStoppedScreenRef.current ||
-          !screenViewOpenRef.current ||
-          screenRecoveryStateRef.current === 'timed_out'
-        ) {
-          suppressScreenSignalEndedRef.current = false;
-          return;
-        }
+      }
+
+      if (isCancelled()) {
+        suppressScreenSignalEndedRef.current = false;
+        return false;
       }
 
       await writeSignal(activeRoom, 'screen', {
@@ -553,225 +625,35 @@ export function useHeRtcSession({
       if (shouldResetSignal) {
         window.setTimeout(() => {
           suppressScreenSignalEndedRef.current = false;
-        }, 200);
+        }, 220);
       }
+      return !isCancelled();
     },
     [],
-  );
-
-  const markScreenRecoveryTimedOut = useCallback(() => {
-    if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-    clearScreenRecoveryTimers();
-    disposeScreenPeerConnectionOnly();
-    screenRecoveryStateRef.current = 'timed_out';
-    setScreenRecoveryState('timed_out');
-    setScreenConnPhase('failed');
-
-    const activeRoom = roomCodeRef.current;
-    const activeUid = userUidRef.current;
-    const activePeer = peerUidRef.current;
-    const activeSignal = screenSignalRef.current;
-    if (activeRoom && activeUid && activePeer && activeSignal?.status === 'ringing') {
-      suppressScreenSignalEndedRef.current = true;
-      void writeSignal(activeRoom, 'screen', {
-        type: 'screen_share',
-        status: 'ended',
-        fromUid: activeUid,
-        toUid: activePeer,
-        offerSdp: null,
-        answerSdp: null,
-      })
-        .catch(() => {})
-        .finally(() => {
-          window.setTimeout(() => {
-            suppressScreenSignalEndedRef.current = false;
-          }, 200);
-        });
-    }
-  }, [clearScreenRecoveryTimers, disposeScreenPeerConnectionOnly]);
-
-  const scheduleScreenReconnectTick = useCallback(
-    (preferRestartIce: boolean) => {
-      if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-      if (screenRecoveryStateRef.current === 'timed_out') return;
-      if (isScreenRecoveryExpired(screenRecoveryStartedAtRef.current)) {
-        markScreenRecoveryTimedOut();
-        return;
-      }
-      if (
-        screenReconnectTimerRef.current !== null ||
-        screenReconnectingInFlightRef.current
-      ) {
-        return;
-      }
-
-      const attempt = screenReconnectAttemptRef.current;
-      const delayMs = getScreenReconnectDelayMs(attempt);
-
-      screenReconnectTimerRef.current = window.setTimeout(() => {
-        screenReconnectTimerRef.current = null;
-        if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-        if (isScreenRecoveryExpired(screenRecoveryStartedAtRef.current)) {
-          markScreenRecoveryTimedOut();
-          return;
-        }
-
-        const currentPc = screenPcRef.current;
-        const canRestartIce =
-          preferRestartIce &&
-          attempt === 0 &&
-          currentPc !== null &&
-          currentPc.signalingState !== 'closed' &&
-          currentPc.connectionState !== 'closed' &&
-          typeof currentPc.restartIce === 'function' &&
-          Boolean(
-            remoteScreenStream
-              ?.getVideoTracks()
-              .some((track) => track.readyState === 'live'),
-          );
-
-        if (canRestartIce) {
-          screenReconnectAttemptRef.current += 1;
-          try {
-            currentPc.restartIce();
-          } catch {
-            // Caso restartIce falhe, próxima tentativa recria a negociação
-          }
-          scheduleScreenReconnectTick(false);
-          return;
-        }
-
-        const currentSignal = screenSignalRef.current;
-        const alreadyWaitingForOffer =
-          currentSignal?.status === 'ringing' &&
-          currentSignal.fromUid === userUidRef.current;
-
-        if (alreadyWaitingForOffer || !canRequestRemoteMediaRef.current) {
-          screenReconnectAttemptRef.current += 1;
-          scheduleScreenReconnectTick(false);
-          return;
-        }
-
-        screenReconnectingInFlightRef.current = true;
-        screenReconnectAttemptRef.current += 1;
-        disposeScreenPeerConnectionOnly();
-
-        void sendFreshScreenRequestSignal()
-          .catch(() => {})
-          .finally(() => {
-            screenReconnectingInFlightRef.current = false;
-            if (
-              !userStoppedScreenRef.current &&
-              screenViewOpenRef.current &&
-              screenRecoveryStateRef.current === 'reconnecting'
-            ) {
-              scheduleScreenReconnectTick(false);
-            }
-          });
-      }, delayMs);
-    },
-    [
-      disposeScreenPeerConnectionOnly,
-      markScreenRecoveryTimedOut,
-      remoteScreenStream,
-      sendFreshScreenRequestSignal,
-    ],
-  );
-
-  const enterScreenRecoveryWindow = useCallback(
-    (
-      reason:
-        | 'ice_disconnected'
-        | 'track_ended'
-        | 'signal_ended'
-        | 'pc_failed'
-        | 'app_backgrounded'
-        | 'remote_locked',
-    ) => {
-      if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-      if (screenRecoveryStateRef.current === 'timed_out') return;
-
-      const now = Date.now();
-      if (screenRecoveryStartedAtRef.current === null) {
-        screenRecoveryStartedAtRef.current = now;
-        screenReconnectAttemptRef.current = 0;
-        if (screenExpiryTimerRef.current !== null) {
-          window.clearTimeout(screenExpiryTimerRef.current);
-        }
-        screenExpiryTimerRef.current = window.setTimeout(() => {
-          screenExpiryTimerRef.current = null;
-          markScreenRecoveryTimedOut();
-        }, SCREEN_RECONNECT_WINDOW_MS);
-      } else if (isScreenRecoveryExpired(screenRecoveryStartedAtRef.current, now)) {
-        markScreenRecoveryTimedOut();
-        return;
-      }
-
-      screenRecoveryStateRef.current = 'reconnecting';
-      setScreenRecoveryState('reconnecting');
-      setScreenConnPhase('reconnecting');
-      setScreenError(null);
-
-      if (
-        reason === 'track_ended' ||
-        reason === 'signal_ended' ||
-        reason === 'pc_failed' ||
-        reason === 'remote_locked'
-      ) {
-        disposeScreenPeerConnectionOnly();
-      }
-
-      scheduleScreenReconnectTick(
-        reason === 'ice_disconnected' || reason === 'app_backgrounded',
-      );
-    },
-    [
-      disposeScreenPeerConnectionOnly,
-      markScreenRecoveryTimedOut,
-      scheduleScreenReconnectTick,
-    ],
   );
 
   const handleAppLeftDuringScreenShare = useCallback(() => {
     if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
     if (screenRecoveryStateRef.current === 'timed_out') return;
-    enterScreenRecoveryWindow('app_backgrounded');
-  }, [enterScreenRecoveryWindow]);
+    markScreenRecoveryTimedOut();
+  }, [markScreenRecoveryTimedOut]);
 
   const handleAppReturnedDuringScreenShare = useCallback(() => {
-    if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-    if (screenRecoveryStateRef.current !== 'reconnecting') return;
-    const startedAt = screenRecoveryStartedAtRef.current;
-    if (startedAt === null) return;
-    const now = Date.now();
-    if (isScreenRecoveryExpired(startedAt, now)) {
-      markScreenRecoveryTimedOut();
-      return;
-    }
-    if (screenExpiryTimerRef.current !== null) {
-      window.clearTimeout(screenExpiryTimerRef.current);
-    }
-    const remainingMs = Math.max(50, SCREEN_RECONNECT_WINDOW_MS - (now - startedAt));
-    screenExpiryTimerRef.current = window.setTimeout(() => {
-      screenExpiryTimerRef.current = null;
-      markScreenRecoveryTimedOut();
-    }, remainingMs);
-    scheduleScreenReconnectTick(false);
-  }, [markScreenRecoveryTimedOut, scheduleScreenReconnectTick]);
+    // Sem reconexão automática silenciosa ao retornar: usuário decide tocando em "Recarregar".
+  }, []);
 
   const handleRemoteLockedDuringScreenShare = useCallback(() => {
     if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-    if (screenRecoveryStateRef.current !== 'idle') return;
-    enterScreenRecoveryWindow('remote_locked');
-  }, [enterScreenRecoveryWindow]);
+    if (screenRecoveryStateRef.current === 'timed_out') return;
+    markScreenRecoveryTimedOut();
+  }, [markScreenRecoveryTimedOut]);
 
   const confirmScreenFramesRecovered = useCallback(() => {
     clearScreenRecoveryTimers();
-    screenRecoveryStartedAtRef.current = null;
-    screenReconnectAttemptRef.current = 0;
     screenRecoveryStateRef.current = 'idle';
     setScreenRecoveryState('idle');
     setScreenError(null);
+    setScreenConnPhase('connected');
   }, [clearScreenRecoveryTimers]);
 
   const getScreenInboundVideoStats = useCallback(async (): Promise<number> => {
@@ -814,7 +696,7 @@ export function useHeRtcSession({
     [],
   );
 
-  // Timeout honesto quando H envia pedido de chamada e E não responde
+  // Timeout inicial quando o usuário aguarda resposta no modal de chamada (antes do viewer abrir)
   useEffect(() => {
     clearCallTimeout();
     if (
@@ -822,7 +704,8 @@ export function useHeRtcSession({
       !userUid ||
       !callSignal ||
       callSignal.status !== 'ringing' ||
-      callSignal.fromUid !== userUid
+      callSignal.fromUid !== userUid ||
+      cameraViewOpen
     ) {
       return;
     }
@@ -839,10 +722,9 @@ export function useHeRtcSession({
       }).catch(() => {});
     }, MEDIA_REQUEST_TIMEOUT_MS);
     return clearCallTimeout;
-  }, [callSignal, clearCallTimeout, cleanupCallMedia, roomCode, userUid]);
+  }, [callSignal, cameraViewOpen, clearCallTimeout, cleanupCallMedia, roomCode, userUid]);
 
-  // Timeout inicial quando o viewer de tela ainda não está aberto;
-  // quando o viewer está aberto, a janela de 3s assume o controle.
+  // Timeout inicial quando o usuário aguarda resposta no modal de transmissão (antes do viewer abrir)
   useEffect(() => {
     clearScreenTimeout();
     if (
@@ -877,12 +759,13 @@ export function useHeRtcSession({
     userUid,
   ]);
 
-  // Aplicar SDP answer em chamadas e esvaziar fila de ICE candidates
+  // Aplicar SDP answer em chamadas e tratar recusa/encerramento (fluxo unificado com câmera)
   useEffect(() => {
-    const pc = callPcRef.current;
-    if (!pc || !callSignal || !userUid) return;
+    if (!callSignal || !userUid) return;
 
+    const pc = callPcRef.current;
     if (
+      pc &&
       shouldApplyAnswerSdp({
         channel: 'call',
         signal: callSignal,
@@ -892,6 +775,24 @@ export function useHeRtcSession({
       callSignal.answerSdp
     ) {
       clearCallTimeout();
+      if (cameraExpiryTimerRef.current !== null) {
+        window.clearTimeout(cameraExpiryTimerRef.current);
+        cameraExpiryTimerRef.current = null;
+      }
+      activeCameraRetryOfferSdpRef.current = null;
+      if (cameraViewOpenRef.current && cameraRecoveryStateRef.current === 'reconnecting') {
+        if (cameraConnectGuardTimerRef.current !== null) {
+          window.clearTimeout(cameraConnectGuardTimerRef.current);
+        }
+        cameraConnectGuardTimerRef.current = window.setTimeout(() => {
+          cameraConnectGuardTimerRef.current = null;
+          if (!userEndedCallRef.current && cameraViewOpenRef.current) {
+            setCallError('Não foi possível restabelecer o vídeo da câmera.');
+            markCameraRecoveryTimedOut(false);
+          }
+        }, POST_ACCEPT_CONNECT_TIMEOUT_MS);
+      }
+
       setCallConnPhase('connecting');
       void pc
         .setRemoteDescription({ type: 'answer', sdp: callSignal.answerSdp })
@@ -900,20 +801,30 @@ export function useHeRtcSession({
           setCallError(
             formatSafeFirebaseError(err, 'Falha ao aplicar resposta WebRTC.'),
           );
-          setCallConnPhase('failed');
+          if (cameraViewOpenRef.current && !userEndedCallRef.current) {
+            markCameraRecoveryTimedOut(false);
+          } else {
+            setCallConnPhase('failed');
+          }
         });
     }
 
     if (callSignal.status === 'ended' || callSignal.status === 'rejected') {
+      if (suppressCallSignalEndedRef.current) {
+        return;
+      }
       if (cameraViewOpenRef.current && !userEndedCallRef.current) {
-        markCameraRecoveryTimedOut();
+        if (callSignal.status === 'rejected') {
+          setCallError('Solicitação recusada pelo outro aparelho.');
+        }
+        markCameraRecoveryTimedOut(false);
       } else {
         cleanupCallMedia();
       }
     }
-  }, [callSignal, cleanupCallMedia, clearCallTimeout, userUid]);
+  }, [callSignal, cleanupCallMedia, clearCallTimeout, markCameraRecoveryTimedOut, userUid]);
 
-  // Aplicar SDP answer ou tratar queda/encerramento na transmissão de tela
+  // Tratar recusa/encerramento ou answerSdp na transmissão de tela
   useEffect(() => {
     if (!screenSignal || !userUid) return;
 
@@ -938,7 +849,7 @@ export function useHeRtcSession({
             formatSafeFirebaseError(err, 'Falha ao aplicar resposta de tela.'),
           );
           if (screenViewOpenRef.current && !userStoppedScreenRef.current) {
-            enterScreenRecoveryWindow('pc_failed');
+            markScreenRecoveryTimedOut(false);
           } else {
             setScreenConnPhase('failed');
           }
@@ -950,7 +861,10 @@ export function useHeRtcSession({
         return;
       }
       if (screenViewOpenRef.current && !userStoppedScreenRef.current) {
-        enterScreenRecoveryWindow('signal_ended');
+        if (screenSignal.status === 'rejected') {
+          setScreenError('Solicitação recusada pelo outro aparelho.');
+        }
+        markScreenRecoveryTimedOut(false);
       } else {
         cleanupScreenMedia();
       }
@@ -958,7 +872,7 @@ export function useHeRtcSession({
   }, [
     cleanupScreenMedia,
     clearScreenTimeout,
-    enterScreenRecoveryWindow,
+    markScreenRecoveryTimedOut,
     screenSignal,
     userUid,
   ]);
@@ -968,6 +882,7 @@ export function useHeRtcSession({
     if (
       !roomCode ||
       !userUid ||
+      userStoppedScreenRef.current ||
       !shouldAnswerIncomingScreenOffer({
         signal: screenSignal,
         myUid: userUid,
@@ -981,21 +896,28 @@ export function useHeRtcSession({
     const signalFromUid = screenSignal!.fromUid;
     const signalToUid = screenSignal!.toUid;
     clearScreenTimeout();
-    userStoppedScreenRef.current = false;
+    if (screenExpiryTimerRef.current !== null) {
+      window.clearTimeout(screenExpiryTimerRef.current);
+      screenExpiryTimerRef.current = null;
+    }
 
     const sessionNonce = ++screenSessionNonceRef.current;
 
-    if (
-      screenViewOpenRef.current &&
-      screenRecoveryStateRef.current === 'reconnecting' &&
-      screenExpiryTimerRef.current !== null
-    ) {
-      window.clearTimeout(screenExpiryTimerRef.current);
-      screenRecoveryStartedAtRef.current = Date.now();
-      screenExpiryTimerRef.current = window.setTimeout(() => {
-        screenExpiryTimerRef.current = null;
-        markScreenRecoveryTimedOut();
-      }, SCREEN_RECONNECT_WINDOW_MS);
+    if (screenViewOpenRef.current && screenRecoveryStateRef.current === 'reconnecting') {
+      if (screenConnectGuardTimerRef.current !== null) {
+        window.clearTimeout(screenConnectGuardTimerRef.current);
+      }
+      screenConnectGuardTimerRef.current = window.setTimeout(() => {
+        screenConnectGuardTimerRef.current = null;
+        if (
+          screenSessionNonceRef.current === sessionNonce &&
+          !userStoppedScreenRef.current &&
+          screenViewOpenRef.current
+        ) {
+          setScreenError('Não foi possível restabelecer a transmissão de tela.');
+          markScreenRecoveryTimedOut(false);
+        }
+      }, POST_ACCEPT_CONNECT_TIMEOUT_MS);
     }
 
     const connectReceiver = async () => {
@@ -1007,18 +929,38 @@ export function useHeRtcSession({
 
       attachPeerStateMonitoring(pc, setScreenConnPhase, (phase) => {
         if (screenSessionNonceRef.current !== sessionNonce) return;
-        if (phase === 'reconnecting') {
-          if (screenViewOpenRef.current && !userStoppedScreenRef.current) {
-            enterScreenRecoveryWindow('ice_disconnected');
-          }
-        } else if (phase === 'failed') {
-          if (screenViewOpenRef.current && !userStoppedScreenRef.current) {
-            enterScreenRecoveryWindow('pc_failed');
-          } else {
+        if (!screenViewOpenRef.current || userStoppedScreenRef.current) {
+          if (phase === 'failed') {
             setScreenError(
               'Não foi possível estabelecer conexão direta P2P para a tela.',
             );
           }
+          return;
+        }
+
+        if (phase === 'connected') {
+          if (screenIceDisconnectTimerRef.current !== null) {
+            window.clearTimeout(screenIceDisconnectTimerRef.current);
+            screenIceDisconnectTimerRef.current = null;
+          }
+        } else if (phase === 'reconnecting') {
+          if (
+            screenRecoveryStateRef.current === 'idle' &&
+            screenIceDisconnectTimerRef.current === null
+          ) {
+            screenIceDisconnectTimerRef.current = window.setTimeout(() => {
+              screenIceDisconnectTimerRef.current = null;
+              if (
+                screenSessionNonceRef.current === sessionNonce &&
+                screenViewOpenRef.current &&
+                !userStoppedScreenRef.current
+              ) {
+                markScreenRecoveryTimedOut();
+              }
+            }, RECONNECT_RESPONSE_TIMEOUT_MS);
+          }
+        } else if (phase === 'failed' || phase === 'closed') {
+          markScreenRecoveryTimedOut();
         }
       });
 
@@ -1033,7 +975,7 @@ export function useHeRtcSession({
           track.onended = () => {
             if (screenSessionNonceRef.current !== sessionNonce) return;
             if (!userStoppedScreenRef.current && screenViewOpenRef.current) {
-              enterScreenRecoveryWindow('track_ended');
+              markScreenRecoveryTimedOut();
             } else {
               setScreenError('O outro aparelho encerrou a transmissão de tela.');
               cleanupScreenMedia();
@@ -1094,7 +1036,7 @@ export function useHeRtcSession({
     void connectReceiver().catch((err) => {
       if (screenSessionNonceRef.current !== sessionNonce) return;
       if (screenViewOpenRef.current && !userStoppedScreenRef.current) {
-        enterScreenRecoveryWindow('pc_failed');
+        markScreenRecoveryTimedOut();
       } else {
         cleanupScreenMedia();
         setScreenError(
@@ -1109,7 +1051,7 @@ export function useHeRtcSession({
     attachPeerStateMonitoring,
     cleanupScreenMedia,
     clearScreenTimeout,
-    enterScreenRecoveryWindow,
+    markScreenRecoveryTimedOut,
     onScreenReady,
     roomCode,
     screenSignal,
@@ -1135,6 +1077,7 @@ export function useHeRtcSession({
       setCallError(null);
       showTimedControlFeedback(null);
       cleanupCallMedia();
+      const sessionNonce = ++callSessionNonceRef.current;
 
       try {
         let localStream: MediaStream | null = null;
@@ -1149,16 +1092,25 @@ export function useHeRtcSession({
             audio: true,
             video: type === 'video_call',
           });
+          if (callSessionNonceRef.current !== sessionNonce || userEndedCallRef.current) {
+            localStream.getTracks().forEach((t) => t.stop());
+            return;
+          }
           setLocalCallStream(localStream);
         }
 
         await clearCandidates(roomCode, 'call').catch(() => {});
+        if (callSessionNonceRef.current !== sessionNonce || userEndedCallRef.current) {
+          return;
+        }
+
         const pc = new RTCPeerConnection(DEFAULT_RTC_CONFIGURATION);
         callPcRef.current = pc;
         callIceQueueRef.current.clear();
         setCallConnPhase('connecting');
 
         attachPeerStateMonitoring(pc, setCallConnPhase, (phase) => {
+          if (callSessionNonceRef.current !== sessionNonce) return;
           if (!cameraViewOpenRef.current || userEndedCallRef.current) {
             if (phase === 'failed') {
               setCallError(
@@ -1168,15 +1120,25 @@ export function useHeRtcSession({
             return;
           }
           if (phase === 'connected') {
-            clearCameraExpiryTimer();
-            setCameraRecoveryState('idle');
+            if (cameraIceDisconnectTimerRef.current !== null) {
+              window.clearTimeout(cameraIceDisconnectTimerRef.current);
+              cameraIceDisconnectTimerRef.current = null;
+            }
           } else if (phase === 'reconnecting') {
-            setCameraRecoveryState('reconnecting');
-            if (!cameraExpiryTimerRef.current) {
-              cameraExpiryTimerRef.current = window.setTimeout(() => {
-                cameraExpiryTimerRef.current = null;
-                markCameraRecoveryTimedOut();
-              }, CAMERA_RECONNECT_WINDOW_MS);
+            if (
+              cameraRecoveryStateRef.current === 'idle' &&
+              cameraIceDisconnectTimerRef.current === null
+            ) {
+              cameraIceDisconnectTimerRef.current = window.setTimeout(() => {
+                cameraIceDisconnectTimerRef.current = null;
+                if (
+                  callSessionNonceRef.current === sessionNonce &&
+                  cameraViewOpenRef.current &&
+                  !userEndedCallRef.current
+                ) {
+                  markCameraRecoveryTimedOut();
+                }
+              }, RECONNECT_RESPONSE_TIMEOUT_MS);
             }
           } else if (phase === 'failed' || phase === 'closed') {
             markCameraRecoveryTimedOut();
@@ -1198,6 +1160,7 @@ export function useHeRtcSession({
         const inbound = new MediaStream();
         setRemoteCallStream(inbound);
         pc.ontrack = (event) => {
+          if (callSessionNonceRef.current !== sessionNonce) return;
           const tracks = event.streams[0]?.getTracks() ?? [event.track];
           tracks.forEach((track) => {
             if (!inbound.getTrackById(track.id)) {
@@ -1208,10 +1171,12 @@ export function useHeRtcSession({
             setCameraStreamReady(true);
             cameraViewOpenRef.current = true;
             setCameraViewOpen(true);
+            cameraRecoveryStateRef.current = 'idle';
             setCameraRecoveryState('idle');
             onCameraReady?.();
             inbound.getVideoTracks().forEach((vt) => {
               vt.onended = () => {
+                if (callSessionNonceRef.current !== sessionNonce) return;
                 if (cameraViewOpenRef.current && !userEndedCallRef.current) {
                   markCameraRecoveryTimedOut();
                 }
@@ -1221,6 +1186,7 @@ export function useHeRtcSession({
         };
 
         pc.onicecandidate = (event) => {
+          if (callSessionNonceRef.current !== sessionNonce) return;
           if (event.candidate) {
             void addIceCandidate(roomCode, 'call', userUid, event.candidate).catch(
               () => {},
@@ -1244,6 +1210,9 @@ export function useHeRtcSession({
 
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
+        if (callSessionNonceRef.current !== sessionNonce || userEndedCallRef.current) {
+          return;
+        }
         await writeSignal(roomCode, 'call', {
           type,
           status: 'ringing',
@@ -1266,6 +1235,7 @@ export function useHeRtcSession({
       attachDataChannelHandlers,
       attachPeerStateMonitoring,
       cleanupCallMedia,
+      markCameraRecoveryTimedOut,
       onCameraReady,
       peerUid,
       roomCode,
@@ -1385,55 +1355,140 @@ export function useHeRtcSession({
 
   const retryCameraConnection = useCallback(async () => {
     if (!roomCode || !userUid || !peerUid) return;
+    if (
+      cameraReconnectingInFlightRef.current ||
+      cameraRecoveryStateRef.current === 'reconnecting'
+    ) {
+      return;
+    }
     if (!canRequestRemoteMediaRef.current) {
       setCallError(
         remoteMediaBlockedReasonRef.current ||
           'Outro aparelho bloqueado ou sem confirmação recente de desbloqueio.',
       );
-      markCameraRecoveryTimedOut();
+      markCameraRecoveryTimedOut(false);
       return;
     }
+
     userEndedCallRef.current = false;
-    clearCameraExpiryTimer();
+    clearCameraRecoveryTimers();
     disposeCallPeerConnectionOnly();
+    const sessionNonce = ++callSessionNonceRef.current;
+
     cameraViewOpenRef.current = true;
     setCameraViewOpen(true);
+    cameraRecoveryStateRef.current = 'reconnecting';
     setCameraRecoveryState('reconnecting');
+    cameraReconnectingInFlightRef.current = true;
     setCallError(null);
     setCallConnPhase('connecting');
-    cameraExpiryTimerRef.current = window.setTimeout(() => {
-      cameraExpiryTimerRef.current = null;
-      markCameraRecoveryTimedOut();
-    }, CAMERA_RECONNECT_WINDOW_MS);
+
     try {
+      const currentSignal = callSignalRef.current;
+      const shouldResetSignal =
+        currentSignal !== null &&
+        currentSignal.status !== 'ended' &&
+        currentSignal.status !== 'idle' &&
+        currentSignal.status !== 'rejected';
+
+      if (shouldResetSignal) {
+        suppressCallSignalEndedRef.current = true;
+        await writeSignal(roomCode, 'call', {
+          type: 'video_call',
+          status: 'ended',
+          fromUid: userUid,
+          toUid: peerUid,
+          offerSdp: null,
+          answerSdp: null,
+        }).catch(() => {});
+      }
+
       await clearCandidates(roomCode, 'call').catch(() => {});
+
+      if (shouldResetSignal) {
+        await new Promise((resolve) => window.setTimeout(resolve, 120));
+      }
+
+      if (
+        callSessionNonceRef.current !== sessionNonce ||
+        userEndedCallRef.current ||
+        !cameraViewOpenRef.current
+      ) {
+        suppressCallSignalEndedRef.current = false;
+        return;
+      }
+
       const pc = new RTCPeerConnection(DEFAULT_RTC_CONFIGURATION);
       callPcRef.current = pc;
+      callIceQueueRef.current.clear();
+
       attachPeerStateMonitoring(pc, setCallConnPhase, (phase) => {
+        if (callSessionNonceRef.current !== sessionNonce) return;
         if (!cameraViewOpenRef.current || userEndedCallRef.current) return;
         if (phase === 'connected') {
-          clearCameraExpiryTimer();
-          setCameraRecoveryState('idle');
+          if (cameraIceDisconnectTimerRef.current !== null) {
+            window.clearTimeout(cameraIceDisconnectTimerRef.current);
+            cameraIceDisconnectTimerRef.current = null;
+          }
         } else if (phase === 'reconnecting') {
-          setCameraRecoveryState('reconnecting');
+          if (
+            cameraRecoveryStateRef.current === 'idle' &&
+            cameraIceDisconnectTimerRef.current === null
+          ) {
+            cameraIceDisconnectTimerRef.current = window.setTimeout(() => {
+              cameraIceDisconnectTimerRef.current = null;
+              if (
+                callSessionNonceRef.current === sessionNonce &&
+                cameraViewOpenRef.current &&
+                !userEndedCallRef.current
+              ) {
+                markCameraRecoveryTimedOut();
+              }
+            }, RECONNECT_RESPONSE_TIMEOUT_MS);
+          }
         } else if (phase === 'failed' || phase === 'closed') {
           markCameraRecoveryTimedOut();
         }
       });
+
       const dc = pc.createDataChannel('controls');
       attachDataChannelHandlers(dc);
+
       const direction = lastCallDirectionRef.current;
       if (direction === 'sendrecv' && navigator.mediaDevices?.getUserMedia) {
-        const localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-        setLocalCallStream(localStream);
+        const existingLocal = localCallStreamRef.current;
+        const hasLiveLocal =
+          existingLocal !== null &&
+          existingLocal.getVideoTracks().some((t) => t.readyState === 'live') &&
+          existingLocal.getAudioTracks().some((t) => t.readyState === 'live');
+        const localStream = hasLiveLocal
+          ? existingLocal
+          : await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+
+        if (
+          callSessionNonceRef.current !== sessionNonce ||
+          userEndedCallRef.current ||
+          !cameraViewOpenRef.current
+        ) {
+          if (!hasLiveLocal) {
+            localStream.getTracks().forEach((t) => t.stop());
+          }
+          suppressCallSignalEndedRef.current = false;
+          return;
+        }
+        if (!hasLiveLocal) {
+          setLocalCallStream(localStream);
+        }
         localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
       } else {
         pc.addTransceiver('audio', { direction: 'recvonly' });
         pc.addTransceiver('video', { direction: 'recvonly' });
       }
+
       const inbound = new MediaStream();
       setRemoteCallStream(inbound);
       pc.ontrack = (event) => {
+        if (callSessionNonceRef.current !== sessionNonce) return;
         const tracks = event.streams[0]?.getTracks() ?? [event.track];
         tracks.forEach((track) => {
           if (!inbound.getTrackById(track.id)) {
@@ -1444,6 +1499,7 @@ export function useHeRtcSession({
           setCameraStreamReady(true);
           inbound.getVideoTracks().forEach((vt) => {
             vt.onended = () => {
+              if (callSessionNonceRef.current !== sessionNonce) return;
               if (cameraViewOpenRef.current && !userEndedCallRef.current) {
                 markCameraRecoveryTimedOut();
               }
@@ -1451,11 +1507,14 @@ export function useHeRtcSession({
           });
         }
       };
+
       pc.onicecandidate = (event) => {
+        if (callSessionNonceRef.current !== sessionNonce) return;
         if (event.candidate) {
           void addIceCandidate(roomCode, 'call', userUid, event.candidate).catch(() => {});
         }
       };
+
       callCandidatesUnsubRef.current = subscribeRemoteCandidates(
         roomCode,
         'call',
@@ -1465,26 +1524,75 @@ export function useHeRtcSession({
         },
         () => {},
       );
+
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      if (
+        callSessionNonceRef.current !== sessionNonce ||
+        userEndedCallRef.current ||
+        !cameraViewOpenRef.current
+      ) {
+        suppressCallSignalEndedRef.current = false;
+        return;
+      }
+
+      const offerSdp = offer.sdp ?? null;
+      activeCameraRetryOfferSdpRef.current = offerSdp;
+
       await writeSignal(roomCode, 'call', {
         type: 'video_call',
         status: 'ringing',
         fromUid: userUid,
         toUid: peerUid,
-        offerSdp: offer.sdp ?? null,
+        offerSdp,
         answerSdp: null,
       });
+
+      if (shouldResetSignal) {
+        window.setTimeout(() => {
+          suppressCallSignalEndedRef.current = false;
+        }, 220);
+      }
+
+      if (
+        callSessionNonceRef.current !== sessionNonce ||
+        userEndedCallRef.current ||
+        !cameraViewOpenRef.current
+      ) {
+        return;
+      }
+
+      cameraExpiryTimerRef.current = window.setTimeout(() => {
+        cameraExpiryTimerRef.current = null;
+        if (
+          callSessionNonceRef.current !== sessionNonce ||
+          userEndedCallRef.current ||
+          !cameraViewOpenRef.current
+        ) {
+          return;
+        }
+        const latestSignal = callSignalRef.current;
+        const acceptedCurrentOffer =
+          latestSignal?.status === 'accepted' &&
+          latestSignal.offerSdp === activeCameraRetryOfferSdpRef.current;
+        if (!acceptedCurrentOffer) {
+          setCallError('Sem resposta do outro aparelho.');
+          markCameraRecoveryTimedOut(true);
+        }
+      }, RECONNECT_RESPONSE_TIMEOUT_MS);
     } catch (err) {
+      suppressCallSignalEndedRef.current = false;
       setCallError(
         formatSafeFirebaseError(err, 'Não foi possível reconectar à câmera.'),
       );
       markCameraRecoveryTimedOut();
+    } finally {
+      cameraReconnectingInFlightRef.current = false;
     }
   }, [
     attachDataChannelHandlers,
     attachPeerStateMonitoring,
-    clearCameraExpiryTimer,
+    clearCameraRecoveryTimers,
     disposeCallPeerConnectionOnly,
     markCameraRecoveryTimedOut,
     peerUid,
@@ -1494,20 +1602,31 @@ export function useHeRtcSession({
 
   const handleEndCall = useCallback(async () => {
     userEndedCallRef.current = true;
-    if (roomCode && callSignal) {
-      await writeSignal(roomCode, 'call', {
-        ...callSignal,
+    callSessionNonceRef.current += 1;
+    suppressCallSignalEndedRef.current = false;
+    clearCameraRecoveryTimers();
+    const activeRoom = roomCodeRef.current;
+    const activeUid = userUidRef.current;
+    const activePeer = peerUidRef.current;
+    const activeSignal = callSignalRef.current;
+    const fromUid = activeSignal?.fromUid || activeUid;
+    const toUid = activeSignal?.toUid || activePeer;
+    if (activeRoom && fromUid && toUid && fromUid !== toUid) {
+      await writeSignal(activeRoom, 'call', {
+        type: activeSignal?.type === 'audio_call' ? 'audio_call' : 'video_call',
         status: 'ended',
+        fromUid,
+        toUid,
         offerSdp: null,
         answerSdp: null,
       }).catch(() => {});
     }
-    if (roomCode) {
-      void clearCandidates(roomCode, 'call').catch(() => {});
+    if (activeRoom) {
+      void clearCandidates(activeRoom, 'call').catch(() => {});
     }
     cleanupCallMedia();
     onCallEndedModal?.();
-  }, [callSignal, cleanupCallMedia, onCallEndedModal, roomCode]);
+  }, [cleanupCallMedia, clearCameraRecoveryTimers, onCallEndedModal]);
 
   const handleToggleMic = useCallback(() => {
     if (!localCallStream) return;
@@ -1540,8 +1659,9 @@ export function useHeRtcSession({
     userStoppedScreenRef.current = false;
     setScreenError(null);
     cleanupScreenMedia();
+    const sessionNonce = ++screenSessionNonceRef.current;
     try {
-      await sendFreshScreenRequestSignal({ forceNewPairing: true });
+      await sendFreshScreenRequestSignal({ forceNewPairing: true, sessionNonce });
     } catch (err) {
       setScreenError(
         formatSafeFirebaseError(
@@ -1554,64 +1674,76 @@ export function useHeRtcSession({
 
   const retryScreenConnection = useCallback(async () => {
     if (!roomCode || !userUid || !peerUid) return;
-    userStoppedScreenRef.current = false;
-    clearScreenRecoveryTimers();
-    disposeScreenPeerConnectionOnly();
-    screenViewOpenRef.current = true;
-    setScreenViewOpen(true);
-    screenRecoveryStartedAtRef.current = Date.now();
-    screenReconnectAttemptRef.current = 0;
-    screenRecoveryStateRef.current = 'reconnecting';
-    setScreenRecoveryState('reconnecting');
-    setScreenError(null);
-    setScreenConnPhase('connecting');
-
-    screenExpiryTimerRef.current = window.setTimeout(() => {
-      screenExpiryTimerRef.current = null;
-      if (!canRequestRemoteMediaRef.current) {
-        setScreenError(
-          remoteMediaBlockedReasonRef.current ||
-            'Outro aparelho bloqueado ou sem confirmação recente de desbloqueio.',
-        );
-      }
-      markScreenRecoveryTimedOut();
-    }, SCREEN_RECONNECT_WINDOW_MS);
-
-    const launchFreshPairing = async () => {
-      try {
-        await sendFreshScreenRequestSignal({ forceNewPairing: true });
-      } catch (err) {
-        setScreenError(
-          formatSafeFirebaseError(err, 'Não foi possível solicitar nova transmissão.'),
-        );
-      }
-    };
-
+    if (
+      screenReconnectingInFlightRef.current ||
+      screenRecoveryStateRef.current === 'reconnecting'
+    ) {
+      return;
+    }
     if (!canRequestRemoteMediaRef.current) {
-      screenUnlockPollTimerRef.current = window.setInterval(() => {
-        if (
-          userStoppedScreenRef.current ||
-          !screenViewOpenRef.current ||
-          screenRecoveryStateRef.current !== 'reconnecting'
-        ) {
-          if (screenUnlockPollTimerRef.current !== null) {
-            window.clearInterval(screenUnlockPollTimerRef.current);
-            screenUnlockPollTimerRef.current = null;
-          }
-          return;
-        }
-        if (canRequestRemoteMediaRef.current) {
-          if (screenUnlockPollTimerRef.current !== null) {
-            window.clearInterval(screenUnlockPollTimerRef.current);
-            screenUnlockPollTimerRef.current = null;
-          }
-          void launchFreshPairing();
-        }
-      }, 200);
+      setScreenError(
+        remoteMediaBlockedReasonRef.current ||
+          'Outro aparelho bloqueado ou sem confirmação recente de desbloqueio.',
+      );
+      markScreenRecoveryTimedOut(false);
       return;
     }
 
-    await launchFreshPairing();
+    userStoppedScreenRef.current = false;
+    clearScreenRecoveryTimers();
+    disposeScreenPeerConnectionOnly();
+    const sessionNonce = ++screenSessionNonceRef.current;
+
+    screenViewOpenRef.current = true;
+    setScreenViewOpen(true);
+    screenRecoveryStateRef.current = 'reconnecting';
+    setScreenRecoveryState('reconnecting');
+    screenReconnectingInFlightRef.current = true;
+    setScreenError(null);
+    setScreenConnPhase('connecting');
+
+    try {
+      const sent = await sendFreshScreenRequestSignal({
+        forceNewPairing: true,
+        sessionNonce,
+      });
+      if (
+        !sent ||
+        screenSessionNonceRef.current !== sessionNonce ||
+        userStoppedScreenRef.current ||
+        !screenViewOpenRef.current
+      ) {
+        return;
+      }
+
+      screenExpiryTimerRef.current = window.setTimeout(() => {
+        screenExpiryTimerRef.current = null;
+        if (
+          screenSessionNonceRef.current !== sessionNonce ||
+          userStoppedScreenRef.current ||
+          !screenViewOpenRef.current
+        ) {
+          return;
+        }
+        const latestSignal = screenSignalRef.current;
+        const acceptedNewOffer =
+          latestSignal?.status === 'accepted' &&
+          latestSignal.fromUid === peerUidRef.current &&
+          Boolean(latestSignal.offerSdp);
+        if (!acceptedNewOffer) {
+          setScreenError('Sem resposta do outro aparelho.');
+          markScreenRecoveryTimedOut(true);
+        }
+      }, RECONNECT_RESPONSE_TIMEOUT_MS);
+    } catch (err) {
+      suppressScreenSignalEndedRef.current = false;
+      setScreenError(
+        formatSafeFirebaseError(err, 'Não foi possível solicitar nova transmissão.'),
+      );
+      markScreenRecoveryTimedOut();
+    } finally {
+      screenReconnectingInFlightRef.current = false;
+    }
   }, [
     clearScreenRecoveryTimers,
     disposeScreenPeerConnectionOnly,
@@ -1692,6 +1824,7 @@ export function useHeRtcSession({
   const handleRejectScreen = useCallback(async () => {
     if (!roomCode || !screenSignal) return;
     userStoppedScreenRef.current = true;
+    screenSessionNonceRef.current += 1;
     await writeSignal(roomCode, 'screen', {
       ...screenSignal,
       status: 'rejected',
@@ -1703,20 +1836,31 @@ export function useHeRtcSession({
 
   const handleStopScreen = useCallback(async () => {
     userStoppedScreenRef.current = true;
-    if (roomCode && screenSignal) {
-      await writeSignal(roomCode, 'screen', {
-        ...screenSignal,
+    screenSessionNonceRef.current += 1;
+    suppressScreenSignalEndedRef.current = false;
+    clearScreenRecoveryTimers();
+    const activeRoom = roomCodeRef.current;
+    const activeUid = userUidRef.current;
+    const activePeer = peerUidRef.current;
+    const activeSignal = screenSignalRef.current;
+    const fromUid = activeSignal?.fromUid || activeUid;
+    const toUid = activeSignal?.toUid || activePeer;
+    if (activeRoom && fromUid && toUid && fromUid !== toUid) {
+      await writeSignal(activeRoom, 'screen', {
+        type: 'screen_share',
         status: 'ended',
+        fromUid,
+        toUid,
         offerSdp: null,
         answerSdp: null,
       }).catch(() => {});
     }
-    if (roomCode) {
-      void clearCandidates(roomCode, 'screen').catch(() => {});
+    if (activeRoom) {
+      void clearCandidates(activeRoom, 'screen').catch(() => {});
     }
     cleanupScreenMedia();
     onScreenEndedModal?.();
-  }, [cleanupScreenMedia, onScreenEndedModal, roomCode, screenSignal]);
+  }, [cleanupScreenMedia, clearScreenRecoveryTimers, onScreenEndedModal]);
 
   // Comandos P2P diretos para lanterna e inversão de câmera no app E
   const sendDeviceControl = useCallback(

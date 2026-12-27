@@ -1,12 +1,13 @@
 import type { SignalChannel, SignalDoc, SignalStatus } from '../services/webrtcService';
 
-export const MAX_MESSAGE_LENGTH = 280;
+export const MAX_MESSAGE_LENGTH = 4922;
 export const MAX_SDP_LENGTH = 16000;
 export const MAX_CANDIDATE_LENGTH = 2048;
 export const MAX_SDP_MID_LENGTH = 64;
 export const MEDIA_REQUEST_TIMEOUT_MS = 45_000;
-export const SCREEN_RECONNECT_WINDOW_MS = 3_000;
-export const CAMERA_RECONNECT_WINDOW_MS = 60_000;
+export const RECONNECT_RESPONSE_TIMEOUT_MS = 3_000;
+export const SCREEN_RECONNECT_WINDOW_MS = RECONNECT_RESPONSE_TIMEOUT_MS;
+export const CAMERA_RECONNECT_WINDOW_MS = RECONNECT_RESPONSE_TIMEOUT_MS;
 export const SCREEN_RECONNECT_BACKOFF_MS = [200, 1400] as const;
 
 export type ScreenRecoveryState = 'idle' | 'reconnecting' | 'timed_out';
@@ -167,6 +168,39 @@ export async function flushIceCandidateQueue(
     }
   }
   return added;
+}
+
+export function clampMessageLength(
+  value: string,
+  maxLength: number = MAX_MESSAGE_LENGTH,
+): string {
+  if (maxLength <= 0) return '';
+  return value.slice(0, maxLength);
+}
+
+export function mergePastedMessageText(params: {
+  currentText: string;
+  pastedText: string;
+  selectionStart: number;
+  selectionEnd: number;
+  maxLength?: number;
+}): { nextText: string; nextCursor: number } {
+  const {
+    currentText,
+    pastedText,
+    selectionStart,
+    selectionEnd,
+    maxLength = MAX_MESSAGE_LENGTH,
+  } = params;
+  const safeStart = Math.max(0, Math.min(currentText.length, selectionStart));
+  const safeEnd = Math.max(safeStart, Math.min(currentText.length, selectionEnd));
+  const before = currentText.slice(0, safeStart);
+  const after = currentText.slice(safeEnd);
+  const available = Math.max(0, maxLength - (before.length + after.length));
+  const acceptedPaste = pastedText.slice(0, available);
+  const nextText = clampMessageLength(`${before}${acceptedPaste}${after}`, maxLength);
+  const nextCursor = Math.min(nextText.length, safeStart + acceptedPaste.length);
+  return { nextText, nextCursor };
 }
 
 export function validateSignalPayload(
