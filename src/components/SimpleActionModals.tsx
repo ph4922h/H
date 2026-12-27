@@ -526,7 +526,9 @@ export function MediaModalBody({
           <div className="flex items-center justify-between gap-2 text-xs text-[#C5CDDC]">
             <span>
               {connPhase === 'connected'
-                ? `${isVideo ? 'Câmera' : 'Microfone'} conectado · ${formatDurationSeconds(callDurationSec)}`
+                ? isVideo
+                  ? `Câmera conectada · ${formatDurationSeconds(callDurationSec)}`
+                  : `Conectado ${formatDurationSeconds(callDurationSec)}`
                 : describeRtcPhaseLabel(connPhase)}
             </span>
 
@@ -550,11 +552,11 @@ export function MediaModalBody({
                 className="min-h-[48px] px-4 rounded-xl bg-[#171B24] border border-white/[0.1] text-xs font-medium text-[#F2F4F8] inline-flex items-center gap-2 cursor-pointer"
               >
                 {micMuted ? (
-                  <MicOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
+                  <MicOff className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
                 ) : (
                   <Mic className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
-                <span>{micMuted ? 'Ativar mic' : 'Silenciar'}</span>
+                <span>{micMuted ? 'Ativar' : 'Silenciar'}</span>
               </button>
             ) : null}
 

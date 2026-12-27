@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  Flashlight,
   FlashlightOff,
   Loader2,
   MessageSquare,
@@ -26,6 +25,29 @@ import type { SignalDoc } from '../services/webrtcService';
 import { formatSafeFirebaseError } from '../lib/firebase';
 import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
 import { LocalCameraPipVisor, PersonCameraOutlineIcon } from './LocalCameraPipVisor';
+
+function FlashlightOnIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* 3 riscos de luz acima da lanterna (referência anexada) */}
+      <line x1="12" y1="2.2" x2="12" y2="5.6" strokeWidth="2.2" />
+      <line x1="6.8" y1="3.4" x2="8.7" y2="6.3" strokeWidth="2.2" />
+      <line x1="17.2" y1="3.4" x2="15.3" y2="6.3" strokeWidth="2.2" />
+      {/* Corpo da lanterna */}
+      <path d="M8.2 9h7.6v2.1c0 .9-.4 1.8-1 2.4l-.8.8v6.2a1.5 1.5 0 0 1-1.5 1.5h-1a1.5 1.5 0 0 1-1.5-1.5v-6.2l-.8-.8a3.4 3.4 0 0 1-1-2.4V9Z" />
+      <line x1="12" y1="14.6" x2="12" y2="17" />
+    </svg>
+  );
+}
 
 interface FullscreenScreenViewerProps {
   stream: MediaStream | null;
@@ -702,22 +724,37 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
+            {showCameraControls || isScreenShare || hasAudioTrack ? (
+              <button
+                type="button"
+                data-testid="video_call_volume_toggle"
+                onClick={() => setRemoteMuted((prev) => !prev)}
+                aria-label={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
+                aria-pressed={remoteMuted}
+                title={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {remoteMuted ? (
+                  <VolumeX className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+
             {showCameraControls ? (
               <button
                 type="button"
+                data-testid="video_call_torch_toggle"
                 disabled={!controlsReady || torchPending}
                 onClick={() => onToggleTorch?.()}
                 aria-label={torchOn ? 'Desligar lanterna em E' : 'Ligar lanterna em E'}
                 aria-pressed={torchOn}
                 title={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
-                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  torchOn
-                    ? 'bg-amber-400/90 border-amber-200/70 text-[#0A0C10]'
-                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
-                }`}
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {torchOn ? (
-                  <Flashlight className="w-5 h-5" aria-hidden="true" />
+                  <FlashlightOnIcon className="w-5 h-5 text-[var(--color-accent)]" />
                 ) : (
                   <FlashlightOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
@@ -738,24 +775,6 @@ export function FullscreenScreenViewer({
                   <MicOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 ) : (
                   <Mic className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                )}
-              </button>
-            ) : null}
-
-            {hasAudioTrack ? (
-              <button
-                type="button"
-                data-testid="video_call_volume_toggle"
-                onClick={() => setRemoteMuted((prev) => !prev)}
-                aria-label={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
-                aria-pressed={remoteMuted}
-                title={remoteMuted ? 'Ativar áudio recebido' : 'Silenciar áudio recebido'}
-                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                {remoteMuted ? (
-                  <VolumeX className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
               </button>
             ) : null}

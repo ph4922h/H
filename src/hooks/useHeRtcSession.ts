@@ -103,6 +103,14 @@ export function useHeRtcSession({
   const cameraViewOpenRef = useRef(false);
   const cameraRecoveryStateRef = useRef<ScreenRecoveryState>('idle');
   const userEndedCallRef = useRef(false);
+  const bgCallRetryPendingRef = useRef(false);
+  const bgScreenRetryPendingRef = useRef(false);
+  const bgCallRetryCountRef = useRef(0);
+  const bgScreenRetryCountRef = useRef(0);
+  const bgCallRetryTimerRef = useRef<number | null>(null);
+  const bgScreenRetryTimerRef = useRef<number | null>(null);
+  const retryCameraFnRef = useRef<(() => Promise<void>) | null>(null);
+  const retryScreenFnRef = useRef<(() => Promise<void>) | null>(null);
   const lastCallDirectionRef = useRef<MediaCallDirection>('recvonly');
   const cameraExpiryTimerRef = useRef<number | null>(null);
   const cameraIceDisconnectTimerRef = useRef<number | null>(null);
@@ -502,6 +510,12 @@ export function useHeRtcSession({
     setLocalFacingMode('user');
     switchingLocalCameraRef.current = false;
     setSwitchingLocalCamera(false);
+    bgCallRetryPendingRef.current = false;
+    bgCallRetryCountRef.current = 0;
+    if (bgCallRetryTimerRef.current !== null) {
+      window.clearTimeout(bgCallRetryTimerRef.current);
+      bgCallRetryTimerRef.current = null;
+    }
   }, [clearCameraRecoveryTimers, disposeCallPeerConnectionOnly]);
 
   const cleanupScreenMedia = useCallback(() => {
@@ -519,6 +533,12 @@ export function useHeRtcSession({
     setRemoteScreenStream(null);
     setScreenStreamReady(false);
     setScreenConnPhase('idle');
+    bgScreenRetryPendingRef.current = false;
+    bgScreenRetryCountRef.current = 0;
+    if (bgScreenRetryTimerRef.current !== null) {
+      window.clearTimeout(bgScreenRetryTimerRef.current);
+      bgScreenRetryTimerRef.current = null;
+    }
   }, [clearScreenRecoveryTimers, disposeScreenPeerConnectionOnly]);
 
   const cleanupAllMedia = useCallback(() => {
@@ -636,14 +656,75 @@ export function useHeRtcSession({
     [],
   );
 
+  const scheduleBackgroundRetry = useCallback(
+    (channel: 'call' | 'screen') => {
+      const isHidden =
+        typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (channel === 'call') {
+        if (userEndedCallRef.current || !cameraViewOpenRef.current) return;
+        bgCallRetryPendingRef.current = true;
+        if (!isHidden || bgCallRetryCountRef.current >= 2) return;
+        if (bgCallRetryTimerRef.current !== null) return;
+        bgCallRetryCountRef.current += 1;
+        bgCallRetryTimerRef.current = window.setTimeout(() => {
+          bgCallRetryTimerRef.current = null;
+          if (!userEndedCallRef.current && cameraViewOpenRef.current) {
+            void retryCameraFnRef.current?.();
+          }
+        }, 1500);
+        return;
+      }
+
+      if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
+      bgScreenRetryPendingRef.current = true;
+      if (!isHidden || bgScreenRetryCountRef.current >= 2) return;
+      if (bgScreenRetryTimerRef.current !== null) return;
+      bgScreenRetryCountRef.current += 1;
+      bgScreenRetryTimerRef.current = window.setTimeout(() => {
+        bgScreenRetryTimerRef.current = null;
+        if (!userStoppedScreenRef.current && screenViewOpenRef.current) {
+          void retryScreenFnRef.current?.();
+        }
+      }, 1500);
+    },
+    [],
+  );
+
   const handleAppLeftDuringScreenShare = useCallback(() => {
     if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
     if (screenRecoveryStateRef.current === 'timed_out') return;
+    // Marca reconexão automática pendente caso o app saia de primeiro plano
+    bgScreenRetryPendingRef.current = true;
     markScreenRecoveryTimedOut();
   }, [markScreenRecoveryTimedOut]);
 
   const handleAppReturnedDuringScreenShare = useCallback(() => {
-    // Sem reconexão automática silenciosa ao retornar: usuário decide tocando em "Recarregar".
+    if (bgScreenRetryTimerRef.current !== null) {
+      window.clearTimeout(bgScreenRetryTimerRef.current);
+      bgScreenRetryTimerRef.current = null;
+    }
+    if (bgCallRetryTimerRef.current !== null) {
+      window.clearTimeout(bgCallRetryTimerRef.current);
+      bgCallRetryTimerRef.current = null;
+    }
+    if (
+      bgScreenRetryPendingRef.current &&
+      screenViewOpenRef.current &&
+      !userStoppedScreenRef.current &&
+      screenRecoveryStateRef.current === 'timed_out'
+    ) {
+      bgScreenRetryPendingRef.current = false;
+      void retryScreenFnRef.current?.();
+    }
+    if (
+      bgCallRetryPendingRef.current &&
+      cameraViewOpenRef.current &&
+      !userEndedCallRef.current &&
+      cameraRecoveryStateRef.current === 'timed_out'
+    ) {
+      bgCallRetryPendingRef.current = false;
+      void retryCameraFnRef.current?.();
+    }
   }, []);
 
   const handleRemoteLockedDuringScreenShare = useCallback(() => {
@@ -943,11 +1024,24 @@ export function useHeRtcSession({
         }
 
         if (phase === 'connected') {
+          bgScreenRetryPendingRef.current = false;
+          bgScreenRetryCountRef.current = 0;
+          if (bgScreenRetryTimerRef.current !== null) {
+            window.clearTimeout(bgScreenRetryTimerRef.current);
+            bgScreenRetryTimerRef.current = null;
+          }
           if (screenIceDisconnectTimerRef.current !== null) {
             window.clearTimeout(screenIceDisconnectTimerRef.current);
             screenIceDisconnectTimerRef.current = null;
           }
         } else if (phase === 'reconnecting') {
+          if (pc.connectionState !== 'closed') {
+            try {
+              pc.restartIce?.();
+            } catch {
+              // Tentativa best-effort de reinício ICE
+            }
+          }
           if (
             screenRecoveryStateRef.current === 'idle' &&
             screenIceDisconnectTimerRef.current === null
@@ -960,11 +1054,13 @@ export function useHeRtcSession({
                 !userStoppedScreenRef.current
               ) {
                 markScreenRecoveryTimedOut();
+                scheduleBackgroundRetry('screen');
               }
             }, RECONNECT_RESPONSE_TIMEOUT_MS);
           }
         } else if (phase === 'failed' || phase === 'closed') {
           markScreenRecoveryTimedOut();
+          scheduleBackgroundRetry('screen');
         }
       });
 
@@ -1121,11 +1217,24 @@ export function useHeRtcSession({
             return;
           }
           if (phase === 'connected') {
+            bgCallRetryPendingRef.current = false;
+            bgCallRetryCountRef.current = 0;
+            if (bgCallRetryTimerRef.current !== null) {
+              window.clearTimeout(bgCallRetryTimerRef.current);
+              bgCallRetryTimerRef.current = null;
+            }
             if (cameraIceDisconnectTimerRef.current !== null) {
               window.clearTimeout(cameraIceDisconnectTimerRef.current);
               cameraIceDisconnectTimerRef.current = null;
             }
           } else if (phase === 'reconnecting') {
+            if (pc.connectionState !== 'closed') {
+              try {
+                pc.restartIce?.();
+              } catch {
+                // Tentativa best-effort de reinício ICE
+              }
+            }
             if (
               cameraRecoveryStateRef.current === 'idle' &&
               cameraIceDisconnectTimerRef.current === null
@@ -1138,11 +1247,13 @@ export function useHeRtcSession({
                   !userEndedCallRef.current
                 ) {
                   markCameraRecoveryTimedOut();
+                  scheduleBackgroundRetry('call');
                 }
               }, RECONNECT_RESPONSE_TIMEOUT_MS);
             }
           } else if (phase === 'failed' || phase === 'closed') {
             markCameraRecoveryTimedOut();
+            scheduleBackgroundRetry('call');
           }
         });
 
@@ -1453,6 +1564,7 @@ export function useHeRtcSession({
           }
         } else if (phase === 'failed' || phase === 'closed') {
           markCameraRecoveryTimedOut();
+          scheduleBackgroundRetry('call');
         }
       });
 
@@ -2034,6 +2146,9 @@ export function useHeRtcSession({
       setSwitchingLocalCamera(false);
     }
   }, [showTimedControlFeedback]);
+
+  retryCameraFnRef.current = retryCameraConnection;
+  retryScreenFnRef.current = retryScreenConnection;
 
   return {
     hasTurnServer,

@@ -114,6 +114,8 @@ export function LocalCameraPipVisor({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const closeArmedRef = useRef(false);
+  const closeRevealedAtRef = useRef(0);
   const hasUserMovedRef = useRef(false);
   const prevSwitchingRef = useRef(switchingCamera);
   const dragStateRef = useRef<{
@@ -167,6 +169,7 @@ export function LocalCameraPipVisor({
 
   const hideCloseNow = useCallback(() => {
     clearCloseTimer();
+    closeArmedRef.current = false;
     setShowClose(false);
   }, [clearCloseTimer]);
 
@@ -398,6 +401,10 @@ export function LocalCameraPipVisor({
       // Liberação opcional
     }
     if (!cancelled && !drag.moved) {
+      closeArmedRef.current = false;
+      if (!showClose) {
+        closeRevealedAtRef.current = performance.now();
+      }
       setShowClose(true);
       scheduleHideClose();
     }
@@ -440,31 +447,31 @@ export function LocalCameraPipVisor({
         } ${showLiveFrame ? 'opacity-100' : 'opacity-0'}`}
       />
 
-      {/* Quadro congelado com Blur durante a troca de câmera (evita ícone de play cinza do WebView) */}
+      {/* Quadro congelado com Blur suave (20%) durante a troca de câmera */}
       {showSwitchBlur && frozenFrame ? (
         <img
           src={frozenFrame.url}
           alt=""
           aria-hidden="true"
-          className={`absolute inset-0 w-full h-full object-cover scale-105 blur-md pointer-events-none ${
+          className={`absolute inset-0 w-full h-full object-cover scale-105 blur-[2px] pointer-events-none ${
             frozenFrame.mirrored ? 'scale-x-[-1]' : ''
           }`}
         />
       ) : null}
 
-      {/* Véu de blur escuro na troca de câmera */}
+      {/* Véu de blur de 20% na troca de câmera */}
       {showSwitchBlur ? (
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-black/40 backdrop-blur-md pointer-events-none"
+          className="absolute inset-0 bg-black/20 backdrop-blur-[2px] pointer-events-none"
         />
       ) : null}
 
-      {/* Blur escuro sobre todo o visor enquanto o X estiver visível */}
+      {/* Blur de 20% sobre todo o visor enquanto o X estiver visível */}
       {showClose ? (
         <div
           aria-hidden="true"
-          className="absolute inset-0 z-[5] bg-black/45 backdrop-blur-md pointer-events-none transition-opacity duration-150"
+          className="absolute inset-0 z-[5] bg-black/20 backdrop-blur-[2px] pointer-events-none transition-opacity duration-150"
         />
       ) : null}
 
@@ -476,10 +483,26 @@ export function LocalCameraPipVisor({
           title="Ocultar minha câmera"
           onPointerDown={(event) => {
             event.stopPropagation();
+            // Arma fechamento somente após novo toque intencional com o X já visível
+            if (showClose && performance.now() - closeRevealedAtRef.current >= 180) {
+              closeArmedRef.current = true;
+            }
+          }}
+          onPointerCancel={(event) => {
+            event.stopPropagation();
+            closeArmedRef.current = false;
           }}
           onPointerUp={handleCloseButtonPointerUp}
           onClick={(event) => {
             event.stopPropagation();
+            const isArmed =
+              showClose &&
+              closeArmedRef.current &&
+              performance.now() - closeRevealedAtRef.current >= 180;
+            closeArmedRef.current = false;
+            if (!isArmed) {
+              return;
+            }
             hideCloseNow();
             onDisable();
           }}
