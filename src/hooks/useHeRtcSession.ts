@@ -81,6 +81,7 @@ export function useHeRtcSession({
   const [torchPending, setTorchPending] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [cameraMuted, setCameraMuted] = useState(false);
+  const [switchingLocalCamera, setSwitchingLocalCamera] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
 
   const callPcRef = useRef<RTCPeerConnection | null>(null);
@@ -90,6 +91,10 @@ export function useHeRtcSession({
   const callTimeoutRef = useRef<number | null>(null);
   const localCallStreamRef = useRef<MediaStream | null>(null);
   localCallStreamRef.current = localCallStream;
+  const cameraMutedRef = useRef(false);
+  cameraMutedRef.current = cameraMuted;
+  const localFacingModeRef = useRef<'user' | 'environment'>('user');
+  const switchingLocalCameraRef = useRef(false);
 
   const confirmedTorchOnRef = useRef(false);
   const controlFeedbackTimerRef = useRef<number | null>(null);
@@ -492,6 +497,9 @@ export function useHeRtcSession({
     onLiveLockStateRef.current?.(null);
     setMicMuted(false);
     setCameraMuted(false);
+    localFacingModeRef.current = 'user';
+    switchingLocalCameraRef.current = false;
+    setSwitchingLocalCamera(false);
   }, [clearCameraRecoveryTimers, disposeCallPeerConnectionOnly]);
 
   const cleanupScreenMedia = useCallback(() => {
@@ -1096,6 +1104,8 @@ export function useHeRtcSession({
             localStream.getTracks().forEach((t) => t.stop());
             return;
           }
+          const startFacing = localStream.getVideoTracks()[0]?.getSettings?.().facingMode;
+          localFacingModeRef.current = startFacing === 'environment' ? 'environment' : 'user';
           setLocalCallStream(localStream);
         }
 
@@ -1253,6 +1263,8 @@ export function useHeRtcSession({
         audio: true,
         video: callSignal.type === 'video_call',
       });
+      const acceptFacing = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
+      localFacingModeRef.current = acceptFacing === 'environment' ? 'environment' : 'user';
       setLocalCallStream(stream);
       const pc = new RTCPeerConnection(DEFAULT_RTC_CONFIGURATION);
       callPcRef.current = pc;
@@ -1911,6 +1923,132 @@ export function useHeRtcSession({
     }
   }, [sendDeviceControl, showTimedControlFeedback]);
 
+  const handleSwitchLocalCamera = useCallback(async () => {
+    if (switchingLocalCameraRef.current) return;
+    const currentStream = localCallStreamRef.current;
+    const oldVideoTrack = currentStream?.getVideoTracks()[0] ?? null;
+    if (!currentStream || !oldVideoTrack) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showTimedControlFeedback('Câmera local indisponível neste aparelho.', 2500);
+      return;
+    }
+
+    const detectedFacing = oldVideoTrack.getSettings?.().facingMode;
+    const currentFacing: 'user' | 'environment' =
+      detectedFacing === 'environment'
+        ? 'environment'
+        : detectedFacing === 'user'
+          ? 'user'
+          : localFacingModeRef.current;
+    const nextFacing: 'user' | 'environment' =
+      currentFacing === 'user' ? 'environment' : 'user';
+
+    switchingLocalCameraRef.current = true;
+    setSwitchingLocalCamera(true);
+    let oldTrackStopped = false;
+    let newStream: MediaStream | null = null;
+
+    try {
+      try {
+        newStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { exact: nextFacing } },
+        });
+      } catch (firstErr) {
+        const errName = firstErr instanceof Error ? firstErr.name : '';
+        if (errName === 'OverconstrainedError' || errName === 'ConstraintNotSatisfiedError') {
+          throw firstErr;
+        }
+        // Em Android WebView, a câmera atual precisa ser liberada antes de abrir a outra.
+        oldVideoTrack.stop();
+        oldTrackStopped = true;
+        await new Promise((resolve) => window.setTimeout(resolve, 120));
+        try {
+          newStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { exact: nextFacing } },
+          });
+        } catch (secondErr) {
+          const secondName = secondErr instanceof Error ? secondErr.name : '';
+          if (
+            secondName !== 'OverconstrainedError' &&
+            secondName !== 'ConstraintNotSatisfiedError'
+          ) {
+            newStream = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { facingMode: { ideal: nextFacing } },
+            });
+          } else {
+            throw secondErr;
+          }
+        }
+      }
+
+      const newVideoTrack = newStream?.getVideoTracks()[0] ?? null;
+      if (!newVideoTrack) {
+        throw new Error('Sem faixa de vídeo ao alternar câmera local.');
+      }
+
+      newVideoTrack.enabled = !cameraMutedRef.current;
+
+      const pc = callPcRef.current;
+      const videoSender = pc
+        ?.getSenders()
+        .find((sender) => sender.track?.kind === 'video' || (!sender.track && oldVideoTrack.kind === 'video'));
+      if (videoSender) {
+        await videoSender.replaceTrack(newVideoTrack);
+      }
+
+      if (!oldTrackStopped) {
+        oldVideoTrack.stop();
+        oldTrackStopped = true;
+      }
+
+      const updatedStream = new MediaStream([
+        ...currentStream.getAudioTracks(),
+        newVideoTrack,
+      ]);
+      localFacingModeRef.current = nextFacing;
+      setLocalCallStream(updatedStream);
+      showTimedControlFeedback(
+        nextFacing === 'environment' ? 'Sua câmera: traseira' : 'Sua câmera: frontal',
+        2200,
+      );
+    } catch {
+      if (newStream) {
+        newStream.getTracks().forEach((t) => t.stop());
+      }
+      if (oldTrackStopped) {
+        // Restaura a câmera anterior caso a troca falhe para não interromper a chamada.
+        try {
+          const restored = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { ideal: currentFacing } },
+          });
+          const restoredTrack = restored.getVideoTracks()[0];
+          if (restoredTrack) {
+            restoredTrack.enabled = !cameraMutedRef.current;
+            const pc = callPcRef.current;
+            const videoSender = pc
+              ?.getSenders()
+              .find((sender) => sender.track?.kind === 'video' || !sender.track);
+            if (videoSender) {
+              await videoSender.replaceTrack(restoredTrack);
+            }
+            const latestAudio = localCallStreamRef.current?.getAudioTracks() ?? [];
+            setLocalCallStream(new MediaStream([...latestAudio, restoredTrack]));
+          }
+        } catch {
+          // Mantém a chamada ativa mesmo se a restauração local falhar.
+        }
+      }
+      showTimedControlFeedback('Não foi possível alternar a câmera deste aparelho.', 2500);
+    } finally {
+      switchingLocalCameraRef.current = false;
+      setSwitchingLocalCamera(false);
+    }
+  }, [showTimedControlFeedback]);
+
   return {
     hasTurnServer,
     localCallStream,
@@ -1956,6 +2094,8 @@ export function useHeRtcSession({
     handleStopScreen,
     handleToggleTorch,
     handleSwitchCamera,
+    handleSwitchLocalCamera,
+    switchingLocalCamera,
     cleanupAllMedia,
   };
 }

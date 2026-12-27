@@ -46,6 +46,9 @@ interface FullscreenScreenViewerProps {
   connectionPhase?: PeerConnPhase;
   torchOn?: boolean;
   torchPending?: boolean;
+  hasLocalCamera?: boolean;
+  switchingLocalCamera?: boolean;
+  onSwitchLocalCamera?: () => void;
   onToggleTorch?: () => void;
   onSwitchCamera?: () => void;
   onExit: () => void;
@@ -71,6 +74,9 @@ export function FullscreenScreenViewer({
   controlsReady = false,
   controlFeedback = null,
   connectionPhase = 'connected',
+  hasLocalCamera = false,
+  switchingLocalCamera = false,
+  onSwitchLocalCamera,
   torchOn = false,
   torchPending = false,
   onToggleTorch,
@@ -480,16 +486,16 @@ export function FullscreenScreenViewer({
             <span className="flex-1" aria-hidden="true" />
           )}
 
-          {showCameraControls && onSwitchCamera && !isTimedOut ? (
+          {showCameraControls && hasLocalCamera && onSwitchLocalCamera && !isTimedOut ? (
             <button
               type="button"
-              disabled={!controlsReady}
+              disabled={switchingLocalCamera}
               onClick={(event) => {
                 event.stopPropagation();
-                onSwitchCamera();
+                onSwitchLocalCamera();
               }}
-              aria-label="Inverter câmera em E"
-              title="Inverter câmera"
+              aria-label="Inverter câmera deste aparelho"
+              title="Inverter câmera deste aparelho"
               className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
                 controlsVisible || showBlackScreen
                   ? 'opacity-100 pointer-events-auto'
@@ -630,6 +636,19 @@ export function FullscreenScreenViewer({
                 }`}
               >
                 <MessageSquare className={`w-5 h-5 ${messageOpen ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`} aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {showCameraControls && onSwitchCamera ? (
+              <button
+                type="button"
+                disabled={!controlsReady}
+                onClick={() => onSwitchCamera()}
+                aria-label="Inverter câmera em E"
+                title="Inverter câmera em E"
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
               </button>
             ) : null}
 

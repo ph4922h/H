@@ -736,10 +736,7 @@ export function MessageModalBody({
         <p className="text-xs text-amber-300 leading-relaxed">{sendError}</p>
       ) : null}
 
-      <div className="flex items-center justify-between gap-3">
-        <span className="font-mono tabular-nums text-[11px] text-[#7C879C]">
-          {text.length}/{MAX_MESSAGE_LENGTH}
-        </span>
+      <div className="flex items-center justify-end gap-3">
         <button
           type="submit"
           disabled={!isPaired || !text.trim() || sending}
@@ -842,11 +839,11 @@ export function NotificationsModalBody({
           <p className="text-sm font-medium text-[#E2E6EF]">
             Nenhuma notificação recebida
           </p>
-          <p className="text-xs text-[#8D98AD] leading-relaxed">
-            {isPaired
-              ? 'As notificações aparecerão aqui quando o outro aparelho encaminhar notificações autorizadas no Android.'
-              : 'Conecte o outro aparelho com o código de pareamento para receber as notificações autorizadas.'}
-          </p>
+          {!isPaired ? (
+            <p className="text-xs text-[#8D98AD] leading-relaxed">
+              Conecte o outro aparelho com o código de pareamento para receber as notificações autorizadas.
+            </p>
+          ) : null}
         </div>
       </div>
     );

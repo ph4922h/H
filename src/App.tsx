@@ -1108,32 +1108,16 @@ export default function App() {
                     : 'Nome do Wi-Fi aguardando aparelho conectado'
                 }
               >
-                <span className="inline-flex items-center justify-center w-4 h-4 shrink-0">
+                <span className="inline-flex items-center justify-center w-[19px] h-[19px] shrink-0">
                   <svg
                     viewBox="0 0 24 24"
-                    className="w-4 h-4 shrink-0 text-[var(--color-accent)]"
-                    fill="none"
+                    className="w-[19px] h-[19px] shrink-0 text-[var(--color-accent)]"
+                    fill="currentColor"
                     aria-hidden="true"
                   >
-                    <path
-                      d="M3 7.8a13 13 0 0 1 18 0"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M6.5 11.5a8 8 0 0 1 11 0"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M10 15.1a3.2 3.2 0 0 1 4 0"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                    <circle cx="12" cy="18.6" r="1.25" fill="currentColor" />
+                    <path d="M1.22 8.44A15.8 15.8 0 0 1 22.78 8.44L20.59 10.78A12.6 12.6 0 0 0 3.41 10.78Z" />
+                    <path d="M4.77 12.25A10.6 10.6 0 0 1 19.23 12.25L17.05 14.59A7.4 7.4 0 0 0 6.95 14.59Z" />
+                    <path d="M12 20L8.32 16.05A5.4 5.4 0 0 1 15.68 16.05Z" />
                   </svg>
                 </span>
                 <span className="min-w-0 text-white [overflow-wrap:anywhere] text-right leading-tight">
@@ -1141,7 +1125,7 @@ export default function App() {
                 </span>
               </span>
 
-              <span className="inline-flex items-center gap-1 shrink-0">
+              <span className="inline-flex items-center gap-[1px] shrink-0">
                 <span
                   className="inline-flex items-center justify-center h-4 shrink-0"
                   role="img"
@@ -1195,23 +1179,22 @@ export default function App() {
                 </span>
                 {batteryCharging ? (
                   <span
-                    className="inline-flex items-center justify-center w-3.5 h-4 shrink-0"
+                    className="inline-flex items-center justify-center w-3 h-4 shrink-0"
                     role="img"
                     aria-label="Carregando"
                     title="Carregando"
                   >
                     <svg
                       viewBox="0 0 16 24"
-                      className="w-3.5 h-4 text-[var(--color-accent)] shrink-0"
+                      className="w-3 h-3.5 text-[var(--color-accent)] shrink-0"
                       fill="currentColor"
                       aria-hidden="true"
                     >
                       <path
-                        d="M9.5 2.5L4.5 12H8.2L6.5 21.5L11.5 12H7.8Z"
+                        d="M11.6 0.8L0.8 10.4L5.4 11.3L1.4 17.4L5.5 18.1L3.4 23.5L14.8 13.5L9.8 12.4L13.9 6.5L9.8 5.7Z"
                         stroke="currentColor"
-                        strokeWidth="1.4"
+                        strokeWidth="0.4"
                         strokeLinejoin="round"
-                        strokeLinecap="round"
                       />
                     </svg>
                   </span>
@@ -1701,6 +1684,9 @@ export default function App() {
           controlsReady={rtc.callDataChannelState === 'open'}
           controlFeedback={rtc.controlFeedback}
           connectionPhase={rtc.callConnPhase}
+          hasLocalCamera={Boolean(rtc.localCallStream?.getVideoTracks().length)}
+          switchingLocalCamera={rtc.switchingLocalCamera}
+          onSwitchLocalCamera={() => void rtc.handleSwitchLocalCamera()}
           torchOn={rtc.torchOn}
           torchPending={rtc.torchPending}
           onToggleTorch={rtc.handleToggleTorch}
