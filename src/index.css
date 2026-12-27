@@ -79,12 +79,63 @@
 }
 
 .leaflet-control-attribution {
-  background-color: rgba(10, 12, 16, 0.78) !important;
-  color: #8D98AD !important;
+  background-color: rgba(10, 12, 16, 0.55) !important;
+  color: rgba(166, 176, 194, 0.72) !important;
+  font-size: 9px !important;
+  line-height: 1.25 !important;
+  padding: 1px 5px !important;
+  margin: 0 !important;
+  border-top-left-radius: 4px !important;
+  box-shadow: none !important;
 }
 
 .leaflet-control-attribution a {
-  color: #7AA8FF !important;
+  color: rgba(92, 148, 255, 0.85) !important;
+  text-decoration: none !important;
+}
+
+.leaflet-attribution-flag {
+  display: none !important;
+}
+
+html.he-in-pip,
+html.he-in-pip body,
+html.he-in-pip #root {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  background-color: #000000 !important;
+  overflow: hidden !important;
+}
+
+html.he-in-pip [data-pip-hide="true"] {
+  display: none !important;
+}
+
+html.he-in-pip [data-pip-root="true"] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background-color: #000000 !important;
+  z-index: 9999 !important;
+}
+
+html.he-in-pip [data-pip-video="true"] {
+  width: 100vw !important;
+  height: 100vh !important;
+  object-fit: contain !important;
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  filter: none !important;
+  transform: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

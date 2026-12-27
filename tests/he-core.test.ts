@@ -5,7 +5,9 @@ import {
   derivePeerPresence,
   evaluateLocationStatus,
   formatDurationSeconds,
+  formatRawCoordinatesForCopy,
   formatRelativeAgePtBr,
+  hasNewerLocationReading,
 } from '../src/lib/connectionState.ts';
 import {
   buildPermissionGuidanceCopy,
@@ -455,5 +457,47 @@ describe('permissionsManager', () => {
     assert.equal(hasVersionChangedForPermissionRecheck(2, '1'), true);
     assert.equal(hasVersionChangedForPermissionRecheck(2, '2'), false);
     assert.equal(hasVersionChangedForPermissionRecheck(null, '1'), false);
+  });
+});
+describe('GPS coordinate copy & refresh comparison helpers', () => {
+  it('formats real coordinates without unnecessary rounding', () => {
+    assert.equal(
+      formatRawCoordinatesForCopy(-30.639116, -51.70465),
+      '-30.639116, -51.70465',
+    );
+    assert.equal(
+      formatRawCoordinatesForCopy(-23.5505204, -46.6333091),
+      '-23.5505204, -46.6333091',
+    );
+  });
+
+  it('never treats an identical or older reading as a fresh GPS update', () => {
+    const base = {
+      lat: -30.639116,
+      lng: -51.70465,
+      accuracyMeters: 25,
+      locationUpdatedAt: { toMillis: () => 1_700_000_000_000 } as never,
+      updatedAt: { toMillis: () => 1_700_000_000_000 } as never,
+    };
+    const identical = { ...base };
+    const older = {
+      ...base,
+      locationUpdatedAt: { toMillis: () => 1_699_999_990_000 } as never,
+    };
+    const newerTimestamp = {
+      ...base,
+      locationUpdatedAt: { toMillis: () => 1_700_000_060_000 } as never,
+    };
+    const movedCoords = {
+      ...base,
+      lat: -30.6395,
+    };
+
+    assert.equal(hasNewerLocationReading(base, identical), false);
+    assert.equal(hasNewerLocationReading(base, older), false);
+    assert.equal(hasNewerLocationReading(base, newerTimestamp), true);
+    assert.equal(hasNewerLocationReading(base, movedCoords), true);
+    assert.equal(hasNewerLocationReading(null, base), true);
+    assert.equal(hasNewerLocationReading(base, null), false);
   });
 });

@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 2
-TARGET_VERSION_NAME = "1.1.0"
+TARGET_VERSION_CODE = 3
+TARGET_VERSION_NAME = "1.1.1"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -30,9 +30,13 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.graphics.Color;
 import android.util.Rational;
+import android.view.View;
+import android.webkit.WebView;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.PackageInfoCompat;
@@ -74,20 +78,60 @@ public class HeNativeBridgePlugin extends Plugin {
         return screenSharePipEnabled;
     }
 
+    public static void clearScreenSharePipState() {
+        screenSharePipEnabled = false;
+    }
+
     @NonNull
     public static PictureInPictureParams buildPipParams(boolean autoEnter) {
         int safeW = Math.max(1, pipAspectWidth);
         int safeH = Math.max(1, pipAspectHeight);
         double ratio = (double) safeW / (double) safeH;
         // Android exige proporção entre ~1:2.39 e 2.39:1
-        double clamped = Math.max(0.45d, Math.min(2.35d, ratio));
-        int scaledW = Math.max(45, (int) Math.round(clamped * 100.0d));
+        double clamped = Math.max(0.42d, Math.min(2.39d, ratio));
+        int scaledW = Math.max(420, (int) Math.round(clamped * 1000.0d));
         PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
-            .setAspectRatio(new Rational(scaledW, 100));
+            .setAspectRatio(new Rational(scaledW, 1000));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnter);
+            builder.setSeamlessResizeEnabled(true);
         }
         return builder.build();
+    }
+
+    public static void applyPipVisualMode(Activity activity, WebView webView, boolean inPip) {
+        if (activity == null) return;
+        try {
+            View content = activity.findViewById(android.R.id.content);
+            if (content != null) {
+                if (inPip) {
+                    content.setPadding(0, 0, 0, 0);
+                    content.setBackgroundColor(Color.BLACK);
+                } else {
+                    ViewCompat.requestApplyInsets(content);
+                }
+                content.requestLayout();
+            }
+            if (inPip && activity.getWindow() != null) {
+                activity.getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+            }
+            if (webView != null) {
+                if (inPip) {
+                    webView.setPadding(0, 0, 0, 0);
+                    webView.setBackgroundColor(Color.BLACK);
+                } else {
+                    webView.setBackgroundColor(Color.parseColor("#0A0C10"));
+                }
+                String flag = inPip ? "true" : "false";
+                String js = "(function(){if(document.documentElement){document.documentElement.classList.toggle('he-in-pip'," + flag + ");}"
+                    + "window.dispatchEvent(new CustomEvent('he:pip',{detail:{isInPictureInPicture:" + flag + "}}));})();";
+                webView.evaluateJavascript(js, null);
+                webView.onResume();
+                webView.resumeTimers();
+                webView.requestLayout();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static void notifyPipChanged(boolean isInPictureInPicture) {
@@ -309,17 +353,28 @@ public class HeNativeBridgePlugin extends Plugin {
 
         activity.runOnUiThread(() -> {
             boolean entered = false;
+            WebView webView = bridge != null ? bridge.getWebView() : null;
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    applyPipVisualMode(activity, webView, true);
+                    notifyPipChanged(true);
                     entered = activity.enterPictureInPictureMode(buildPipParams(true));
+                    if (!entered && !activity.isInPictureInPictureMode()) {
+                        applyPipVisualMode(activity, webView, false);
+                        notifyPipChanged(false);
+                    }
                 }
             } catch (Exception ignored) {
                 entered = false;
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !activity.isInPictureInPictureMode()) {
+                    applyPipVisualMode(activity, webView, false);
+                    notifyPipChanged(false);
+                }
             }
             JSObject res = new JSObject();
             res.put("entered", entered);
             res.put("supported", true);
-            res.put("isInPictureInPicture", activity.isInPictureInPictureMode());
+            res.put("isInPictureInPicture", Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity.isInPictureInPictureMode());
             call.resolve(res);
         });
     }
@@ -398,6 +453,7 @@ MAIN_ACTIVITY_JAVA = """package br.familia.he;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import com.getcapacitor.BridgeActivity;
@@ -413,11 +469,27 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
-        if (bridge != null && bridge.getWebView() != null) {
-            bridge.getWebView().onResume();
-            bridge.getWebView().resumeTimers();
+        WebView webView = bridge != null ? bridge.getWebView() : null;
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
         }
+        HeNativeBridgePlugin.applyPipVisualMode(this, webView, inPip);
+        HeNativeBridgePlugin.notifyPipChanged(inPip);
         HeNativeBridgePlugin.notifyAppResumed();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode()) {
+            WebView webView = bridge != null ? bridge.getWebView() : null;
+            if (webView != null) {
+                webView.onResume();
+                webView.resumeTimers();
+            }
+        }
     }
 
     @Override
@@ -426,9 +498,20 @@ public class MainActivity extends BridgeActivity {
         if (HeNativeBridgePlugin.isScreenSharePipEnabled()
                 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !isInPictureInPictureMode()) {
+            WebView webView = bridge != null ? bridge.getWebView() : null;
             try {
-                enterPictureInPictureMode(HeNativeBridgePlugin.buildPipParams(true));
+                HeNativeBridgePlugin.applyPipVisualMode(this, webView, true);
+                HeNativeBridgePlugin.notifyPipChanged(true);
+                boolean entered = enterPictureInPictureMode(HeNativeBridgePlugin.buildPipParams(true));
+                if (!entered && !isInPictureInPictureMode()) {
+                    HeNativeBridgePlugin.applyPipVisualMode(this, webView, false);
+                    HeNativeBridgePlugin.notifyPipChanged(false);
+                }
             } catch (Exception ignored) {
+                if (!isInPictureInPictureMode()) {
+                    HeNativeBridgePlugin.applyPipVisualMode(this, webView, false);
+                    HeNativeBridgePlugin.notifyPipChanged(false);
+                }
             }
         }
     }
@@ -439,11 +522,17 @@ public class MainActivity extends BridgeActivity {
             @NonNull Configuration newConfig
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        if (bridge != null && bridge.getWebView() != null) {
-            bridge.getWebView().onResume();
-            bridge.getWebView().resumeTimers();
-        }
+        WebView webView = bridge != null ? bridge.getWebView() : null;
+        HeNativeBridgePlugin.applyPipVisualMode(this, webView, isInPictureInPictureMode);
         HeNativeBridgePlugin.notifyPipChanged(isInPictureInPictureMode);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (!isChangingConfigurations()) {
+            HeNativeBridgePlugin.clearScreenSharePipState();
+        }
+        super.onDestroy();
     }
 }
 """

@@ -403,7 +403,7 @@ export function MediaModalBody({
                 {micMuted ? (
                   <MicOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
                 ) : (
-                  <Mic className="w-4 h-4" aria-hidden="true" />
+                  <Mic className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
                 <span>{micMuted ? 'Ativar mic' : 'Silenciar'}</span>
               </button>
@@ -418,7 +418,7 @@ export function MediaModalBody({
                 {cameraMuted ? (
                   <VideoOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
                 ) : (
-                  <Camera className="w-4 h-4" aria-hidden="true" />
+                  <Camera className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
                 <span>{cameraMuted ? 'Ligar câm.' : 'Desligar câm.'}</span>
               </button>
@@ -588,7 +588,7 @@ export function MessageModalBody({
                 onClick={() => void handleCancel()}
                 className="min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium text-[#9AA5B8] hover:text-[#F2F4F8] hover:bg-white/[0.06] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
-                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <XCircle className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
                 <span>{canceling ? 'Cancelando…' : 'Cancelar'}</span>
               </button>
             ) : null}
@@ -648,7 +648,7 @@ export function NotificationsModalBody({
     return (
       <div className="h-full min-h-[260px] flex items-center justify-center">
         <div className="w-full rounded-xl bg-[#0D1017] border border-white/[0.06] py-9 px-4 text-center space-y-2.5">
-          <Bell className="w-6 h-6 text-[#7C879C] mx-auto" aria-hidden="true" />
+          <Bell className="w-6 h-6 text-[var(--color-accent)] mx-auto" aria-hidden="true" />
           <p className="text-sm font-medium text-[#E2E6EF]">
             Nenhuma notificação recebida
           </p>
@@ -697,7 +697,7 @@ export function NotificationsModalBody({
             aria-label="Remover notificação"
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-[#F2F4F8] hover:bg-white/[0.06] shrink-0 cursor-pointer"
           >
-            <Trash2 className="w-4 h-4" aria-hidden="true" />
+            <Trash2 className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
           </button>
         </article>
       ))}

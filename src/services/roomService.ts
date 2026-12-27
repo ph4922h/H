@@ -12,6 +12,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -487,6 +488,23 @@ export function subscribeRoom(
       onError?.(error);
     },
   );
+}
+
+
+export async function fetchTelemetryFromServer(
+  roomCode: string,
+): Promise<TelemetryDoc | null> {
+  const path = `rooms/${roomCode}/state/telemetry`;
+  try {
+    const snap = await getDocFromServer(doc(db, 'rooms', roomCode, 'state', 'telemetry'));
+    if (!snap.exists()) {
+      return null;
+    }
+    return snap.data() as TelemetryDoc;
+  } catch (error) {
+    reportFirestoreError(error, OperationType.GET, path);
+    throw error;
+  }
 }
 
 export function subscribeTelemetry(

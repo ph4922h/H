@@ -43,6 +43,7 @@ def configure_main_activity_pip(root: ET.Element, name_attr: str) -> list[str]:
 
     supports_pip_attr = f"{{{ANDROID_NS}}}supportsPictureInPicture"
     resizeable_attr = f"{{{ANDROID_NS}}}resizeableActivity"
+    launch_mode_attr = f"{{{ANDROID_NS}}}launchMode"
     config_changes_attr = f"{{{ANDROID_NS}}}configChanges"
 
     for activity in app_el.findall("activity"):
@@ -54,6 +55,9 @@ def configure_main_activity_pip(root: ET.Element, name_attr: str) -> list[str]:
             if activity.attrib.get(resizeable_attr) != "true":
                 activity.attrib[resizeable_attr] = "true"
                 changes.append("resizeableActivity=true")
+            if activity.attrib.get(launch_mode_attr) != "singleTask":
+                activity.attrib[launch_mode_attr] = "singleTask"
+                changes.append("launchMode=singleTask")
             if activity.attrib.get(config_changes_attr) != REQUIRED_ACTIVITY_CONFIG_CHANGES:
                 activity.attrib[config_changes_attr] = REQUIRED_ACTIVITY_CONFIG_CHANGES
                 changes.append("configChanges")

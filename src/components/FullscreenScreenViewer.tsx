@@ -34,6 +34,7 @@ interface FullscreenScreenViewerProps {
   isInPictureInPicture?: boolean;
   pipSupported?: boolean;
   onEnterPip?: (aspectWidth?: number, aspectHeight?: number) => void;
+  onVideoDimensionsChange?: (width: number, height: number) => void;
   messageSignal?: SignalDoc | null;
   myUid?: string | null;
   onSendMessage?: (text: string) => Promise<void>;
@@ -60,6 +61,7 @@ export function FullscreenScreenViewer({
   isInPictureInPicture = false,
   pipSupported = false,
   onEnterPip,
+  onVideoDimensionsChange,
   messageSignal = null,
   myUid = null,
   onSendMessage,
@@ -90,8 +92,12 @@ export function FullscreenScreenViewer({
 
   const onFramesConfirmedRef = useRef(onFramesConfirmed);
   const onGetInboundFramesDecodedRef = useRef(onGetInboundFramesDecoded);
+  const onVideoDimensionsChangeRef = useRef(onVideoDimensionsChange);
+  const lastReportedDimsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const prevInPipRef = useRef(isInPictureInPicture);
   onFramesConfirmedRef.current = onFramesConfirmed;
   onGetInboundFramesDecodedRef.current = onGetInboundFramesDecoded;
+  onVideoDimensionsChangeRef.current = onVideoDimensionsChange;
 
   useEffect(() => {
     const el = videoRef.current;
@@ -140,6 +146,11 @@ export function FullscreenScreenViewer({
 
       if (el.videoWidth > 0 && el.videoHeight > 0) {
         setHasFirstFrame(true);
+        const last = lastReportedDimsRef.current;
+        if (last.w !== el.videoWidth || last.h !== el.videoHeight) {
+          lastReportedDimsRef.current = { w: el.videoWidth, h: el.videoHeight };
+          onVideoDimensionsChangeRef.current?.(el.videoWidth, el.videoHeight);
+        }
       }
 
       if (advanced) {
@@ -161,6 +172,7 @@ export function FullscreenScreenViewer({
       void tryConfirmDecodedFrames();
     };
 
+    el.addEventListener('loadedmetadata', onVideoEvent);
     el.addEventListener('loadeddata', onVideoEvent);
     el.addEventListener('canplay', onVideoEvent);
     el.addEventListener('playing', onVideoEvent);
@@ -193,6 +205,7 @@ export function FullscreenScreenViewer({
     return () => {
       cancelled = true;
       window.clearInterval(statsInterval);
+      el.removeEventListener('loadedmetadata', onVideoEvent);
       el.removeEventListener('loadeddata', onVideoEvent);
       el.removeEventListener('canplay', onVideoEvent);
       el.removeEventListener('playing', onVideoEvent);
@@ -214,10 +227,18 @@ export function FullscreenScreenViewer({
   }, [remoteMuted]);
 
   useEffect(() => {
+    const wasInPip = prevInPipRef.current;
+    prevInPipRef.current = isInPictureInPicture;
     if (isInPictureInPicture) {
       setMessageOpen(false);
+    } else if (wasInPip) {
+      setControlsVisible(true);
     }
-  }, [isInPictureInPicture]);
+    const el = videoRef.current;
+    if (el && stream && el.paused) {
+      void el.play().catch(() => {});
+    }
+  }, [isInPictureInPicture, stream]);
 
   useEffect(() => {
     const vv = window.visualViewport;
@@ -332,18 +353,22 @@ export function FullscreenScreenViewer({
       aria-modal="true"
       aria-label={label}
       onClick={handleSurfaceClick}
+      data-pip-root="true"
       className={`fixed inset-0 z-[60] h-dvh w-screen bg-black flex items-center justify-center overflow-hidden select-none touch-manipulation ${
-        isInPictureInPicture ? 'p-0' : 'p-1 sm:p-1.5'
+        isInPictureInPicture ? 'p-0 m-0 border-0' : 'p-1 sm:p-1.5'
       }`}
     >
       <video
         ref={videoRef}
+        data-pip-video="true"
         autoPlay
         playsInline
         muted={remoteMuted}
-        className={`w-full h-full object-contain pointer-events-none transition-all duration-200 ${
+        className={`w-full h-full object-contain block pointer-events-none ${
+          isInPictureInPicture ? '' : 'transition-all duration-200'
+        } ${
           hasFirstFrame ? 'opacity-100' : 'opacity-0'
-        } ${isTimedOut ? 'blur-md opacity-45 scale-[1.01]' : ''}`}
+        } ${isTimedOut && !isInPictureInPicture ? 'blur-md opacity-45 scale-[1.01]' : ''}`}
       />
 
       {/* Camada preta sólida até os primeiros quadros reais de vídeo chegarem */}
@@ -357,6 +382,7 @@ export function FullscreenScreenViewer({
       {/* Após 60s sem recuperação: overlay borrado com único botão transparente "Recarregar" */}
       {isTimedOut && !isInPictureInPicture ? (
         <div
+          data-pip-hide="true"
           className="fixed inset-0 z-15 backdrop-blur-md bg-black/55 flex items-center justify-center"
           onClick={(event) => event.stopPropagation()}
         >
@@ -366,7 +392,7 @@ export function FullscreenScreenViewer({
             aria-label="Recarregar transmissão de tela"
             className="min-h-[64px] min-w-[96px] bg-transparent text-white flex flex-col items-center justify-center gap-2 cursor-pointer"
           >
-            <RotateCw className="w-8 h-8 text-white" aria-hidden="true" />
+            <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
             <span className="text-xs font-medium text-white">Recarregar</span>
           </button>
         </div>
@@ -375,6 +401,7 @@ export function FullscreenScreenViewer({
       {/* Cabeçalho ocultado automaticamente no modo Picture-in-Picture */}
       {!isInPictureInPicture ? (
         <div
+          data-pip-hide="true"
           style={{ top: 'max(2.25rem, calc(env(safe-area-inset-top) + 1rem))' }}
           className="fixed inset-x-4 z-20 flex items-center justify-between gap-3 pointer-events-none"
         >
@@ -392,7 +419,7 @@ export function FullscreenScreenViewer({
                 : 'opacity-0 pointer-events-none'
             }`}
           >
-            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+            <ArrowLeft className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
           </button>
 
           {showStatusPill ? (
@@ -421,6 +448,7 @@ export function FullscreenScreenViewer({
           style={{
             bottom: `calc(${keyboardOffsetPx}px + max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem)))`,
           }}
+          data-pip-hide="true"
           className="fixed inset-x-4 z-30 flex flex-col items-center gap-1.5 pointer-events-auto"
           onClick={(event) => event.stopPropagation()}
         >
@@ -437,7 +465,7 @@ export function FullscreenScreenViewer({
                 onClick={() => void handleCancelPending()}
                 className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-50"
               >
-                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <XCircle className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
                 <span>{cancelingMessage ? 'Cancelando…' : 'Cancelar'}</span>
               </button>
             </div>
@@ -476,7 +504,7 @@ export function FullscreenScreenViewer({
               title="Fechar"
               className="min-h-[48px] min-w-[48px] rounded-full bg-[#11141B] text-[#C5CDDC] hover:text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xl"
             >
-              <X className="w-4 h-4" aria-hidden="true" />
+              <X className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
             </button>
           </form>
         </div>
@@ -485,6 +513,7 @@ export function FullscreenScreenViewer({
       {/* Controles inferiores (ocultos em PiP e no estado de timeout) */}
       {showBottomControls ? (
         <div
+          data-pip-hide="true"
           className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-opacity duration-200 ${
             controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
@@ -509,7 +538,7 @@ export function FullscreenScreenViewer({
                 {remoteMuted ? (
                   <VolumeX className="w-5 h-5 text-amber-300" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="w-5 h-5" aria-hidden="true" />
+                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 )}
               </button>
             ) : null}
@@ -522,7 +551,7 @@ export function FullscreenScreenViewer({
                 title="Mini player"
                 className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
-                <PictureInPicture2 className="w-5 h-5" aria-hidden="true" />
+                <PictureInPicture2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
               </button>
             ) : null}
 
@@ -539,7 +568,7 @@ export function FullscreenScreenViewer({
                     : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
                 }`}
               >
-                <MessageSquare className="w-5 h-5" aria-hidden="true" />
+                <MessageSquare className={`w-5 h-5 ${messageOpen ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`} aria-hidden="true" />
               </button>
             ) : null}
 
@@ -561,7 +590,7 @@ export function FullscreenScreenViewer({
                   {torchOn ? (
                     <Flashlight className="w-5 h-5" aria-hidden="true" />
                   ) : (
-                    <FlashlightOff className="w-5 h-5" aria-hidden="true" />
+                    <FlashlightOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                   )}
                 </button>
 
@@ -573,7 +602,7 @@ export function FullscreenScreenViewer({
                   title="Inverter câmera"
                   className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <SwitchCamera className="w-5 h-5" aria-hidden="true" />
+                  <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
               </>
             ) : null}

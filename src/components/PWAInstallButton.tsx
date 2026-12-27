@@ -64,7 +64,7 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
                   aria-label="Fechar instruções"
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9AA5B8] hover:text-[#F2F4F8] hover:bg-white/[0.06] cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
               </div>
               <p className="mt-3 text-sm text-[#A6B0C2] leading-relaxed">

@@ -241,3 +241,39 @@ export function evaluateLocationStatus(params: {
     updatedAt: ts,
   };
 }
+
+/**
+ * Formata latitude e longitude reais para área de transferência sem arredondamentos desnecessários.
+ */
+export function formatRawCoordinatesForCopy(lat: number, lng: number): string {
+  return `${lat}, ${lng}`;
+}
+
+/**
+ * Compara duas leituras de telemetria para identificar se houve atualização real de localização.
+ * Nunca trata a mesma coordenada/carimbo de data em cache como uma nova leitura.
+ */
+export function hasNewerLocationReading(
+  prev: Pick<TelemetryDoc, 'lat' | 'lng' | 'accuracyMeters' | 'locationUpdatedAt' | 'updatedAt'> | null,
+  next: Pick<TelemetryDoc, 'lat' | 'lng' | 'accuracyMeters' | 'locationUpdatedAt' | 'updatedAt'> | null,
+): boolean {
+  if (!next || typeof next.lat !== 'number' || typeof next.lng !== 'number') {
+    return false;
+  }
+  if (!prev || typeof prev.lat !== 'number' || typeof prev.lng !== 'number') {
+    return true;
+  }
+  const prevMs = extractTimestampMs(prev.locationUpdatedAt ?? prev.updatedAt ?? null);
+  const nextMs = extractTimestampMs(next.locationUpdatedAt ?? next.updatedAt ?? null);
+  if (nextMs !== null && prevMs !== null) {
+    if (nextMs > prevMs) return true;
+    if (nextMs < prevMs) return false;
+  } else if (nextMs !== null && prevMs === null) {
+    return true;
+  }
+  return (
+    next.lat !== prev.lat ||
+    next.lng !== prev.lng ||
+    (next.accuracyMeters ?? null) !== (prev.accuracyMeters ?? null)
+  );
+}

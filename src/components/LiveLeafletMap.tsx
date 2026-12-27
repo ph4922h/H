@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import { RefreshCw } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 
 interface LiveLeafletMapProps {
@@ -8,6 +9,8 @@ interface LiveLeafletMapProps {
   accuracyMeters: number | null;
   label: string;
   className?: string;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
 /**
@@ -20,11 +23,14 @@ export function LiveLeafletMap({
   accuracyMeters,
   label,
   className = 'w-full h-[360px] sm:h-[440px]',
+  onRefresh,
+  refreshing = false,
 }: LiveLeafletMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
   const accuracyCircleRef = useRef<L.Circle | null>(null);
+  const lastCenteredRef = useRef<{ lat: number; lng: number } | null>(null);
   const [tileError, setTileError] = useState(false);
 
   useEffect(() => {
@@ -33,9 +39,20 @@ export function LiveLeafletMap({
 
     if (!mapRef.current) {
       const map = L.map(el, {
-        zoomControl: true,
-        attributionControl: true,
+        zoomControl: false,
+        attributionControl: false,
+        touchZoom: true,
+        dragging: true,
+        doubleClickZoom: true,
+        scrollWheelZoom: true,
       }).setView([lat, lng], 16);
+
+      L.control
+        .attribution({
+          prefix: false,
+          position: 'bottomright',
+        })
+        .addTo(map);
 
       const layer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
@@ -48,13 +65,18 @@ export function LiveLeafletMap({
       layer.addTo(map);
 
       mapRef.current = map;
+      lastCenteredRef.current = { lat, lng };
       window.setTimeout(() => {
         map.invalidateSize();
       }, 120);
     }
 
     const map = mapRef.current;
-    map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
+    const prev = lastCenteredRef.current;
+    if (!prev || prev.lat !== lat || prev.lng !== lng) {
+      map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
+      lastCenteredRef.current = { lat, lng };
+    }
 
     if (markerRef.current) {
       markerRef.current.setLatLng([lat, lng]);
@@ -108,6 +130,7 @@ export function LiveLeafletMap({
         mapRef.current = null;
         markerRef.current = null;
         accuracyCircleRef.current = null;
+        lastCenteredRef.current = null;
       }
     };
   }, []);
@@ -119,10 +142,26 @@ export function LiveLeafletMap({
         className="w-full h-full z-0"
         aria-label={`Mapa mostrando a localização compartilhada de ${label}`}
       />
+      {onRefresh ? (
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing}
+          aria-busy={refreshing}
+          aria-label="Solicitar atualização de localização"
+          title="Atualizar localização"
+          className="absolute bottom-3 left-3 z-[400] min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-70"
+        >
+          <RefreshCw
+            className={`w-5 h-5 text-[var(--color-accent)] ${refreshing ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+      ) : null}
       {tileError ? (
         <div
           role="status"
-          className="pointer-events-none absolute bottom-3 left-3 right-3 z-[400] rounded-xl bg-[#11141B]/90 border border-white/[0.1] px-3 py-2 text-[11px] text-[#C5CDDC] text-center"
+          className="pointer-events-none absolute bottom-16 left-3 right-3 z-[400] rounded-xl bg-[#11141B]/90 border border-white/[0.1] px-3 py-2 text-[11px] text-[#C5CDDC] text-center"
         >
           Mapa em grade sem blocos OpenStreetMap no momento. Coordenadas reais preservadas abaixo.
         </div>

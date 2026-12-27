@@ -235,3 +235,12 @@ Injetadas automaticamente e de forma idempotente pelo script `.github/scripts/co
 - `<uses-feature android:required="false">` para câmera, autofocus e microfone
 
 O `BridgeWebChromeClient` do Capacitor 9 já trata `onPermissionRequest` para `VIDEO_CAPTURE` e `AUDIO_CAPTURE` em origens confiáveis.
+
+---
+
+## 8. Dependência futura para atualização GPS sob demanda (H → E)
+
+No estado atual do app E (`TelemetryReporter.kt`), a localização é publicada automaticamente por heartbeat (`45s`) e por `LocationManager` (`60s` / `20m`), e o `firestore.rules` atual usa `hasOnly(...)` estrito em `state/telemetry` e `signals/*`.
+
+- **O que H já faz hoje (compatível sem alterar E/Firestore):** o botão circular de atualizar no canto inferior esquerdo do mapa executa `getDocFromServer()` em `rooms/{roomCode}/state/telemetry` (ignorando cache local) e compara `locationUpdatedAt`, `lat`, `lng` e `accuracyMeters` antes de declarar atualização.
+- **O que precisará ser atualizado futuramente em E (e autorizado no `firestore.rules`):** criar um sinal/comando explícito (ex.: `location_refresh` com timestamp/requestId) que H grave e E escute para disparar uma leitura imediata via `LocationManager.getCurrentLocation()` (API 30+) / atualização pontual em `TelemetryReporter.kt`, publicando o novo ponto com `locationUpdatedAt = serverTimestamp()`.

@@ -39,6 +39,7 @@ import { useHeRtcSession } from './hooks/useHeRtcSession';
 import {
   derivePeerPresence,
   evaluateLocationStatus,
+  hasNewerLocationReading,
 } from './lib/connectionState';
 import {
   auth,
@@ -84,6 +85,7 @@ import {
   signOutUser,
   subscribeNotifications,
   subscribeRoom,
+  fetchTelemetryFromServer,
   subscribeTelemetry,
   unpairRoom,
   type DeviceNotificationDoc,
@@ -162,6 +164,12 @@ export default function App() {
   const [messageSignal, setMessageSignal] = useState<SignalDoc | null>(null);
   const [lastSentMessage, setLastSentMessage] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<DeviceNotificationDoc[]>([]);
+  const [refreshingLocation, setRefreshingLocation] = useState(false);
+  const [locationRefreshFeedback, setLocationRefreshFeedback] = useState<string | null>(null);
+  const locationFeedbackTimerRef = useRef<number | null>(null);
+  const screenVideoAspectRef = useRef<{ width: number; height: number }>({ width: 9, height: 16 });
+  const telemetryRef = useRef<TelemetryDoc | null>(null);
+  telemetryRef.current = telemetry;
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const seenNotificationIdsRef = useRef<Set<string> | null>(null);
@@ -212,6 +220,14 @@ export default function App() {
     let pipHandle: { remove: () => Promise<void> } | null = null;
     let resumeHandle: { remove: () => Promise<void> } | null = null;
 
+    const handleDomPipEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ isInPictureInPicture?: boolean }>).detail;
+      if (active && typeof detail?.isInPictureInPicture === 'boolean') {
+        setIsInPip(detail.isInPictureInPicture);
+      }
+    };
+    window.addEventListener('he:pip', handleDomPipEvent);
+
     void addNativePipListener((inPip) => {
       if (active) setIsInPip(inPip);
     }).then((handle) => {
@@ -245,6 +261,7 @@ export default function App() {
 
     return () => {
       active = false;
+      window.removeEventListener('he:pip', handleDomPipEvent);
       void pipHandle?.remove();
       void resumeHandle?.remove();
     };
@@ -391,12 +408,85 @@ export default function App() {
     }, []),
   });
 
+  // Mantém classe CSS global sincronizada com o estado PiP atual
+  useEffect(() => {
+    document.documentElement.classList.toggle('he-in-pip', isInPip);
+    return () => {
+      document.documentElement.classList.remove('he-in-pip');
+    };
+  }, [isInPip]);
+
+  // Limpa timer de feedback da atualização GPS ao desmontar
+  useEffect(() => {
+    return () => {
+      if (locationFeedbackTimerRef.current !== null) {
+        window.clearTimeout(locationFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
   // Mantém o estado nativo de auto-PiP sincronizado exclusivamente com a transmissão de tela ativa
   useEffect(() => {
     const pipEligible =
       rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out';
-    void setNativeScreenSharePipState({ active: pipEligible });
+    const { width, height } = screenVideoAspectRef.current;
+    void setNativeScreenSharePipState({
+      active: pipEligible,
+      aspectWidth: width,
+      aspectHeight: height,
+    });
   }, [rtc.screenRecoveryState, rtc.screenViewOpen]);
+
+  const handleVideoDimensionsChange = useCallback(
+    (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return;
+      screenVideoAspectRef.current = { width, height };
+      if (rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out') {
+        void setNativeScreenSharePipState({
+          active: true,
+          aspectWidth: width,
+          aspectHeight: height,
+        });
+      }
+    },
+    [rtc.screenRecoveryState, rtc.screenViewOpen],
+  );
+
+  const showLocationFeedback = useCallback((message: string) => {
+    setLocationRefreshFeedback(message);
+    if (locationFeedbackTimerRef.current !== null) {
+      window.clearTimeout(locationFeedbackTimerRef.current);
+    }
+    locationFeedbackTimerRef.current = window.setTimeout(() => {
+      setLocationRefreshFeedback(null);
+      locationFeedbackTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  // Consulta diretamente o servidor (sem cache) em busca de nova leitura GPS publicada por E
+  const handleRefreshLocation = useCallback(async () => {
+    if (!roomCode || !isPaired || refreshingLocation) return;
+    setRefreshingLocation(true);
+    setLocationRefreshFeedback(null);
+    const previous = telemetryRef.current;
+    try {
+      const latest = await fetchTelemetryFromServer(roomCode);
+      if (latest) {
+        setTelemetry(latest);
+        if (hasNewerLocationReading(previous, latest)) {
+          showLocationFeedback('Localização atualizada.');
+        } else {
+          showLocationFeedback('Não foi possível obter nova leitura do E agora.');
+        }
+      } else {
+        showLocationFeedback('Nenhuma localização disponível no momento.');
+      }
+    } catch {
+      showLocationFeedback('Não foi possível atualizar a localização agora.');
+    } finally {
+      setRefreshingLocation(false);
+    }
+  }, [isPaired, refreshingLocation, roomCode, showLocationFeedback]);
 
   // Inscrição em telemetria, sinais e notificações quando pareado
   useEffect(() => {
@@ -710,10 +800,19 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div
-        className={`min-h-dvh bg-[#0A0C10] text-[#F2F4F8] flex flex-col px-5 ${
+        data-pip-hide="true"
+        style={
           notificationsOpen
-            ? 'pt-6 pb-6'
-            : 'items-center justify-center py-8'
+            ? {
+                paddingTop: 'max(3.75rem, calc(env(safe-area-inset-top) + 1.5rem))',
+                paddingBottom: 'max(1.5rem, calc(env(safe-area-inset-bottom) + 0.75rem))',
+              }
+            : undefined
+        }
+        className={`bg-[#0A0C10] text-[#F2F4F8] flex flex-col px-5 ${
+          notificationsOpen
+            ? 'h-dvh overflow-hidden'
+            : 'min-h-dvh items-center justify-center py-8'
         }`}
       >
         <div
@@ -749,11 +848,7 @@ export default function App() {
                 }`}
               >
                 <Bell
-                  className={`w-4 h-4 ${
-                    notificationsOpen || notifications.length > 0
-                      ? 'text-[#5C94FF]'
-                      : 'text-[#A6B0C2]'
-                  }`}
+                  className="w-4 h-4 text-[var(--color-accent)]"
                   aria-hidden="true"
                 />
                 {notifications.length > 0 ? (
@@ -780,11 +875,7 @@ export default function App() {
                 }`}
               >
                 <MapPin
-                  className={`w-4 h-4 ${
-                    locationOpen || locationStatus.kind === 'current'
-                      ? 'text-[#5C94FF]'
-                      : 'text-[#A6B0C2]'
-                  }`}
+                  className="w-4 h-4 text-[var(--color-accent)]"
                   aria-hidden="true"
                 />
               </button>
@@ -803,9 +894,7 @@ export default function App() {
                 }
               >
                 <Wifi
-                  className={`w-4 h-4 shrink-0 ${
-                    wifiName ? 'text-[#5C94FF]' : 'text-[#7C879C]'
-                  }`}
+                  className="w-4 h-4 shrink-0 text-[var(--color-accent)]"
                   aria-hidden="true"
                 />
                 <span className="min-w-0 text-[#9AA5B8] [overflow-wrap:anywhere] text-right leading-tight">
@@ -823,12 +912,12 @@ export default function App() {
               >
                 {batteryCharging ? (
                   <BatteryCharging
-                    className="w-4 h-4 text-[#5C94FF]"
+                    className="w-4 h-4 text-[var(--color-accent)]"
                     aria-hidden="true"
                   />
                 ) : (
                   <Battery
-                    className="w-4 h-4 text-[#A6B0C2]"
+                    className="w-4 h-4 text-[var(--color-accent)]"
                     aria-hidden="true"
                   />
                 )}
@@ -876,7 +965,7 @@ export default function App() {
                   title="Voltar"
                   className="min-h-[44px] min-w-[44px] rounded-xl text-[#C5CDDC] hover:text-[#F2F4F8] hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                  <ArrowLeft className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto p-4">
@@ -961,9 +1050,7 @@ export default function App() {
                   }`}
                 >
                   <Monitor
-                    className={`w-6 h-6 ${
-                      isScreenActive ? 'text-[#5C94FF]' : 'text-[#A6B0C2]'
-                    }`}
+                    className="w-6 h-6 text-[var(--color-accent)]"
                     aria-hidden="true"
                   />
                   <span className="text-xs font-medium leading-snug">
@@ -981,9 +1068,7 @@ export default function App() {
                   }`}
                 >
                   <Camera
-                    className={`w-6 h-6 ${
-                      isCameraActive ? 'text-[#5C94FF]' : 'text-[#A6B0C2]'
-                    }`}
+                    className="w-6 h-6 text-[var(--color-accent)]"
                     aria-hidden="true"
                   />
                   <span className="text-xs font-medium leading-snug">Câmera</span>
@@ -999,9 +1084,7 @@ export default function App() {
                   }`}
                 >
                   <Mic
-                    className={`w-6 h-6 ${
-                      isMicActive ? 'text-[#5C94FF]' : 'text-[#A6B0C2]'
-                    }`}
+                    className="w-6 h-6 text-[var(--color-accent)]"
                     aria-hidden="true"
                   />
                   <span className="text-xs font-medium leading-snug">Microfone</span>
@@ -1013,7 +1096,7 @@ export default function App() {
                   className="min-h-[126px] rounded-2xl bg-[#11141B] hover:bg-[#171B24] border border-white/[0.08] p-4 flex flex-col items-center justify-center gap-2.5 text-center text-[#E2E6EF] transition-colors cursor-pointer"
                 >
                   <MessageSquare
-                    className="w-6 h-6 text-[#A6B0C2]"
+                    className="w-6 h-6 text-[var(--color-accent)]"
                     aria-hidden="true"
                   />
                   <span className="text-xs font-medium leading-snug">
@@ -1067,7 +1150,7 @@ export default function App() {
                         </div>
                       ) : null}
 
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <div className="flex items-center gap-0 min-w-0 flex-wrap">
                         <p className="font-mono text-2xl font-medium tracking-[0.14em] text-[#F2F4F8] break-all">
                           {roomCode ?? '—'}
                         </p>
@@ -1082,18 +1165,19 @@ export default function App() {
                                 : 'Copiar código de pareamento'
                             }
                             title={copiedCode ? 'Copiado' : 'Copiar'}
-                            className="min-h-[48px] min-w-[48px] -my-2 inline-flex items-center justify-center shrink-0 cursor-pointer group"
+                            className="min-h-[48px] min-w-[48px] -my-2 -ml-1.5 inline-flex items-center justify-center shrink-0 bg-transparent border-0 p-0 cursor-pointer"
                           >
-                            <span className="w-9 h-9 rounded-xl bg-[#171B24] group-hover:bg-[#1D222E] border border-white/[0.1] text-[#C5CDDC] inline-flex items-center justify-center transition-colors">
-                              {copiedCode ? (
-                                <Check
-                                  className="w-4 h-4 text-[#5C94FF]"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <Copy className="w-4 h-4" aria-hidden="true" />
-                              )}
-                            </span>
+                            {copiedCode ? (
+                              <Check
+                                className="w-4 h-4 text-[var(--color-accent)]"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Copy
+                                className="w-4 h-4 text-[var(--color-accent)]"
+                                aria-hidden="true"
+                              />
+                            )}
                           </button>
                         ) : null}
                       </div>
@@ -1129,7 +1213,7 @@ export default function App() {
                             }}
                             className="min-h-[36px] inline-flex items-center gap-1.5 text-[#9AA5B8] hover:text-[#F2F4F8] cursor-pointer"
                           >
-                            <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <Unlink className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
                             <span>Desvincular</span>
                           </button>
                         )
@@ -1167,7 +1251,7 @@ export default function App() {
                           }}
                           className="min-h-[36px] inline-flex items-center gap-1.5 text-[#7C879C] hover:text-[#F2F4F8] cursor-pointer"
                         >
-                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                          <LogOut className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
                           <span>Sair</span>
                         </button>
                       )}
@@ -1196,6 +1280,9 @@ export default function App() {
           peerLabel={room?.guestName?.trim() || 'Aparelho E'}
           location={locationStatus}
           onBack={() => setActiveModal(null)}
+          onRefreshLocation={isPaired ? () => void handleRefreshLocation() : undefined}
+          refreshingLocation={refreshingLocation}
+          refreshFeedback={locationRefreshFeedback}
         />
       ) : null}
 
@@ -1232,9 +1319,17 @@ export default function App() {
           onRetryReconnect={() => void rtc.retryScreenConnection()}
           isInPictureInPicture={isInPip}
           pipSupported={pipSupported}
-          onEnterPip={(w, h) =>
-            void enterNativePictureInPicture({ aspectWidth: w, aspectHeight: h })
-          }
+          onVideoDimensionsChange={handleVideoDimensionsChange}
+          onEnterPip={(w, h) => {
+            if (w && h && w > 0 && h > 0) {
+              screenVideoAspectRef.current = { width: w, height: h };
+            }
+            const dims = screenVideoAspectRef.current;
+            void enterNativePictureInPicture({
+              aspectWidth: dims.width,
+              aspectHeight: dims.height,
+            });
+          }}
           messageSignal={messageSignal}
           myUid={user?.uid ?? null}
           onSendMessage={handleSendMessage}
