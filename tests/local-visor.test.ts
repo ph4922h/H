@@ -141,6 +141,32 @@ describe('local camera visor geometry and interactions', () => {
       'utf8',
     );
     assert.match(appUpdatedSrc, /Localização mais recente confirmada\./);
+  });
 
+  it('activates audio call for screen transmission microphone without incoming remote audio', () => {
+    const rtcSrc = fs.readFileSync(
+      new URL('../src/hooks/useHeRtcSession.ts', import.meta.url),
+      'utf8',
+    );
+    assert.match(rtcSrc, /screenShareMicActive/);
+    assert.match(rtcSrc, /isScreenMicSessionRef/);
+    assert.match(rtcSrc, /handleToggleScreenShareMic/);
+    assert.match(rtcSrc, /handleStartCall\('audio_call',\s*'sendrecv',\s*true\)/);
+    assert.match(rtcSrc, /isScreenMicSessionRef\.current\s*&&\s*track\.kind\s*===\s*'audio'/);
+
+    const appSrc = fs.readFileSync(
+      new URL('../src/App.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(appSrc, /handleToggleScreenShareMicWithPermissions/);
+    assert.match(appSrc, /micMuted=\{!rtc\.screenShareMicActive\}/);
+    assert.match(appSrc, /if\s*\(rtcScreenViewOpenRef\.current\s*\|\|\s*screenShareMicActiveRef\.current\)\s*return;/);
+
+    const viewerSrc = fs.readFileSync(
+      new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(viewerSrc, /isScreenShare\s*&&\s*onToggleMic\s*\?[\s\S]{0,100}screen_share_mic_toggle/);
+    assert.match(viewerSrc, /showCameraControls\s*&&\s*onToggleMic\s*\?[\s\S]{0,100}video_call_mic_toggle/);
   });
 });

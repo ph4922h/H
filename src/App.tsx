@@ -504,6 +504,9 @@ export default function App() {
     setNowMs(Date.now());
   }, []);
 
+  const rtcScreenViewOpenRef = useRef(false);
+  const screenShareMicActiveRef = useRef(false);
+
   const rtc = useHeRtcSession({
     roomCode,
     userUid: user?.uid ?? null,
@@ -520,6 +523,7 @@ export default function App() {
       setActiveModal((prev) => (prev === 'screen' ? null : prev));
     }, []),
     onCallAcceptedModal: useCallback((type: 'audio_call' | 'video_call') => {
+      if (rtcScreenViewOpenRef.current || screenShareMicActiveRef.current) return;
       setActiveModal(type === 'video_call' ? 'camera' : 'mic');
     }, []),
     onCallEndedModal: useCallback(() => {
@@ -540,6 +544,8 @@ export default function App() {
     handleRemoteLockedDuringScreenShare,
     retryScreenConnection,
   } = rtc;
+  rtcScreenViewOpenRef.current = rtcScreenViewOpen;
+  screenShareMicActiveRef.current = rtc.screenShareMicActive;
   const wasLockedDuringScreenShareRef = useRef(false);
 
   useEffect(() => {
@@ -822,6 +828,21 @@ export default function App() {
       }),
     [isPaired, nowMs, telemetry],
   );
+
+  const handleToggleScreenShareMicWithPermissions = useCallback(async () => {
+    if (rtc.screenShareMicActive) {
+      await rtc.handleToggleScreenShareMic();
+      return;
+    }
+    const check = await ensureSequentialPermissions('mic_sendrecv');
+    if (!check.granted) {
+      if (check.guidance) {
+        setPermissionGuidance(check.guidance);
+      }
+      return;
+    }
+    await rtc.handleToggleScreenShareMic();
+  }, [rtc]);
 
   // Verificação sequencial de permissões apenas quando H transmite câmera ou microfone local
   const handleStartCallWithPermissions = useCallback(
@@ -1648,8 +1669,8 @@ export default function App() {
           onSendMessage={handleSendMessage}
           onCancelPendingMessage={handleCancelPendingMessage}
           localStream={rtc.localCallStream}
-          micMuted={rtc.micMuted}
-          onToggleMic={rtc.handleToggleMic}
+          micMuted={!rtc.screenShareMicActive}
+          onToggleMic={handleToggleScreenShareMicWithPermissions}
           connectionPhase={rtc.screenConnPhase}
           onExit={() => void rtc.handleStopScreen()}
         />

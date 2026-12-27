@@ -135,6 +135,10 @@ export function useHeRtcSession({
     useState<ScreenRecoveryState>('idle');
   const [screenConnPhase, setScreenConnPhase] = useState<PeerConnPhase>('idle');
   const [screenError, setScreenError] = useState<string | null>(null);
+  const [screenShareMicActive, setScreenShareMicActive] = useState(false);
+  const screenShareMicActiveRef = useRef(false);
+  const isScreenMicSessionRef = useRef(false);
+  screenShareMicActiveRef.current = screenShareMicActive;
 
   const screenPcRef = useRef<RTCPeerConnection | null>(null);
   const screenCandidatesUnsubRef = useRef<(() => void) | null>(null);
@@ -506,6 +510,9 @@ export function useHeRtcSession({
     onLiveLockStateRef.current?.(null);
     setMicMuted(false);
     setCameraMuted(false);
+    isScreenMicSessionRef.current = false;
+    screenShareMicActiveRef.current = false;
+    setScreenShareMicActive(false);
     localFacingModeRef.current = 'user';
     setLocalFacingMode('user');
     switchingLocalCameraRef.current = false;
@@ -1157,6 +1164,7 @@ export function useHeRtcSession({
     async (
       type: 'audio_call' | 'video_call',
       direction: MediaCallDirection = 'recvonly',
+      isScreenMicCall = false,
     ) => {
       if (!roomCode || !userUid || !peerUid) return;
       userEndedCallRef.current = false;
@@ -1164,6 +1172,9 @@ export function useHeRtcSession({
       setCallError(null);
       showTimedControlFeedback(null);
       cleanupCallMedia();
+      isScreenMicSessionRef.current = isScreenMicCall;
+      screenShareMicActiveRef.current = isScreenMicCall;
+      setScreenShareMicActive(isScreenMicCall);
       const sessionNonce = ++callSessionNonceRef.current;
 
       try {
@@ -1298,10 +1309,18 @@ export function useHeRtcSession({
           if (callSessionNonceRef.current !== sessionNonce) return;
           const tracks = event.streams[0]?.getTracks() ?? [event.track];
           tracks.forEach((track) => {
+            if (isScreenMicSessionRef.current && track.kind === 'audio') {
+              track.enabled = false;
+            }
             if (!inbound.getTrackById(track.id)) {
               inbound.addTrack(track);
             }
           });
+          if (isScreenMicSessionRef.current) {
+            inbound.getAudioTracks().forEach((track) => {
+              track.enabled = false;
+            });
+          }
           if (type === 'video_call' && inbound.getVideoTracks().length > 0) {
             setCameraStreamReady(true);
             cameraViewOpenRef.current = true;
@@ -2044,7 +2063,37 @@ export function useHeRtcSession({
     cleanupScreenMedia();
   }, [cleanupScreenMedia, roomCode, screenSignal]);
 
+  const handleStartScreenShareMic = useCallback(async () => {
+    if (screenShareMicActiveRef.current || isScreenMicSessionRef.current) return;
+    try {
+      await handleStartCall('audio_call', 'sendrecv', true);
+    } catch (err) {
+      isScreenMicSessionRef.current = false;
+      screenShareMicActiveRef.current = false;
+      setScreenShareMicActive(false);
+      throw err;
+    }
+  }, [handleStartCall]);
+
+  const handleStopScreenShareMic = useCallback(async () => {
+    isScreenMicSessionRef.current = false;
+    screenShareMicActiveRef.current = false;
+    setScreenShareMicActive(false);
+    await handleEndCall();
+  }, [handleEndCall]);
+
+  const handleToggleScreenShareMic = useCallback(async () => {
+    if (screenShareMicActiveRef.current || isScreenMicSessionRef.current) {
+      await handleStopScreenShareMic();
+    } else {
+      await handleStartScreenShareMic();
+    }
+  }, [handleStartScreenShareMic, handleStopScreenShareMic]);
+
   const handleStopScreen = useCallback(async () => {
+    if (screenShareMicActiveRef.current || isScreenMicSessionRef.current) {
+      void handleEndCall();
+    }
     userStoppedScreenRef.current = true;
     screenSessionNonceRef.current += 1;
     suppressScreenSignalEndedRef.current = false;
@@ -2070,7 +2119,7 @@ export function useHeRtcSession({
     }
     cleanupScreenMedia();
     onScreenEndedModal?.();
-  }, [cleanupScreenMedia, clearScreenRecoveryTimers, onScreenEndedModal]);
+  }, [cleanupScreenMedia, clearScreenRecoveryTimers, handleEndCall, onScreenEndedModal]);
 
   // Comandos P2P diretos para lanterna e inversão de câmera no app E
   const sendDeviceControl = useCallback(
@@ -2281,6 +2330,8 @@ export function useHeRtcSession({
     handleEndCall,
     handleToggleMic,
     handleToggleCamera,
+    screenShareMicActive,
+    handleToggleScreenShareMic,
     handleRequestScreen,
     retryCameraConnection,
     confirmCameraFramesRecovered,
