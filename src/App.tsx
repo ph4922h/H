@@ -1657,8 +1657,8 @@ export default function App() {
           <MediaModalBody
             mode={activeModal}
             isPaired={isPaired}
-            canRequestMedia={canRequestRemoteMedia}
-            lockBlockedReason={lockStatus.detail}
+            canRequestMedia={true}
+            lockBlockedReason={null}
             lockStatusKind={lockStatus.kind}
             lockStatusLabel={lockStatus.label}
             myUid={user?.uid ?? null}
