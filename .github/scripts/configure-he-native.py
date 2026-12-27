@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 10
-TARGET_VERSION_NAME = "1.2.6"
+TARGET_VERSION_CODE = 11
+TARGET_VERSION_NAME = "1.2.7"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 

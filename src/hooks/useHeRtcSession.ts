@@ -1621,7 +1621,14 @@ export function useHeRtcSession({
         }
         localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
       } else {
-        pc.addTransceiver('audio', { direction: 'recvonly' });
+        const existingLocal = localCallStreamRef.current;
+        const liveAudioTracks =
+          existingLocal?.getAudioTracks().filter((t) => t.readyState === 'live') ?? [];
+        if (existingLocal && liveAudioTracks.length > 0) {
+          liveAudioTracks.forEach((track) => pc.addTrack(track, existingLocal));
+        } else {
+          pc.addTransceiver('audio', { direction: 'recvonly' });
+        }
         pc.addTransceiver('video', { direction: 'recvonly' });
       }
 
@@ -1774,15 +1781,24 @@ export function useHeRtcSession({
 
     let stream = localCallStreamRef.current;
     if (!next) {
-      // Ativando microfone: se ainda não houver faixa de áudio, adquire
-      if (!stream || stream.getAudioTracks().length === 0) {
+      // Ativando microfone: se ainda não houver faixa de áudio ativa, adquire
+      const hasLiveAudio =
+        stream?.getAudioTracks().some((t) => t.readyState === 'live') ?? false;
+      if (!stream || !hasLiveAudio) {
         if (navigator.mediaDevices?.getUserMedia) {
           try {
             const audioStream = await navigator.mediaDevices.getUserMedia({
               audio: true,
               video: false,
             });
-            if (userEndedCallRef.current || userStoppedScreenRef.current) {
+            const activeIsCall =
+              cameraViewOpenRef.current || Boolean(callPcRef.current);
+            const activeIsScreen =
+              screenViewOpenRef.current || Boolean(screenPcRef.current);
+            if (
+              (activeIsCall && userEndedCallRef.current) ||
+              (!activeIsCall && (!activeIsScreen || userStoppedScreenRef.current))
+            ) {
               audioStream.getTracks().forEach((t) => t.stop());
               return;
             }
@@ -1804,13 +1820,24 @@ export function useHeRtcSession({
             }
             const pc = callPcRef.current || screenPcRef.current;
             if (pc && pc.connectionState !== 'closed') {
-              audioStream.getAudioTracks().forEach((t) => {
-                pc.addTrack(t, stream!);
-              });
+              const existingAudioSender = pc
+                .getSenders()
+                .find((s) => s.track?.kind === 'audio');
+              const newAudioTrack = audioStream.getAudioTracks()[0];
+              if (newAudioTrack) {
+                if (existingAudioSender) {
+                  await existingAudioSender.replaceTrack(newAudioTrack);
+                } else {
+                  pc.addTrack(newAudioTrack, stream);
+                }
+              }
             }
           } catch {
-            // Permissão negada ou indisponível
+            // Permissão negada ou indisponível: mantém estado mutado honesto
+            setMicMuted(true);
           }
+        } else {
+          setMicMuted(true);
         }
       } else {
         stream.getAudioTracks().forEach((t) => {

@@ -10,8 +10,8 @@ import {
   RotateCw,
   Send,
   SwitchCamera,
-  
-  
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -125,8 +125,9 @@ export function FullscreenScreenViewer({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [localVisorDisabled, setLocalVisorDisabled] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
-  
-  
+  const [remoteMuted, setRemoteMuted] = useState(false);
+  const remoteMutedRef = useRef(remoteMuted);
+  remoteMutedRef.current = remoteMuted;
 
   // Caixa compacta de mensagem durante a transmissão de tela
   const [messageOpen, setMessageOpen] = useState(false);
@@ -150,7 +151,7 @@ export function FullscreenScreenViewer({
     if (!el) return;
 
     el.srcObject = stream;
-    
+    el.muted = showCameraControls ? remoteMutedRef.current : true;
 
     if (!stream) {
       setHasFirstFrame(false);
@@ -235,7 +236,9 @@ export function FullscreenScreenViewer({
 
     void el.play().catch(() => {
       el.muted = true;
-      // muted always
+      if (showCameraControls) {
+        setRemoteMuted(true);
+      }
       void el.play().catch(() => {});
     });
 
@@ -275,9 +278,16 @@ export function FullscreenScreenViewer({
         videoWithRvfc.cancelVideoFrameCallback(frameCallbackId);
       }
     };
-  }, [stream]);
+  }, [stream, showCameraControls]);
 
-  
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = showCameraControls ? remoteMuted : true;
+    if (showCameraControls && !remoteMuted && stream && el.paused) {
+      void el.play().catch(() => {});
+    }
+  }, [remoteMuted, showCameraControls, stream]);
 
   useEffect(() => {
     const wasInPip = prevInPipRef.current;
@@ -421,7 +431,22 @@ export function FullscreenScreenViewer({
   const showBottomControls =
     !isInPictureInPicture &&
     !isTimedOut &&
-    (showCameraControls || false || isScreenShare);
+    (showCameraControls || isScreenShare);
+
+  const handleToggleRemoteVolume = () => {
+    const next = !remoteMuted;
+    setRemoteMuted(next);
+    const el = videoRef.current;
+    if (el) {
+      el.muted = next;
+      if (!next && stream) {
+        void el.play().catch(() => {
+          el.muted = true;
+          setRemoteMuted(true);
+        });
+      }
+    }
+  };
 
   const handleEnterPipClick = () => {
     const el = videoRef.current;
@@ -447,7 +472,7 @@ export function FullscreenScreenViewer({
         poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
         autoPlay
         playsInline
-        muted
+        muted={showCameraControls ? remoteMuted : true}
         className={`w-full h-full object-contain block pointer-events-none ${
           showBlackScreen ? 'opacity-0' : 'opacity-100'
         }`}
@@ -707,7 +732,7 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {onToggleMic ? (
+            {isScreenShare && onToggleMic ? (
               <button
                 type="button"
                 data-testid="screen_share_mic_toggle"
@@ -739,6 +764,24 @@ export function FullscreenScreenViewer({
             ) : null}
 
 
+
+            {showCameraControls ? (
+              <button
+                type="button"
+                data-testid="video_call_volume_toggle"
+                onClick={handleToggleRemoteVolume}
+                aria-label={remoteMuted ? 'Ativar áudio' : 'Silenciar áudio'}
+                aria-pressed={remoteMuted}
+                title={remoteMuted ? 'Ativar áudio' : 'Silenciar áudio'}
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {remoteMuted ? (
+                  <VolumeX className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
 
             {showCameraControls ? (
               <button

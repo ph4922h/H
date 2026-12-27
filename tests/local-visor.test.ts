@@ -100,10 +100,19 @@ describe('local camera visor geometry and interactions', () => {
       'utf8',
     );
     assert.match(viewerSrc, /local_camera_visor_reactivate/);
+    assert.match(viewerSrc, /isScreenShare && onToggleMic/);
     assert.match(viewerSrc, /screen_share_mic_toggle/);
+    assert.match(viewerSrc, /Volume2/);
+    assert.match(viewerSrc, /VolumeX/);
+    assert.match(viewerSrc, /video_call_volume_toggle/);
     assert.match(viewerSrc, /video_call_torch_toggle/);
     assert.match(viewerSrc, /video_call_mic_toggle/);
     assert.match(viewerSrc, /FlashlightOnIcon/);
+    const switchIdx = viewerSrc.indexOf('onSwitchCamera()');
+    const volIdx = viewerSrc.indexOf('video_call_volume_toggle');
+    const torchIdx = viewerSrc.indexOf('video_call_torch_toggle');
+    const micIdx = viewerSrc.indexOf('video_call_mic_toggle');
+    assert.ok(switchIdx > 0 && switchIdx < volIdx && volIdx < torchIdx && torchIdx < micIdx);
     assert.doesNotMatch(viewerSrc, /video_call_torch_toggle[\s\S]{0,360}amber/);
     assert.doesNotMatch(viewerSrc, /MicOff[\s\S]{0,120}amber/);
 
