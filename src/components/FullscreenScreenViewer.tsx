@@ -12,13 +12,11 @@ import {
   Volume2,
   VolumeX,
   X,
-  XCircle,
 } from 'lucide-react';
 import {
   MAX_MESSAGE_LENGTH,
   describeRtcPhaseLabel,
   hasVideoFrameAdvanced,
-  resolveOutgoingMessageStatusLabel,
   type PeerConnPhase,
   type ScreenRecoveryState,
 } from '../lib/rtcHelpers';
@@ -331,7 +329,9 @@ export function FullscreenScreenViewer({
   const isConnectionDead =
     connectionPhase === 'failed' || connectionPhase === 'closed';
   const isTimedOut =
-    supportsRecoveryUi && (recoveryState === 'timed_out' || isConnectionDead);
+    supportsRecoveryUi &&
+    (recoveryState === 'timed_out' ||
+      (recoveryState === 'idle' && isConnectionDead));
   const isReconnecting =
     supportsRecoveryUi &&
     !isTimedOut &&
@@ -351,9 +351,6 @@ export function FullscreenScreenViewer({
     Boolean(messageSignal?.messageText);
   const canCancelPending =
     isMyActiveMessage && messageSignal?.status === 'ringing';
-  const messageStatusInfo = isMyActiveMessage
-    ? resolveOutgoingMessageStatusLabel(messageSignal!.status)
-    : null;
 
   const showBottomControls =
     !isInPictureInPicture &&
@@ -397,12 +394,36 @@ export function FullscreenScreenViewer({
           className="fixed inset-0 z-[5] bg-black flex items-center justify-center"
           onClick={isTimedOut && !isInPictureInPicture ? (event) => event.stopPropagation() : undefined}
         >
-          {isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
+          {!isInPictureInPicture && isScreenShare && (isReconnecting || isTimedOut) ? (
+            <div
+              data-pip-hide="true"
+              className="flex flex-col items-center justify-center gap-4"
+            >
+              <Loader2
+                className="w-7 h-7 animate-spin text-[var(--color-accent)]"
+                aria-label={
+                  isTimedOut
+                    ? 'Transmissão interrompida'
+                    : 'Reconectando transmissão'
+                }
+              />
+              {isTimedOut && onRetryReconnect ? (
+                <button
+                  type="button"
+                  onClick={() => onRetryReconnect()}
+                  aria-label="Tentar novamente"
+                  className="min-h-[48px] px-5 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold cursor-pointer shadow-lg transition-colors"
+                >
+                  Tentar novamente
+                </button>
+              ) : null}
+            </div>
+          ) : isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
             <button
               type="button"
               data-pip-hide="true"
               onClick={() => onRetryReconnect()}
-              aria-label={isScreenShare ? 'Recarregar transmissão de tela' : 'Recarregar câmera'}
+              aria-label="Recarregar câmera"
               className="min-h-[72px] min-w-[112px] bg-transparent text-white flex flex-col items-center justify-center gap-2.5 cursor-pointer"
             >
               <RotateCw className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
@@ -472,19 +493,16 @@ export function FullscreenScreenViewer({
             <p className="text-[11px] text-amber-300 bg-[#11141B]/95 px-3 py-1 rounded-full">
               {messageError}
             </p>
-          ) : canCancelPending && messageStatusInfo ? (
-            <div className="flex items-center gap-2 bg-[#11141B]/95 px-3 py-1 rounded-full text-[11px] text-[#7AA8FF]">
-              <span>{messageStatusInfo.label}</span>
-              <button
-                type="button"
-                disabled={cancelingMessage}
-                onClick={() => void handleCancelPending()}
-                className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-50"
-              >
-                <XCircle className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
-                <span>{cancelingMessage ? 'Cancelando…' : 'Cancelar'}</span>
-              </button>
-            </div>
+          ) : canCancelPending ? (
+            <button
+              type="button"
+              disabled={cancelingMessage}
+              onClick={() => void handleCancelPending()}
+              aria-label="Remover mensagem"
+              className="min-h-[36px] bg-[#11141B]/95 px-3.5 py-1 rounded-full text-[11px] font-medium text-red-500 hover:text-red-400 cursor-pointer disabled:opacity-50 shadow-lg transition-colors"
+            >
+              Remover mensagem
+            </button>
           ) : null}
 
           <form
@@ -500,7 +518,7 @@ export function FullscreenScreenViewer({
                 setMessageText(event.target.value);
                 if (messageError) setMessageError(null);
               }}
-              placeholder="Mensagem para E…"
+              placeholder="Digite aqui…"
               disabled={sendingMessage}
               className="flex-1 min-w-0 min-h-[48px] rounded-full bg-[#11141B] px-4 text-sm text-[#F2F4F8] placeholder:text-[#7C879C] focus:outline-none shadow-xl"
             />

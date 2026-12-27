@@ -72,6 +72,10 @@ export interface HeNativeBridgePlugin {
     eventName: 'appResumed',
     listenerFunc: (event: HePermissionStatesResult) => void,
   ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'appPaused',
+    listenerFunc: (event: { isInPictureInPicture: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
 }
 
 const NativePlugin = registerPlugin<HeNativeBridgePlugin>('HeNativeBridge');
@@ -195,6 +199,19 @@ export async function addNativeResumeListener(
   try {
     return await NativePlugin.addListener('appResumed', (event) => {
       listener(event);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function addNativePauseListener(
+  listener: (isInPictureInPicture: boolean) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('appPaused', (event) => {
+      listener(Boolean(event?.isInPictureInPicture));
     });
   } catch {
     return null;

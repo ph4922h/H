@@ -80,7 +80,7 @@ export function LocationScreen({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Localização do aparelho E"
+      aria-label="Localização do aparelho conectado"
       className="fixed inset-0 z-50 bg-[#0A0C10] text-[#F2F4F8] flex flex-col overflow-hidden"
     >
       {/* Botão voltar alinhado exatamente na mesma altura dos demais viewers */}

@@ -61,7 +61,7 @@ import java.lang.ref.WeakReference;
 public class HeNativeBridgePlugin extends Plugin {
 
     private static final String NOTIF_CHANNEL_ID = "he_e_notifications";
-    private static final String NOTIF_CHANNEL_NAME = "Notificações de E";
+    private static final String NOTIF_CHANNEL_NAME = "Notificações do aparelho";
 
     private static volatile WeakReference<HeNativeBridgePlugin> activeInstance = new WeakReference<>(null);
     private static volatile boolean screenSharePipEnabled = false;
@@ -188,6 +188,14 @@ public class HeNativeBridgePlugin extends Plugin {
         if (instance == null) return;
         JSObject payload = instance.buildPermissionStatesObject();
         instance.notifyListeners("appResumed", payload, false);
+    }
+
+    public static void notifyAppPaused(boolean isInPictureInPicture) {
+        HeNativeBridgePlugin instance = activeInstance.get();
+        if (instance == null) return;
+        JSObject payload = new JSObject();
+        payload.put("isInPictureInPicture", isInPictureInPicture);
+        instance.notifyListeners("appPaused", payload, false);
     }
 
     @PluginMethod
@@ -448,7 +456,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     NOTIF_CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_HIGH
                 );
-                channel.setDescription("Avisos recebidos em tempo real do aparelho E conectado");
+                channel.setDescription("Avisos recebidos em tempo real do aparelho conectado");
                 manager.createNotificationChannel(channel);
             }
         }
@@ -537,7 +545,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         super.onPause();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode()) {
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
+        HeNativeBridgePlugin.notifyAppPaused(inPip);
+        if (inPip) {
             WebView webView = bridge != null ? bridge.getWebView() : null;
             if (webView != null) {
                 webView.onResume();

@@ -40,17 +40,91 @@ export type ActiveModalType =
 interface SimpleModalProps {
   title: string;
   onClose: () => void;
+  draggableSheet?: boolean;
   children: React.ReactNode;
 }
 
-export function SimpleModal({ title, onClose, children }: SimpleModalProps) {
+export function SimpleModal({
+  title,
+  onClose,
+  draggableSheet = false,
+  children,
+}: SimpleModalProps) {
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const dragStartYRef = useRef<number | null>(null);
+  const dragMaxOffsetRef = useRef<number>(360);
+  const dragOffsetRef = useRef(0);
+  const closeTimerRef = useRef<number | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
   }, [onClose]);
+
+  const handleDragPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggableSheet) return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const sheetHeight = sheetRef.current?.getBoundingClientRect().height ?? 360;
+    dragMaxOffsetRef.current = Math.max(120, sheetHeight);
+    dragStartYRef.current = event.clientY - dragOffsetRef.current;
+    setIsDragging(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore pointer capture unavailability
+    }
+  };
+
+  const handleDragPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggableSheet || dragStartYRef.current === null) return;
+    const rawDelta = event.clientY - dragStartYRef.current;
+    // Impede arrastar para cima da posição padrão (min = 0) e limita ao fundo do painel
+    const clamped = Math.max(0, Math.min(dragMaxOffsetRef.current, rawDelta));
+    dragOffsetRef.current = clamped;
+    setDragOffsetY(clamped);
+  };
+
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggableSheet || dragStartYRef.current === null) return;
+    dragStartYRef.current = null;
+    setIsDragging(false);
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    const currentOffset = dragOffsetRef.current;
+    const maxOffset = dragMaxOffsetRef.current;
+    const dismissThreshold = Math.min(110, maxOffset * 0.32);
+
+    if (currentOffset >= dismissThreshold) {
+      dragOffsetRef.current = maxOffset;
+      setDragOffsetY(maxOffset);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 170);
+    } else {
+      dragOffsetRef.current = 0;
+      setDragOffsetY(0);
+    }
+  };
 
   return (
     <div
@@ -60,10 +134,37 @@ export function SimpleModal({ title, onClose, children }: SimpleModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-[#11141B] border border-white/[0.1] overflow-hidden max-h-[88dvh] flex flex-col"
+        ref={sheetRef}
+        style={
+          draggableSheet
+            ? {
+                transform: `translate3d(0, ${dragOffsetY}px, 0)`,
+                transition: isDragging ? 'none' : 'transform 180ms ease-out',
+              }
+            : undefined
+        }
+        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-[#11141B] border border-white/[0.1] overflow-hidden max-h-[88dvh] flex flex-col will-change-transform"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="sm:hidden flex justify-center pt-3 pb-1">
+        <div
+          onPointerDown={draggableSheet ? handleDragPointerDown : undefined}
+          onPointerMove={draggableSheet ? handleDragPointerMove : undefined}
+          onPointerUp={draggableSheet ? finishDrag : undefined}
+          onPointerCancel={draggableSheet ? finishDrag : undefined}
+          className={`sm:hidden flex justify-center pt-3 pb-1 ${
+            draggableSheet ? 'touch-none select-none cursor-grab active:cursor-grabbing' : ''
+          }`}
+          aria-hidden={!draggableSheet}
+          role={draggableSheet ? 'slider' : undefined}
+          aria-label={draggableSheet ? 'Arrastar painel para baixo' : undefined}
+          aria-valuemin={draggableSheet ? 0 : undefined}
+          aria-valuemax={draggableSheet ? 100 : undefined}
+          aria-valuenow={
+            draggableSheet
+              ? Math.round((dragOffsetY / Math.max(1, dragMaxOffsetRef.current)) * 100)
+              : undefined
+          }
+        >
           <div className="w-10 h-1 rounded-full bg-white/20" aria-hidden="true" />
         </div>
         <div className="flex items-center px-5 py-3.5 border-b border-white/[0.07]">
@@ -221,7 +322,7 @@ export function ScreenModalBody({
             onClick={() => void handleRequestClick()}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            Pedir tela do aparelho E
+            Iniciar
           </button>
           {isPaired && !canRequestMedia && lockBlockedReason ? (
             <p className="mt-2.5 text-center text-[11px] text-[#9AA5B8] leading-relaxed">
@@ -455,7 +556,7 @@ export function MediaModalBody({
             onClick={() => void handleStartClick('recvonly')}
             className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            {isVideo ? 'Ver câmera de E' : 'Ouvir microfone de E'}
+            {isVideo ? 'Iniciar' : 'Ouvir'}
           </button>
 
           <button
@@ -465,8 +566,8 @@ export function MediaModalBody({
             className="w-full min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-[#E2E6EF] text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {isVideo
-              ? 'Chamada de vídeo (duas vias)'
-              : 'Conversar por voz (duas vias)'}
+              ? 'Chamada de vídeo'
+              : 'Ligação'}
           </button>
 
           {isPaired && !canRequestMedia && lockBlockedReason ? (
@@ -556,7 +657,7 @@ export function MessageModalBody({
           setText(event.target.value);
           if (sendError) setSendError(null);
         }}
-        placeholder="Digite a mensagem para aparecer no meio da tela…"
+        placeholder="Digite aqui…"
         disabled={!isPaired || sending}
         className="w-full min-h-[132px] rounded-xl bg-[#0D1017] border border-white/[0.12] px-3.5 py-3 text-sm text-[#F2F4F8] placeholder:text-[#667188] focus:border-[#5C94FF] focus:outline-none resize-none disabled:opacity-50"
       />
@@ -673,8 +774,8 @@ export function NotificationsModalBody({
           </p>
           <p className="text-xs text-[#8D98AD] leading-relaxed">
             {isPaired
-              ? 'As notificações aparecerão aqui quando o app E encaminhar notificações autorizadas no Android.'
-              : 'Conecte o aplicativo E com o código de pareamento para receber as notificações autorizadas.'}
+              ? 'As notificações aparecerão aqui quando o outro aparelho encaminhar notificações autorizadas no Android.'
+              : 'Conecte o outro aparelho com o código de pareamento para receber as notificações autorizadas.'}
           </p>
         </div>
       </div>

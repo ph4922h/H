@@ -79,15 +79,15 @@ export async function showIncomingDeviceNotification(
   item: DeviceNotificationDoc,
 ): Promise<void> {
   const title = item.appName
-    ? `Nova notificação em E · ${item.appName}`
-    : 'Nova notificação em E';
+    ? `Nova notificação · ${item.appName}`
+    : 'Nova notificação';
   const bodyParts = [item.title, item.body]
     .map((part) => part?.trim())
     .filter(Boolean);
   const body =
     bodyParts.length > 0
       ? bodyParts.join(' — ')
-      : 'O aparelho E recebeu uma notificação.';
+      : 'O outro aparelho recebeu uma notificação.';
 
   if (isNativeAndroid()) {
     await showNativeLocalNotification({

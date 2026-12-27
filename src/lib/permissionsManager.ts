@@ -61,8 +61,8 @@ export function buildPermissionGuidanceCopy(
       permission,
       title: 'Permitir notificações em H',
       description: permanentlyDenied
-        ? 'As notificações deste aplicativo estão bloqueadas no Android. Abra as Configurações do app para ativar os avisos recebidos do aparelho E.'
-        : 'Permita notificações para receber alertas neste aparelho sempre que o celular E encaminhar uma nova notificação.',
+        ? 'As notificações deste aplicativo estão bloqueadas no Android. Abra as Configurações do app para ativar os avisos recebidos do outro aparelho.'
+        : 'Permita notificações para receber alertas neste aparelho sempre que o outro aparelho encaminhar uma nova notificação.',
       settingsTarget: 'notifications',
       permanentlyDenied,
     };
@@ -74,7 +74,7 @@ export function buildPermissionGuidanceCopy(
       title: 'Permitir microfone em H',
       description: permanentlyDenied
         ? 'A permissão de microfone foi negada permanentemente no Android. Abra as Configurações do aplicativo para permitir chamadas de duas vias.'
-        : 'O modo de duas vias precisa do microfone local para enviar sua voz ao aparelho E.',
+        : 'O modo de duas vias precisa do microfone local para enviar sua voz ao outro aparelho.',
       settingsTarget: 'app',
       permanentlyDenied,
     };
@@ -85,7 +85,7 @@ export function buildPermissionGuidanceCopy(
     title: 'Permitir câmera em H',
     description: permanentlyDenied
       ? 'A permissão de câmera foi negada permanentemente no Android. Abra as Configurações do aplicativo para iniciar chamada de vídeo em duas vias.'
-      : 'A chamada de vídeo em duas vias precisa da câmera local para transmitir sua imagem ao aparelho E.',
+      : 'A chamada de vídeo em duas vias precisa da câmera local para transmitir sua imagem ao outro aparelho.',
     settingsTarget: 'app',
     permanentlyDenied,
   };

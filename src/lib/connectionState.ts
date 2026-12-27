@@ -64,8 +64,8 @@ export function derivePeerPresence(params: {
   if (!isPaired) {
     return {
       status: 'nao_pareado',
-      label: 'Aguardando o app E',
-      detail: 'Informe o código acima no aparelho E para vincular.',
+      label: 'Aguardando conexão',
+      detail: 'Informe o código acima no outro aparelho para vincular.',
       lastSignalAgeMs: null,
     };
   }
@@ -74,9 +74,9 @@ export function derivePeerPresence(params: {
   if (lastTelemetryMs === null) {
     return {
       status: 'aguardando_app_e',
-      label: 'Vínculo salvo · sem telemetria de E',
+      label: 'Vínculo salvo · sem telemetria',
       detail:
-        'A conta E entrou na sala, mas ainda não enviou bateria, localização ou sinal ativo.',
+        'O outro aparelho entrou na sala, mas ainda não enviou bateria, localização ou sinal ativo.',
       lastSignalAgeMs: null,
     };
   }
@@ -87,8 +87,8 @@ export function derivePeerPresence(params: {
   if (ageMs <= RECENT_TELEMETRY_WINDOW_MS) {
     return {
       status: 'sinal_recente',
-      label: `Sinal de E ${relative}`,
-      detail: 'O aparelho E enviou telemetria recentemente pelo Firestore.',
+      label: `Sinal ${relative}`,
+      detail: 'O outro aparelho enviou telemetria recentemente.',
       lastSignalAgeMs: ageMs,
     };
   }
@@ -96,7 +96,7 @@ export function derivePeerPresence(params: {
   return {
     status: 'sem_sinal_recente',
     label: `Último sinal ${relative}`,
-    detail: 'O aparelho E pode estar offline, com tela fechada ou sem envio ativo.',
+    detail: 'O outro aparelho pode estar offline, com tela fechada ou sem envio ativo.',
     lastSignalAgeMs: ageMs,
   };
 }
@@ -145,8 +145,8 @@ export function evaluateLocationStatus(params: {
   if (!isPaired) {
     return {
       kind: 'unpaired',
-      label: 'Aparelho E não conectado',
-      detail: 'Conecte o aplicativo E com o código de pareamento para visualizar a localização.',
+      label: 'Aparelho não conectado',
+      detail: 'Conecte o outro aparelho com o código de pareamento para visualizar a localização.',
       lat: null,
       lng: null,
       accuracyMeters: null,
@@ -159,7 +159,7 @@ export function evaluateLocationStatus(params: {
     return {
       kind: 'sharing_disabled',
       label: 'Compartilhamento desativado',
-      detail: 'A localização só aparece quando o aparelho E autoriza e ativa o envio no Android.',
+      detail: 'A localização só aparece quando o outro aparelho autoriza e ativa o envio no Android.',
       lat: null,
       lng: null,
       accuracyMeters: null,
@@ -182,7 +182,7 @@ export function evaluateLocationStatus(params: {
     return {
       kind: 'unavailable',
       label: 'Localização indisponível no momento',
-      detail: 'O compartilhamento está ativo, mas o aparelho E ainda não enviou coordenadas GPS válidas.',
+      detail: 'O compartilhamento está ativo, mas o outro aparelho ainda não enviou coordenadas GPS válidas.',
       lat: null,
       lng: null,
       accuracyMeters: null,
@@ -205,7 +205,7 @@ export function evaluateLocationStatus(params: {
     return {
       kind: 'stale',
       label: 'Localização sem horário confirmado',
-      detail: 'Coordenadas recebidas sem confirmação recente de horário do GPS em E.',
+      detail: 'Coordenadas recebidas sem confirmação recente de horário do GPS.',
       lat: telemetry.lat,
       lng: telemetry.lng,
       accuracyMeters: accuracy,
@@ -221,7 +221,7 @@ export function evaluateLocationStatus(params: {
     return {
       kind: 'current',
       label: `Atualizada ${relative}`,
-      detail: 'Localização recente enviada pelo aparelho E.',
+      detail: 'Localização recente enviada pelo outro aparelho.',
       lat: telemetry.lat,
       lng: telemetry.lng,
       accuracyMeters: accuracy,
@@ -233,7 +233,7 @@ export function evaluateLocationStatus(params: {
   return {
     kind: 'stale',
     label: `Localização desatualizada (${relative})`,
-    detail: 'O último ponto GPS de E tem mais de 5 minutos e pode não refletir a posição atual.',
+    detail: 'O último ponto GPS tem mais de 5 minutos e pode não refletir a posição atual.',
     lat: telemetry.lat,
     lng: telemetry.lng,
     accuracyMeters: accuracy,
@@ -280,6 +280,7 @@ export function hasNewerLocationReading(
 
 export const LOCK_STATE_FRESH_WINDOW_MS = 2 * 60 * 1000;
 export const LOCK_STATE_MAX_FUTURE_SKEW_MS = 30 * 1000;
+export const FOREGROUND_LOCK_CHECK_INTERVAL_MS = 1_000;
 
 export type DeviceLockStatusKind =
   | 'unpaired'
@@ -334,8 +335,8 @@ export function evaluateDeviceLockStatus(params: {
   if (!isPaired) {
     return {
       kind: 'unpaired',
-      label: 'Aparelho E não conectado',
-      detail: 'Conecte o aplicativo E para verificar se está desbloqueado.',
+      label: 'Aparelho não conectado',
+      detail: 'Conecte o outro aparelho para verificar se está desbloqueado.',
       canRequestMedia: false,
       ageMs: null,
       source: null,
@@ -399,8 +400,8 @@ export function evaluateDeviceLockStatus(params: {
   ) {
     return {
       kind: 'unknown',
-      label: 'Estado de bloqueio de E desconhecido',
-      detail: 'Aguardando confirmação recente de tela ligada e desbloqueio enviada pelo app E.',
+      label: 'Estado de bloqueio desconhecido',
+      detail: 'Aguardando confirmação recente de tela ligada e desbloqueio do outro aparelho.',
       canRequestMedia: false,
       ageMs: null,
       source: null,
@@ -412,8 +413,8 @@ export function evaluateDeviceLockStatus(params: {
   if (ageMs > LOCK_STATE_FRESH_WINDOW_MS) {
     return {
       kind: 'stale',
-      label: 'Estado de bloqueio de E desatualizado',
-      detail: `Última confirmação recebida ${formatRelativeAgePtBr(ageMs)}. Aguardando nova leitura de E.`,
+      label: 'Estado de bloqueio desatualizado',
+      detail: `Última confirmação recebida ${formatRelativeAgePtBr(ageMs)}. Aguardando nova leitura.`,
       canRequestMedia: false,
       ageMs,
       source: candidateSource,
@@ -426,8 +427,8 @@ export function evaluateDeviceLockStatus(params: {
   if (candidateLocked || !candidateScreenOn) {
     return {
       kind: 'locked',
-      label: 'Aparelho E bloqueado',
-      detail: 'Solicitações de tela, câmera e áudio ficam bloqueadas enquanto E estiver bloqueado ou com a tela apagada.',
+      label: 'Aparelho bloqueado',
+      detail: '',
       canRequestMedia: false,
       ageMs,
       source: candidateSource,
@@ -437,8 +438,8 @@ export function evaluateDeviceLockStatus(params: {
 
   return {
     kind: 'unlocked',
-    label: 'Aparelho E desbloqueado',
-    detail: 'Tela ligada e desbloqueio confirmados recentemente por E.',
+    label: 'Aparelho desbloqueado',
+    detail: 'Tela ligada e desbloqueio confirmados recentemente.',
     canRequestMedia: true,
     ageMs,
     source: candidateSource,

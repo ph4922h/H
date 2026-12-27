@@ -5,8 +5,9 @@ export const MAX_SDP_LENGTH = 16000;
 export const MAX_CANDIDATE_LENGTH = 2048;
 export const MAX_SDP_MID_LENGTH = 64;
 export const MEDIA_REQUEST_TIMEOUT_MS = 45_000;
-export const SCREEN_RECONNECT_WINDOW_MS = 60_000;
-export const SCREEN_RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 8000, 10000] as const;
+export const SCREEN_RECONNECT_WINDOW_MS = 3_000;
+export const CAMERA_RECONNECT_WINDOW_MS = 60_000;
+export const SCREEN_RECONNECT_BACKOFF_MS = [200, 1400] as const;
 
 export type ScreenRecoveryState = 'idle' | 'reconnecting' | 'timed_out';
 
@@ -344,15 +345,15 @@ export function resolveOutgoingMessageStatusLabel(
 ): { label: string; tone: 'pending' | 'confirmed' | 'rejected' | 'neutral' } {
   switch (status) {
     case 'ringing':
-      return { label: 'Aguardando confirmação (OK) em E', tone: 'pending' };
+      return { label: 'Aguardando confirmação (OK)', tone: 'pending' };
     case 'ended':
       return { label: 'Confirmada / encerrada', tone: 'confirmed' };
     case 'accepted':
-      return { label: 'Exibida no aparelho E', tone: 'confirmed' };
+      return { label: 'Exibida no outro aparelho', tone: 'confirmed' };
     case 'rejected':
-      return { label: 'Recusada pelo aparelho E', tone: 'rejected' };
+      return { label: 'Recusada pelo outro aparelho', tone: 'rejected' };
     default:
-      return { label: 'Enviada ao Firestore', tone: 'neutral' };
+      return { label: 'Enviada', tone: 'neutral' };
   }
 }
 
@@ -367,7 +368,7 @@ export function resolveIncomingMessageSenderLabel(params: {
   if (hostUid && fromUid === hostUid) {
     return `Mensagem de ${hostName?.trim() || 'H'}`;
   }
-  return `Mensagem de ${guestName?.trim() || 'E'}`;
+  return `Mensagem de ${guestName?.trim() || 'Outro aparelho'}`;
 }
 
 export function getScreenReconnectDelayMs(attempt: number): number {
@@ -418,29 +419,29 @@ export function describeDeviceControlError(code: string): string {
     case 'front_camera_active':
       return 'Lanterna indisponível na câmera frontal. Inverta para a câmera traseira.';
     case 'video_inactive':
-      return 'A câmera do aparelho E não está ativa para este controle.';
+      return 'A câmera do outro aparelho não está ativa para este controle.';
     case 'single_camera':
-      return 'O aparelho E possui apenas uma câmera disponível.';
+      return 'O outro aparelho possui apenas uma câmera disponível.';
     case 'switch_failed':
-      return 'Não foi possível alternar a câmera no aparelho E.';
+      return 'Não foi possível alternar a câmera no outro aparelho.';
     case 'camera_in_use':
     case 'camera_busy':
-      return 'Câmera ocupada ou bloqueada por outro aplicativo no aparelho E.';
+      return 'Câmera ocupada ou bloqueada por outro aplicativo no outro aparelho.';
     case 'os_blocked':
     case 'torch_disabled_by_os':
     case 'torch_policy_blocked':
-      return 'O sistema Android do aparelho E bloqueou temporariamente o uso do flash.';
+      return 'O sistema Android do outro aparelho bloqueou temporariamente o uso do flash.';
     case 'no_flash':
     case 'flash_unavailable':
     case 'torch_unavailable':
-      return 'Flash indisponível na câmera selecionada ou bloqueado pelo sistema do aparelho E.';
+      return 'Flash indisponível na câmera selecionada ou bloqueado pelo sistema do outro aparelho.';
     case 'channel_closed':
     case 'disconnected':
-      return 'Canal de controle desconectado do aparelho E.';
+      return 'Canal de controle desconectado do outro aparelho.';
     case 'timeout':
     case 'ack_timeout':
-      return 'O aparelho E não confirmou o comando da lanterna a tempo.';
+      return 'O outro aparelho não confirmou o comando da lanterna a tempo.';
     default:
-      return 'Não foi possível acionar o controle no aparelho E.';
+      return 'Não foi possível acionar o controle no outro aparelho.';
   }
 }

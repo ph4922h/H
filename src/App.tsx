@@ -7,13 +7,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
-  Battery,
-  BatteryCharging,
   Bell,
   Camera,
   Check,
   Copy,
-  Lock,
   LogIn,
   LogOut,
   MapPin,
@@ -21,9 +18,9 @@ import {
   Mic,
   Monitor,
   Settings,
-  Smartphone,
   Unlink,
   Wifi,
+  Zap,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullscreenScreenViewer } from './components/FullscreenScreenViewer';
@@ -39,6 +36,7 @@ import {
 } from './components/SimpleActionModals';
 import { useHeRtcSession } from './hooks/useHeRtcSession';
 import {
+  FOREGROUND_LOCK_CHECK_INTERVAL_MS,
   canRequestRemoteMediaFromE,
   derivePeerPresence,
   evaluateDeviceLockStatus,
@@ -52,6 +50,7 @@ import {
   testFirestoreConnection,
 } from './lib/firebase';
 import {
+  addNativePauseListener,
   addNativePipListener,
   addNativeResumeListener,
   enterNativePictureInPicture,
@@ -112,6 +111,9 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isAppForeground, setIsAppForeground] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
 
   // Picture-in-Picture nativo oficial (somente durante transmissão de tela)
   const [pipSupported, setPipSupported] = useState(false);
@@ -132,10 +134,16 @@ export default function App() {
     };
   }, []);
 
+  // Verificação a cada 1 segundo do estado de bloqueio / "?" apenas em primeiro plano
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    if (!isAppForeground) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(
+      () => setNowMs(Date.now()),
+      FOREGROUND_LOCK_CHECK_INTERVAL_MS,
+    );
     return () => window.clearInterval(timer);
-  }, []);
+  }, [isAppForeground]);
 
   const notificationsOpen = activeModal === 'notifications';
   const locationOpen = activeModal === 'location';
@@ -175,6 +183,15 @@ export default function App() {
   const screenVideoAspectRef = useRef<{ width: number; height: number }>({ width: 9, height: 16 });
   const cameraVideoAspectRef = useRef<{ width: number; height: number }>({ width: 9, height: 16 });
   const prevIsInPipRef = useRef(false);
+  const isInPipRef = useRef(false);
+  isInPipRef.current = isInPip;
+  const screenLifecycleCallbacksRef = useRef<{
+    onAppLeft: () => void;
+    onAppReturned: () => void;
+  }>({
+    onAppLeft: () => {},
+    onAppReturned: () => {},
+  });
   const [liveLockState, setLiveLockState] = useState<LiveDeviceLockReading | null>(null);
   const telemetryRef = useRef<TelemetryDoc | null>(null);
   telemetryRef.current = telemetry;
@@ -227,6 +244,48 @@ export default function App() {
 
     let pipHandle: { remove: () => Promise<void> } | null = null;
     let resumeHandle: { remove: () => Promise<void> } | null = null;
+    let pauseHandle: { remove: () => Promise<void> } | null = null;
+
+    const handleVisibilityChange = () => {
+      if (!active) return;
+      const visible = document.visibilityState !== 'hidden';
+      setIsAppForeground(visible);
+      if (!visible) {
+        if (!isInPipRef.current) {
+          if (isNativeAndroid()) {
+            void getNativePipState().then((pipState) => {
+              if (active && !pipState.isInPictureInPicture) {
+                screenLifecycleCallbacksRef.current.onAppLeft();
+              }
+            });
+          } else {
+            screenLifecycleCallbacksRef.current.onAppLeft();
+          }
+        }
+      } else {
+        setNowMs(Date.now());
+        screenLifecycleCallbacksRef.current.onAppReturned();
+      }
+    };
+
+    const handlePageHide = () => {
+      if (!active) return;
+      setIsAppForeground(false);
+      if (!isInPipRef.current && !isNativeAndroid()) {
+        screenLifecycleCallbacksRef.current.onAppLeft();
+      }
+    };
+
+    const handlePageShow = () => {
+      if (!active) return;
+      setIsAppForeground(true);
+      setNowMs(Date.now());
+      screenLifecycleCallbacksRef.current.onAppReturned();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
 
     const handleDomPipEvent = (event: Event) => {
       const detail = (event as CustomEvent<{ isInPictureInPicture?: boolean }>).detail;
@@ -242,8 +301,21 @@ export default function App() {
       pipHandle = handle;
     });
 
+    void addNativePauseListener((pausedInPip) => {
+      if (!active) return;
+      setIsAppForeground(pausedInPip);
+      if (!pausedInPip) {
+        screenLifecycleCallbacksRef.current.onAppLeft();
+      }
+    }).then((handle) => {
+      pauseHandle = handle;
+    });
+
     void addNativeResumeListener((states) => {
       if (!active) return;
+      setIsAppForeground(true);
+      setNowMs(Date.now());
+      screenLifecycleCallbacksRef.current.onAppReturned();
       const mapped: LocalNotificationPermission =
         states.notifications === 'granted'
           ? 'granted'
@@ -269,9 +341,13 @@ export default function App() {
 
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('he:pip', handleDomPipEvent);
       void pipHandle?.remove();
       void resumeHandle?.remove();
+      void pauseHandle?.remove();
     };
   }, []);
 
@@ -411,14 +487,15 @@ export default function App() {
   );
   const canRequestRemoteMedia = canRequestRemoteMediaFromE(lockStatus);
 
-  // Reavalia imediatamente no limite exato da janela de 2 min (sem esperar o tick de 30s)
+  // Reavalia imediatamente no limite exato da janela de 2 min quando em primeiro plano
   useEffect(() => {
+    if (!isAppForeground) return;
     const expiresAtMs = lockStatus.expiresAtMs;
     if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) return;
     const delayMs = Math.max(50, expiresAtMs - Date.now() + 25);
     const timer = window.setTimeout(() => setNowMs(Date.now()), delayMs);
     return () => window.clearTimeout(timer);
-  }, [lockStatus.expiresAtMs]);
+  }, [isAppForeground, lockStatus.expiresAtMs]);
 
   const handleLiveLockState = useCallback((reading: LiveDeviceLockReading | null) => {
     setLiveLockState(reading);
@@ -450,6 +527,31 @@ export default function App() {
       setActiveModal((prev) => (prev === 'screen' ? null : prev));
     }, []),
   });
+
+  screenLifecycleCallbacksRef.current.onAppLeft = rtc.handleAppLeftDuringScreenShare;
+  screenLifecycleCallbacksRef.current.onAppReturned =
+    rtc.handleAppReturnedDuringScreenShare;
+
+  const {
+    screenViewOpen: rtcScreenViewOpen,
+    screenRecoveryState: rtcScreenRecoveryState,
+    handleRemoteLockedDuringScreenShare,
+  } = rtc;
+
+  useEffect(() => {
+    if (
+      rtcScreenViewOpen &&
+      rtcScreenRecoveryState === 'idle' &&
+      lockStatus.kind === 'locked'
+    ) {
+      handleRemoteLockedDuringScreenShare();
+    }
+  }, [
+    handleRemoteLockedDuringScreenShare,
+    lockStatus.kind,
+    rtcScreenRecoveryState,
+    rtcScreenViewOpen,
+  ]);
 
   const isCameraViewOpen = Boolean(
     rtc.cameraViewOpen ||
@@ -569,7 +671,7 @@ export default function App() {
         if (hasNewerLocationReading(previous, latest)) {
           showLocationFeedback('Localização atualizada.');
         } else {
-          showLocationFeedback('Não foi possível obter nova leitura do E agora.');
+          showLocationFeedback('Não foi possível obter nova leitura agora.');
         }
       } else {
         showLocationFeedback('Nenhuma localização disponível no momento.');
@@ -602,7 +704,7 @@ export default function App() {
       setPairingError(
         formatSafeFirebaseError(
           err,
-          'Erro ao sincronizar telemetria do aparelho E.',
+          'Erro ao sincronizar telemetria do aparelho conectado.',
         ),
       );
     });
@@ -649,7 +751,7 @@ export default function App() {
       (err) => {
         const msg = formatSafeFirebaseError(
           err,
-          'Erro ao acompanhar notificações de E.',
+          'Erro ao acompanhar notificações.',
         );
         setNotificationsLoading(false);
         setNotificationsError(msg);
@@ -803,7 +905,7 @@ export default function App() {
   // Mensagem direta na tela
   const handleSendMessage = async (text: string) => {
     if (!roomCode || !user || !peerUid) {
-      throw new Error('Pareie o aparelho E antes de enviar mensagens.');
+      throw new Error('Pareie o outro aparelho antes de enviar mensagens.');
     }
     try {
       await writeSignal(roomCode, 'message', {
@@ -932,12 +1034,12 @@ export default function App() {
                 aria-pressed={notificationsOpen}
                 aria-label={
                   notificationsOpen
-                    ? 'Fechar notificações do dispositivo E'
+                    ? 'Fechar notificações do dispositivo conectado'
                     : notifications.length > 0
-                      ? `Ver ${notifications.length} notificações do dispositivo E`
-                      : 'Ver notificações do dispositivo E'
+                      ? `Ver ${notifications.length} notificações do dispositivo conectado`
+                      : 'Ver notificações do dispositivo conectado'
                 }
-                title="Notificações de E"
+                title="Notificações"
                 className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
                   notificationsOpen
                     ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
@@ -963,8 +1065,8 @@ export default function App() {
                   )
                 }
                 aria-pressed={locationOpen}
-                aria-label="Ver localização do dispositivo E"
-                title="Localização de E"
+                aria-label="Ver localização do dispositivo conectado"
+                title="Localização"
                 className={`min-h-[44px] min-w-[44px] rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   locationOpen
                     ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
@@ -982,33 +1084,70 @@ export default function App() {
               aria-label="Estado, bateria e Wi-Fi do dispositivo conectado"
               className="flex items-center justify-end gap-2.5 text-xs text-[#C5CDDC] min-w-0 flex-1 overflow-hidden"
             >
-              <span
-                className="relative inline-flex items-center justify-center w-4 h-4 shrink-0"
-                role="img"
-                aria-label={lockStatus.label}
-                title={lockStatus.label}
-              >
-                <Smartphone
-                  className={`w-4 h-4 shrink-0 ${
-                    lockStatus.kind === 'locked' || lockStatus.kind === 'unlocked'
-                      ? 'text-[var(--color-accent)]'
-                      : 'text-[#7C879C]'
-                  }`}
-                  aria-hidden="true"
-                />
-                {lockStatus.kind === 'locked' ? (
-                  <Lock
-                    className="w-2 h-2 text-[var(--color-accent)] absolute pointer-events-none"
-                    strokeWidth={2.5}
+              <span className="inline-flex items-center gap-0.5 shrink-0">
+                <span
+                  className="inline-flex items-center justify-center w-4 h-4 shrink-0"
+                  role="img"
+                  aria-label={lockStatus.label}
+                  title={lockStatus.label}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className={`w-4 h-4 shrink-0 ${
+                      lockStatus.kind === 'locked' || lockStatus.kind === 'unlocked'
+                        ? 'text-[var(--color-accent)]'
+                        : 'text-[#7C879C]'
+                    }`}
+                    fill="none"
                     aria-hidden="true"
-                  />
-                ) : lockStatus.kind !== 'unlocked' ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute text-[8px] font-bold leading-none text-[#7C879C] pointer-events-none"
                   >
-                    ?
-                  </span>
+                    <rect
+                      x="5"
+                      y="2"
+                      width="14"
+                      height="20"
+                      rx="2.5"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    />
+                    {lockStatus.kind === 'unlocked' ? (
+                      <circle cx="12" cy="16.5" r="1.35" fill="currentColor" />
+                    ) : lockStatus.kind === 'locked' ? (
+                      <>
+                        <path
+                          d="M10 11.2V9.5a2 2 0 0 1 4 0v1.7"
+                          stroke="currentColor"
+                          strokeWidth="1.65"
+                          strokeLinecap="round"
+                        />
+                        <rect
+                          x="8.8"
+                          y="11.2"
+                          width="6.4"
+                          height="4.8"
+                          rx="1"
+                          stroke="currentColor"
+                          strokeWidth="1.65"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <path
+                          d="M9.75 9.2a2.25 2.25 0 0 1 4.45.45c0 1.35-2.2 1.85-2.2 3.25"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                        />
+                        <circle cx="12" cy="16.5" r="1.35" fill="currentColor" />
+                      </>
+                    )}
+                  </svg>
+                </span>
+                {batteryCharging ? (
+                  <Zap
+                    className="w-3 h-3 text-[var(--color-accent)] fill-current shrink-0"
+                    aria-label="Carregando"
+                  />
                 ) : null}
               </span>
 
@@ -1017,7 +1156,7 @@ export default function App() {
                 title={
                   wifiName
                     ? `Wi-Fi conectado: ${wifiName}`
-                    : 'Nome do Wi-Fi aguardando aparelho E (Android nativo)'
+                    : 'Nome do Wi-Fi aguardando aparelho conectado'
                 }
               >
                 <Wifi
@@ -1030,25 +1169,55 @@ export default function App() {
               </span>
 
               <span
-                className="inline-flex items-center gap-1 font-mono tabular-nums whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center shrink-0"
+                role="img"
+                aria-label={
+                  batteryPercent !== null
+                    ? `Bateria do aparelho conectado: ${batteryPercent}%${batteryCharging ? ' (carregando)' : ''}`
+                    : 'Bateria aguardando leitura do outro aparelho'
+                }
                 title={
                   batteryPercent !== null
-                    ? `Bateria do aparelho conectado: ${batteryPercent}%`
+                    ? `Bateria do aparelho conectado: ${batteryPercent}%${batteryCharging ? ' (carregando)' : ''}`
                     : 'Bateria aguardando leitura do outro aparelho'
                 }
               >
-                {batteryCharging ? (
-                  <BatteryCharging
-                    className="w-4 h-4 text-[var(--color-accent)]"
-                    aria-hidden="true"
+                <svg
+                  viewBox="0 0 28 16"
+                  className="w-7 h-4 text-[var(--color-accent)] shrink-0"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="1.25"
+                    y="2.25"
+                    width="22.5"
+                    height="11.5"
+                    rx="2.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
                   />
-                ) : (
-                  <Battery
-                    className="w-4 h-4 text-[var(--color-accent)]"
-                    aria-hidden="true"
+                  <rect
+                    x="24.5"
+                    y="5.75"
+                    width="2"
+                    height="4.5"
+                    rx="0.8"
+                    fill="currentColor"
                   />
-                )}
-                <span>{batteryPercent !== null ? `${batteryPercent}%` : '--%'}</span>
+                  <text
+                    x="12.5"
+                    y="8.4"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#F2F4F8"
+                    fontSize={batteryPercent === 100 ? '7.4' : '8.5'}
+                    fontWeight="700"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                  >
+                    {batteryPercent !== null ? String(batteryPercent) : '--'}
+                  </text>
+                </svg>
               </span>
             </div>
           </header>
@@ -1081,7 +1250,7 @@ export default function App() {
           {/* Painel de notificações ocupando toda a área abaixo do cabeçalho */}
           {notificationsOpen ? (
             <section
-              aria-label="Notificações de E"
+              aria-label="Notificações"
               className="flex-1 flex flex-col min-h-0 rounded-2xl bg-[#11141B] border border-white/[0.08] overflow-hidden"
             >
               <div className="px-3 py-2 border-b border-white/[0.07] shrink-0 flex items-center">
@@ -1271,8 +1440,8 @@ export default function App() {
                           />
                           <p className="text-xs text-white truncate">
                             {role === 'E'
-                              ? 'Conectado como E'
-                              : `Vinculado a ${room?.guestName?.trim() || 'E'}`}
+                              ? 'Conectado'
+                              : `Vinculado a ${room?.guestName?.trim() || 'outro aparelho'}`}
                           </p>
                         </div>
                       ) : null}
@@ -1404,7 +1573,7 @@ export default function App() {
       {/* Tela dedicada de localização (GPS do aparelho E) */}
       {locationOpen ? (
         <LocationScreen
-          peerLabel={room?.guestName?.trim() || 'Aparelho E'}
+          peerLabel={room?.guestName?.trim() || 'Outro aparelho'}
           location={locationStatus}
           onBack={() => setActiveModal(null)}
           onRefreshLocation={isPaired ? () => void handleRefreshLocation() : undefined}
@@ -1539,6 +1708,7 @@ export default function App() {
       {activeModal === 'message' ? (
         <SimpleModal
           title="Enviar mensagem"
+          draggableSheet
           onClose={() => setActiveModal(null)}
         >
           <MessageModalBody

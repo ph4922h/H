@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  FOREGROUND_LOCK_CHECK_INTERVAL_MS,
   LOCK_STATE_FRESH_WINDOW_MS,
   LOCATION_FRESH_WINDOW_MS,
   canRequestRemoteMediaFromE,
@@ -338,10 +339,11 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
     assert.doesNotMatch(genericNoFlash, /15%|bateria/i);
   });
 
-  it('computes screen reconnect backoff, 60s expiry, and real decoded frame checks', () => {
-    assert.equal(getScreenReconnectDelayMs(0), 1500);
-    assert.equal(getScreenReconnectDelayMs(2), 5000);
-    assert.equal(getScreenReconnectDelayMs(99), 10000);
+  it('computes screen reconnect backoff, 3s expiry, and real decoded frame checks', () => {
+    assert.equal(SCREEN_RECONNECT_WINDOW_MS, 3_000);
+    assert.equal(getScreenReconnectDelayMs(0), 200);
+    assert.equal(getScreenReconnectDelayMs(1), 1400);
+    assert.equal(getScreenReconnectDelayMs(99), 1400);
 
     assert.equal(isScreenRecoveryExpired(null, 100_000), false);
     assert.equal(isScreenRecoveryExpired(1_000, 1_000 + SCREEN_RECONNECT_WINDOW_MS - 1), false);
@@ -374,10 +376,14 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
     );
   });
 
-  it('resolves outgoing message status and dynamic incoming sender label', () => {
-    assert.equal(resolveOutgoingMessageStatusLabel('ringing').tone, 'pending');
+  it('resolves outgoing message status and dynamic incoming sender label without E references', () => {
+    const ringing = resolveOutgoingMessageStatusLabel('ringing');
+    assert.equal(ringing.tone, 'pending');
+    assert.doesNotMatch(ringing.label, /\bE\b/);
     assert.equal(resolveOutgoingMessageStatusLabel('ended').tone, 'confirmed');
-    assert.equal(resolveOutgoingMessageStatusLabel('rejected').tone, 'rejected');
+    const rejected = resolveOutgoingMessageStatusLabel('rejected');
+    assert.equal(rejected.tone, 'rejected');
+    assert.doesNotMatch(rejected.label, /\bE\b/);
     assert.equal(
       resolveIncomingMessageSenderLabel({
         fromUid: 'e-uid',
@@ -386,6 +392,15 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
         hostName: 'Celular H',
       }),
       'Mensagem de Emily',
+    );
+    assert.equal(
+      resolveIncomingMessageSenderLabel({
+        fromUid: 'e-uid',
+        hostUid: 'h-uid',
+        guestName: null,
+        hostName: 'Celular H',
+      }),
+      'Mensagem de Outro aparelho',
     );
     assert.equal(
       resolveIncomingMessageSenderLabel({
@@ -582,6 +597,8 @@ describe('device_lock_state parsing and E lock gating', () => {
     assert.equal(stale.kind, 'stale');
     assert.equal(canRequestRemoteMediaFromE(stale), false);
 
+    assert.equal(FOREGROUND_LOCK_CHECK_INTERVAL_MS, 1_000);
+
     const lockedKeyguard = evaluateDeviceLockStatus({
       isPaired: true,
       telemetry: {
@@ -593,6 +610,8 @@ describe('device_lock_state parsing and E lock gating', () => {
     });
     assert.equal(lockedKeyguard.kind, 'locked');
     assert.equal(canRequestRemoteMediaFromE(lockedKeyguard), false);
+    assert.equal(lockedKeyguard.detail, '');
+    assert.doesNotMatch(lockedKeyguard.label, /\bE\b/);
 
     const screenOff = evaluateDeviceLockStatus({
       isPaired: true,
