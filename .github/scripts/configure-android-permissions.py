@@ -29,6 +29,37 @@ OPTIONAL_FEATURES = [
 ]
 
 
+REQUIRED_ACTIVITY_CONFIG_CHANGES = (
+    "orientation|keyboardHidden|keyboard|screenSize|locale|"
+    "smallestScreenSize|screenLayout|uiMode|navigation|density"
+)
+
+
+def configure_main_activity_pip(root: ET.Element, name_attr: str) -> list[str]:
+    changes: list[str] = []
+    app_el = root.find("application")
+    if app_el is None:
+        return changes
+
+    supports_pip_attr = f"{{{ANDROID_NS}}}supportsPictureInPicture"
+    resizeable_attr = f"{{{ANDROID_NS}}}resizeableActivity"
+    config_changes_attr = f"{{{ANDROID_NS}}}configChanges"
+
+    for activity in app_el.findall("activity"):
+        act_name = activity.attrib.get(name_attr, "")
+        if act_name == ".MainActivity" or act_name.endswith(".MainActivity"):
+            if activity.attrib.get(supports_pip_attr) != "true":
+                activity.attrib[supports_pip_attr] = "true"
+                changes.append("supportsPictureInPicture=true")
+            if activity.attrib.get(resizeable_attr) != "true":
+                activity.attrib[resizeable_attr] = "true"
+                changes.append("resizeableActivity=true")
+            if activity.attrib.get(config_changes_attr) != REQUIRED_ACTIVITY_CONFIG_CHANGES:
+                activity.attrib[config_changes_attr] = REQUIRED_ACTIVITY_CONFIG_CHANGES
+                changes.append("configChanges")
+    return changes
+
+
 def main() -> int:
     if not MANIFEST_PATH.exists():
         print(f"::error::{MANIFEST_PATH} not found.", file=sys.stderr)
@@ -74,6 +105,8 @@ def main() -> int:
             existing_features.add(feat)
             added_features.append(feat)
 
+    pip_changes = configure_main_activity_pip(root, name_attr)
+
     ET.indent(tree, space="    ")
     tree.write(MANIFEST_PATH, encoding="utf-8", xml_declaration=True)
 
@@ -91,9 +124,14 @@ def main() -> int:
         )
         return 1
 
+    if "android.permission.SYSTEM_ALERT_WINDOW" in verified_perms:
+        print("::error::Forbidden SYSTEM_ALERT_WINDOW permission found.", file=sys.stderr)
+        return 1
+
     print(
         f"AndroidManifest.xml verified. Added permissions: {added_perms or 'none'}. "
-        f"Added optional features: {added_features or 'none'}."
+        f"Added optional features: {added_features or 'none'}. "
+        f"MainActivity updates: {pip_changes or 'none'}."
     )
     return 0
 

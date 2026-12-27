@@ -1,22 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Flashlight,
   FlashlightOff,
+  MessageSquare,
+  PictureInPicture2,
+  RotateCw,
+  Send,
   SwitchCamera,
   Volume2,
   VolumeX,
+  X,
+  XCircle,
 } from 'lucide-react';
-import { describeRtcPhaseLabel, type PeerConnPhase } from '../lib/rtcHelpers';
+import {
+  MAX_MESSAGE_LENGTH,
+  describeRtcPhaseLabel,
+  hasVideoFrameAdvanced,
+  resolveOutgoingMessageStatusLabel,
+  type PeerConnPhase,
+  type ScreenRecoveryState,
+} from '../lib/rtcHelpers';
+import type { SignalDoc } from '../services/webrtcService';
 
 interface FullscreenScreenViewerProps {
   stream: MediaStream | null;
   label?: string;
+  isScreenShare?: boolean;
+  recoveryState?: ScreenRecoveryState;
+  onFramesConfirmed?: () => void;
+  onGetInboundFramesDecoded?: () => Promise<number>;
+  onRetryReconnect?: () => void;
+  isInPictureInPicture?: boolean;
+  pipSupported?: boolean;
+  onEnterPip?: (aspectWidth?: number, aspectHeight?: number) => void;
+  messageSignal?: SignalDoc | null;
+  myUid?: string | null;
+  onSendMessage?: (text: string) => Promise<void>;
+  onCancelPendingMessage?: () => Promise<void>;
   showCameraControls?: boolean;
   controlsReady?: boolean;
   controlFeedback?: string | null;
   connectionPhase?: PeerConnPhase;
   torchOn?: boolean;
+  torchPending?: boolean;
   onToggleTorch?: () => void;
   onSwitchCamera?: () => void;
   onExit: () => void;
@@ -25,11 +52,24 @@ interface FullscreenScreenViewerProps {
 export function FullscreenScreenViewer({
   stream,
   label = 'Transmissão de tela em tela cheia',
+  isScreenShare = false,
+  recoveryState = 'idle',
+  onFramesConfirmed,
+  onGetInboundFramesDecoded,
+  onRetryReconnect,
+  isInPictureInPicture = false,
+  pipSupported = false,
+  onEnterPip,
+  messageSignal = null,
+  myUid = null,
+  onSendMessage,
+  onCancelPendingMessage,
   showCameraControls = false,
   controlsReady = false,
   controlFeedback = null,
   connectionPhase = 'connected',
   torchOn = false,
+  torchPending = false,
   onToggleTorch,
   onSwitchCamera,
   onExit,
@@ -40,62 +80,124 @@ export function FullscreenScreenViewer({
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [hasAudioTrack, setHasAudioTrack] = useState(false);
 
+  // Caixa compacta de mensagem durante a transmissão de tela
+  const [messageOpen, setMessageOpen] = useState(false);
+  const [messageText, setMessageText] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [cancelingMessage, setCancelingMessage] = useState(false);
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [keyboardOffsetPx, setKeyboardOffsetPx] = useState(0);
+
+  const onFramesConfirmedRef = useRef(onFramesConfirmed);
+  const onGetInboundFramesDecodedRef = useRef(onGetInboundFramesDecoded);
+  onFramesConfirmedRef.current = onFramesConfirmed;
+  onGetInboundFramesDecodedRef.current = onGetInboundFramesDecoded;
+
   useEffect(() => {
     const el = videoRef.current;
-    setHasFirstFrame(false);
     if (!el) return;
 
     el.srcObject = stream;
     setHasAudioTrack(Boolean(stream?.getAudioTracks().length));
 
-    if (!stream) return;
+    if (!stream) {
+      return;
+    }
 
-    const markReadyIfHasFrame = () => {
+    let cancelled = false;
+    let confirmedThisStream = false;
+    let baselineTotalFrames = 0;
+    let baselineDecoded = 0;
+    let rvfcFired = false;
+    let frameCallbackId: number | null = null;
+
+    const getCurrentPlaybackFrames = (): number => {
+      const videoAny = el as HTMLVideoElement & {
+        getVideoPlaybackQuality?: () => { totalVideoFrames?: number };
+      };
+      return videoAny.getVideoPlaybackQuality?.()?.totalVideoFrames ?? 0;
+    };
+
+    baselineTotalFrames = getCurrentPlaybackFrames();
+
+    const tryConfirmDecodedFrames = async () => {
+      if (cancelled || confirmedThisStream) return;
+      const decoded = onGetInboundFramesDecodedRef.current
+        ? await onGetInboundFramesDecodedRef.current()
+        : 0;
+      if (cancelled || confirmedThisStream) return;
+
+      const currentTotal = getCurrentPlaybackFrames();
+      const advanced = hasVideoFrameAdvanced({
+        videoWidth: el.videoWidth,
+        videoHeight: el.videoHeight,
+        totalVideoFrames: currentTotal,
+        baselineTotalVideoFrames: baselineTotalFrames,
+        framesDecoded: decoded,
+        baselineFramesDecoded: baselineDecoded,
+        videoFrameCallbackFired: rvfcFired,
+      });
+
       if (el.videoWidth > 0 && el.videoHeight > 0) {
         setHasFirstFrame(true);
       }
+
+      if (advanced) {
+        confirmedThisStream = true;
+        onFramesConfirmedRef.current?.();
+      }
     };
 
-    if (el.readyState >= 2) {
-      markReadyIfHasFrame();
-    }
+    void (async () => {
+      baselineDecoded = onGetInboundFramesDecodedRef.current
+        ? await onGetInboundFramesDecodedRef.current()
+        : 0;
+      if (!cancelled) {
+        void tryConfirmDecodedFrames();
+      }
+    })();
 
-    const onLoadedData = () => markReadyIfHasFrame();
-    const onCanPlay = () => markReadyIfHasFrame();
-    const onPlaying = () => markReadyIfHasFrame();
-    const onResize = () => markReadyIfHasFrame();
-    const onTimeUpdate = () => markReadyIfHasFrame();
+    const onVideoEvent = () => {
+      void tryConfirmDecodedFrames();
+    };
 
-    el.addEventListener('loadeddata', onLoadedData);
-    el.addEventListener('canplay', onCanPlay);
-    el.addEventListener('playing', onPlaying);
-    el.addEventListener('resize', onResize);
-    el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('loadeddata', onVideoEvent);
+    el.addEventListener('canplay', onVideoEvent);
+    el.addEventListener('playing', onVideoEvent);
+    el.addEventListener('resize', onVideoEvent);
+    el.addEventListener('timeupdate', onVideoEvent);
 
-    // Garante decodificação sem mostrar player cinza caso WebView bloqueie autoplay com som
     void el.play().catch(() => {
       el.muted = true;
       setRemoteMuted(true);
       void el.play().catch(() => {});
     });
 
-    let frameCallbackId: number | null = null;
     const videoWithRvfc = el as HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number;
       cancelVideoFrameCallback?: (handle: number) => void;
     };
     if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
       frameCallbackId = videoWithRvfc.requestVideoFrameCallback(() => {
-        markReadyIfHasFrame();
+        rvfcFired = true;
+        void tryConfirmDecodedFrames();
       });
     }
 
+    const statsInterval = window.setInterval(() => {
+      if (!confirmedThisStream) {
+        void tryConfirmDecodedFrames();
+      }
+    }, 350);
+
     return () => {
-      el.removeEventListener('loadeddata', onLoadedData);
-      el.removeEventListener('canplay', onCanPlay);
-      el.removeEventListener('playing', onPlaying);
-      el.removeEventListener('resize', onResize);
-      el.removeEventListener('timeupdate', onTimeUpdate);
+      cancelled = true;
+      window.clearInterval(statsInterval);
+      el.removeEventListener('loadeddata', onVideoEvent);
+      el.removeEventListener('canplay', onVideoEvent);
+      el.removeEventListener('playing', onVideoEvent);
+      el.removeEventListener('resize', onVideoEvent);
+      el.removeEventListener('timeupdate', onVideoEvent);
       if (
         frameCallbackId !== null &&
         typeof videoWithRvfc.cancelVideoFrameCallback === 'function'
@@ -112,16 +214,46 @@ export function FullscreenScreenViewer({
   }, [remoteMuted]);
 
   useEffect(() => {
+    if (isInPictureInPicture) {
+      setMessageOpen(false);
+    }
+  }, [isInPictureInPicture]);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncKeyboardOffset = () => {
+      const hiddenBottom = Math.max(
+        0,
+        window.innerHeight - vv.height - vv.offsetTop,
+      );
+      setKeyboardOffsetPx(hiddenBottom);
+    };
+    syncKeyboardOffset();
+    vv.addEventListener('resize', syncKeyboardOffset);
+    vv.addEventListener('scroll', syncKeyboardOffset);
+    return () => {
+      vv.removeEventListener('resize', syncKeyboardOffset);
+      vv.removeEventListener('scroll', syncKeyboardOffset);
+    };
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onExit();
+        if (messageOpen) {
+          setMessageOpen(false);
+        } else {
+          onExit();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onExit]);
+  }, [messageOpen, onExit]);
 
   const handleSurfaceClick = () => {
+    if (isInPictureInPicture || recoveryState === 'timed_out') return;
     const el = videoRef.current;
     if (el && el.paused && stream) {
       void el.play().catch(() => {});
@@ -129,10 +261,70 @@ export function FullscreenScreenViewer({
     setControlsVisible((prev) => !prev);
   };
 
+  const handleMessageSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const cleaned = messageText.trim();
+    if (!cleaned || !onSendMessage || sendingMessage) return;
+    setSendingMessage(true);
+    setMessageError(null);
+    try {
+      await onSendMessage(cleaned);
+      setMessageText('');
+    } catch (err) {
+      setMessageError(
+        err instanceof Error ? err.message : 'Falha ao enviar mensagem.',
+      );
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const handleCancelPending = async () => {
+    if (!onCancelPendingMessage || cancelingMessage) return;
+    setCancelingMessage(true);
+    setMessageError(null);
+    try {
+      await onCancelPendingMessage();
+    } catch (err) {
+      setMessageError(
+        err instanceof Error ? err.message : 'Falha ao cancelar mensagem.',
+      );
+    } finally {
+      setCancelingMessage(false);
+    }
+  };
+
+  const isTimedOut = isScreenShare && recoveryState === 'timed_out';
+  const isReconnecting = isScreenShare && recoveryState === 'reconnecting';
   const showStatusPill =
-    connectionPhase === 'connecting' ||
-    connectionPhase === 'reconnecting' ||
-    connectionPhase === 'failed';
+    !isInPictureInPicture &&
+    !isTimedOut &&
+    (isReconnecting ||
+      connectionPhase === 'connecting' ||
+      connectionPhase === 'reconnecting' ||
+      connectionPhase === 'failed');
+
+  const isMyActiveMessage =
+    Boolean(myUid) &&
+    messageSignal?.fromUid === myUid &&
+    Boolean(messageSignal?.messageText);
+  const canCancelPending =
+    isMyActiveMessage && messageSignal?.status === 'ringing';
+  const messageStatusInfo = isMyActiveMessage
+    ? resolveOutgoingMessageStatusLabel(messageSignal!.status)
+    : null;
+
+  const showBottomControls =
+    !isInPictureInPicture &&
+    !isTimedOut &&
+    (showCameraControls || hasAudioTrack || isScreenShare);
+
+  const handleEnterPipClick = () => {
+    const el = videoRef.current;
+    const w = el && el.videoWidth > 0 ? el.videoWidth : 9;
+    const h = el && el.videoHeight > 0 ? el.videoHeight : 16;
+    onEnterPip?.(w, h);
+  };
 
   return (
     <div
@@ -140,16 +332,18 @@ export function FullscreenScreenViewer({
       aria-modal="true"
       aria-label={label}
       onClick={handleSurfaceClick}
-      className="fixed inset-0 z-[60] h-dvh w-screen bg-black flex items-center justify-center p-1 sm:p-1.5 overflow-hidden select-none touch-manipulation"
+      className={`fixed inset-0 z-[60] h-dvh w-screen bg-black flex items-center justify-center overflow-hidden select-none touch-manipulation ${
+        isInPictureInPicture ? 'p-0' : 'p-1 sm:p-1.5'
+      }`}
     >
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted={remoteMuted}
-        className={`w-full h-full object-contain pointer-events-none transition-opacity duration-150 ${
+        className={`w-full h-full object-contain pointer-events-none transition-all duration-200 ${
           hasFirstFrame ? 'opacity-100' : 'opacity-0'
-        }`}
+        } ${isTimedOut ? 'blur-md opacity-45 scale-[1.01]' : ''}`}
       />
 
       {/* Camada preta sólida até os primeiros quadros reais de vídeo chegarem */}
@@ -160,45 +354,136 @@ export function FullscreenScreenViewer({
         />
       ) : null}
 
-      {/* Cabeçalho alinhado abaixo da barra de status do Android */}
-      <div
-        style={{ top: 'max(2.25rem, calc(env(safe-area-inset-top) + 1rem))' }}
-        className="fixed inset-x-4 z-20 flex items-center justify-between gap-3 pointer-events-none"
-      >
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onExit();
-          }}
-          aria-label="Sair e encerrar"
-          title="Voltar e encerrar"
-          className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
-            controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-          }`}
+      {/* Após 60s sem recuperação: overlay borrado com único botão transparente "Recarregar" */}
+      {isTimedOut && !isInPictureInPicture ? (
+        <div
+          className="fixed inset-0 z-15 backdrop-blur-md bg-black/55 flex items-center justify-center"
+          onClick={(event) => event.stopPropagation()}
         >
-          <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-        </button>
+          <button
+            type="button"
+            onClick={() => onRetryReconnect?.()}
+            aria-label="Recarregar transmissão de tela"
+            className="min-h-[64px] min-w-[96px] bg-transparent text-white flex flex-col items-center justify-center gap-2 cursor-pointer"
+          >
+            <RotateCw className="w-8 h-8 text-white" aria-hidden="true" />
+            <span className="text-xs font-medium text-white">Recarregar</span>
+          </button>
+        </div>
+      ) : null}
 
-        {showStatusPill ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`px-3.5 py-1.5 rounded-full backdrop-blur-md border text-[11px] font-medium truncate ${
-              connectionPhase === 'failed'
-                ? 'bg-rose-950/80 border-rose-400/50 text-rose-100'
-                : 'bg-black/70 border-amber-300/40 text-amber-200'
+      {/* Cabeçalho ocultado automaticamente no modo Picture-in-Picture */}
+      {!isInPictureInPicture ? (
+        <div
+          style={{ top: 'max(2.25rem, calc(env(safe-area-inset-top) + 1rem))' }}
+          className="fixed inset-x-4 z-20 flex items-center justify-between gap-3 pointer-events-none"
+        >
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onExit();
+            }}
+            aria-label="Sair e encerrar"
+            title="Voltar e encerrar"
+            className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
+              controlsVisible || isTimedOut || isReconnecting
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-0 pointer-events-none'
             }`}
           >
-            {describeRtcPhaseLabel(connectionPhase)}
-          </div>
-        ) : (
-          <span aria-hidden="true" />
-        )}
-      </div>
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          </button>
 
-      {/* Controles inferiores (áudio remoto + flash/inverter câmera quando aplicável) */}
-      {showCameraControls || hasAudioTrack ? (
+          {showStatusPill ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`px-3.5 py-1.5 rounded-full backdrop-blur-md border text-[11px] font-medium truncate ${
+                connectionPhase === 'failed'
+                  ? 'bg-rose-950/80 border-rose-400/50 text-rose-100'
+                  : 'bg-black/70 border-amber-300/40 text-amber-200'
+              }`}
+            >
+              {isReconnecting
+                ? 'Reconectando…'
+                : describeRtcPhaseLabel(connectionPhase)}
+            </div>
+          ) : (
+            <span aria-hidden="true" />
+          )}
+        </div>
+      ) : null}
+
+      {/* Caixa compacta de mensagem durante a transmissão de tela (sem cartão externo) */}
+      {isScreenShare && messageOpen && !isInPictureInPicture && !isTimedOut ? (
+        <div
+          style={{
+            bottom: `calc(${keyboardOffsetPx}px + max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem)))`,
+          }}
+          className="fixed inset-x-4 z-30 flex flex-col items-center gap-1.5 pointer-events-auto"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {messageError ? (
+            <p className="text-[11px] text-amber-300 bg-[#11141B]/95 px-3 py-1 rounded-full">
+              {messageError}
+            </p>
+          ) : canCancelPending && messageStatusInfo ? (
+            <div className="flex items-center gap-2 bg-[#11141B]/95 px-3 py-1 rounded-full text-[11px] text-[#7AA8FF]">
+              <span>{messageStatusInfo.label}</span>
+              <button
+                type="button"
+                disabled={cancelingMessage}
+                onClick={() => void handleCancelPending()}
+                className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-50"
+              >
+                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{cancelingMessage ? 'Cancelando…' : 'Cancelar'}</span>
+              </button>
+            </div>
+          ) : null}
+
+          <form
+            onSubmit={(event) => void handleMessageSubmit(event)}
+            className="w-full max-w-md flex items-center gap-2"
+          >
+            <input
+              type="text"
+              autoFocus
+              maxLength={MAX_MESSAGE_LENGTH}
+              value={messageText}
+              onChange={(event) => {
+                setMessageText(event.target.value);
+                if (messageError) setMessageError(null);
+              }}
+              placeholder="Mensagem para E…"
+              disabled={sendingMessage}
+              className="flex-1 min-w-0 min-h-[48px] rounded-full bg-[#11141B] px-4 text-sm text-[#F2F4F8] placeholder:text-[#7C879C] focus:outline-none shadow-xl"
+            />
+            <button
+              type="submit"
+              disabled={!messageText.trim() || sendingMessage}
+              aria-label="Enviar mensagem"
+              title="Enviar mensagem"
+              className="min-h-[48px] min-w-[48px] rounded-full bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xl"
+            >
+              <Send className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMessageOpen(false)}
+              aria-label="Fechar campo de mensagem"
+              title="Fechar"
+              className="min-h-[48px] min-w-[48px] rounded-full bg-[#11141B] text-[#C5CDDC] hover:text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xl"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Controles inferiores (ocultos em PiP e no estado de timeout) */}
+      {showBottomControls ? (
         <div
           className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-opacity duration-200 ${
             controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
@@ -229,11 +514,40 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
+            {isScreenShare && pipSupported ? (
+              <button
+                type="button"
+                onClick={handleEnterPipClick}
+                aria-label="Minimizar transmissão em mini player"
+                title="Mini player"
+                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <PictureInPicture2 className="w-5 h-5" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {isScreenShare && onSendMessage ? (
+              <button
+                type="button"
+                onClick={() => setMessageOpen((prev) => !prev)}
+                aria-label={messageOpen ? 'Fechar mensagem rápida' : 'Enviar mensagem na transmissão'}
+                aria-pressed={messageOpen}
+                title="Enviar mensagem"
+                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  messageOpen
+                    ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                }`}
+              >
+                <MessageSquare className="w-5 h-5" aria-hidden="true" />
+              </button>
+            ) : null}
+
             {showCameraControls ? (
               <>
                 <button
                   type="button"
-                  disabled={!controlsReady}
+                  disabled={!controlsReady || torchPending}
                   onClick={() => onToggleTorch?.()}
                   aria-label={torchOn ? 'Desligar lanterna em E' : 'Ligar lanterna em E'}
                   aria-pressed={torchOn}

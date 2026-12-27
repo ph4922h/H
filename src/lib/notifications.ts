@@ -1,4 +1,11 @@
 import type { DeviceNotificationDoc } from '../services/roomService';
+import {
+  getNativePermissionStates,
+  isNativeAndroid,
+  requestNativeSinglePermission,
+  showNativeLocalNotification,
+  type AndroidPermissionStateValue,
+} from './heNativeBridge';
 
 export type LocalNotificationPermission =
   | 'granted'
@@ -8,14 +15,40 @@ export type LocalNotificationPermission =
 
 const PROMPT_DISMISSED_KEY = 'he_notif_prompt_dismissed';
 
+function mapNativeState(
+  state: AndroidPermissionStateValue | undefined,
+): LocalNotificationPermission {
+  if (state === 'granted') return 'granted';
+  if (state === 'denied') return 'denied';
+  if (state === 'prompt' || state === 'prompt-with-rationale') return 'default';
+  return 'unsupported';
+}
+
 export function getNotificationPermission(): LocalNotificationPermission {
+  if (isNativeAndroid()) {
+    return 'default';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   return Notification.permission;
 }
 
+export async function getNotificationPermissionAsync(): Promise<LocalNotificationPermission> {
+  if (isNativeAndroid()) {
+    const states = await getNativePermissionStates();
+    if (!states) return 'unsupported';
+    return mapNativeState(states.notifications);
+  }
+  return getNotificationPermission();
+}
+
 export async function requestLocalNotificationPermission(): Promise<LocalNotificationPermission> {
+  if (isNativeAndroid()) {
+    const res = await requestNativeSinglePermission('notifications');
+    if (!res) return 'unsupported';
+    return mapNativeState(res.state);
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -45,8 +78,6 @@ export function dismissNotificationPrompt(): void {
 export async function showIncomingDeviceNotification(
   item: DeviceNotificationDoc,
 ): Promise<void> {
-  if (getNotificationPermission() !== 'granted') return;
-
   const title = item.appName
     ? `Nova notificação em E · ${item.appName}`
     : 'Nova notificação em E';
@@ -57,6 +88,17 @@ export async function showIncomingDeviceNotification(
     bodyParts.length > 0
       ? bodyParts.join(' — ')
       : 'O aparelho E recebeu uma notificação.';
+
+  if (isNativeAndroid()) {
+    await showNativeLocalNotification({
+      title,
+      body,
+      tag: `he-notif-${item.id}`,
+    });
+    return;
+  }
+
+  if (getNotificationPermission() !== 'granted') return;
 
   try {
     if ('serviceWorker' in navigator) {

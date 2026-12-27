@@ -1,19 +1,32 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  LOCATION_FRESH_WINDOW_MS,
   derivePeerPresence,
+  evaluateLocationStatus,
   formatDurationSeconds,
   formatRelativeAgePtBr,
 } from '../src/lib/connectionState.ts';
+import {
+  buildPermissionGuidanceCopy,
+  evaluateSequentialPermissionsWithReader,
+  getRequiredPermissionsForAction,
+  hasVersionChangedForPermissionRecheck,
+} from '../src/lib/permissionsManager.ts';
 import {
   IceCandidateQueue,
   MAX_CANDIDATE_LENGTH,
   MAX_MESSAGE_LENGTH,
   MAX_SDP_LENGTH,
+  SCREEN_RECONNECT_WINDOW_MS,
   buildRtcConfiguration,
+  describeDeviceControlError,
   describeRtcPhaseLabel,
   describeRtcState,
+  getScreenReconnectDelayMs,
   hasTurnServerConfigured,
+  hasVideoFrameAdvanced,
+  isScreenRecoveryExpired,
   parseDeviceControlAck,
   resolveIncomingMessageSenderLabel,
   resolveOutgoingMessageStatusLabel,
@@ -84,6 +97,80 @@ describe('connectionState', () => {
     assert.equal(formatDurationSeconds(0), '00:00');
     assert.equal(formatDurationSeconds(65), '01:05');
     assert.equal(formatDurationSeconds(600), '10:00');
+  });
+});
+
+describe('evaluateLocationStatus', () => {
+  it('blocks coordinates when unpaired or locationSharing is disabled', () => {
+    const unpaired = evaluateLocationStatus({
+      isPaired: false,
+      telemetry: {
+        lat: -23.55,
+        lng: -46.63,
+        accuracyMeters: 15,
+        locationSharing: true,
+      },
+    });
+    assert.equal(unpaired.kind, 'unpaired');
+    assert.equal(unpaired.lat, null);
+
+    const disabled = evaluateLocationStatus({
+      isPaired: true,
+      telemetry: {
+        lat: -23.55,
+        lng: -46.63,
+        accuracyMeters: 15,
+        locationSharing: false,
+      },
+    });
+    assert.equal(disabled.kind, 'sharing_disabled');
+    assert.equal(disabled.lat, null);
+  });
+
+  it('distinguishes current location from stale (>5 min) and unavailable coordinates', () => {
+    const now = 2_000_000;
+    const current = evaluateLocationStatus({
+      isPaired: true,
+      telemetry: {
+        lat: -23.5505,
+        lng: -46.6333,
+        accuracyMeters: 12,
+        locationSharing: true,
+        locationUpdatedAt: { toMillis: () => now - 60_000 } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(current.kind, 'current');
+    assert.equal(current.lat, -23.5505);
+    assert.equal(current.accuracyMeters, 12);
+
+    const stale = evaluateLocationStatus({
+      isPaired: true,
+      telemetry: {
+        lat: -23.5505,
+        lng: -46.6333,
+        accuracyMeters: 20,
+        locationSharing: true,
+        locationUpdatedAt: {
+          toMillis: () => now - LOCATION_FRESH_WINDOW_MS - 10_000,
+        } as never,
+      },
+      nowMs: now,
+    });
+    assert.equal(stale.kind, 'stale');
+    assert.match(stale.label, /desatualizada/i);
+
+    const unavailable = evaluateLocationStatus({
+      isPaired: true,
+      telemetry: {
+        lat: null,
+        lng: null,
+        accuracyMeters: null,
+        locationSharing: true,
+      },
+      nowMs: now,
+    });
+    assert.equal(unavailable.kind, 'unavailable');
   });
 });
 
@@ -226,7 +313,7 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
     assert.equal(describeRtcPhaseLabel('reconnecting'), 'Reconectando…');
   });
 
-  it('validates DataChannel ACK payloads safely', () => {
+  it('validates DataChannel ACK payloads and maps flash errors without unproven battery claims', () => {
     assert.deepEqual(parseDeviceControlAck('{"type":"torch_state","enabled":true}'), {
       type: 'torch_state',
       enabled: true,
@@ -237,6 +324,49 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
     );
     assert.equal(parseDeviceControlAck('{"type":"torch_state","enabled":"yes"}'), null);
     assert.equal(parseDeviceControlAck('not-json'), null);
+
+    const frontErr = describeDeviceControlError('front_camera');
+    assert.match(frontErr, /frontal/i);
+    const busyErr = describeDeviceControlError('camera_in_use');
+    assert.match(busyErr, /ocupada/i);
+    const genericNoFlash = describeDeviceControlError('no_flash');
+    assert.doesNotMatch(genericNoFlash, /15%|bateria/i);
+  });
+
+  it('computes screen reconnect backoff, 60s expiry, and real decoded frame checks', () => {
+    assert.equal(getScreenReconnectDelayMs(0), 1500);
+    assert.equal(getScreenReconnectDelayMs(2), 5000);
+    assert.equal(getScreenReconnectDelayMs(99), 10000);
+
+    assert.equal(isScreenRecoveryExpired(null, 100_000), false);
+    assert.equal(isScreenRecoveryExpired(1_000, 1_000 + SCREEN_RECONNECT_WINDOW_MS - 1), false);
+    assert.equal(isScreenRecoveryExpired(1_000, 1_000 + SCREEN_RECONNECT_WINDOW_MS), true);
+
+    assert.equal(
+      hasVideoFrameAdvanced({ videoWidth: 0, videoHeight: 0, videoFrameCallbackFired: true }),
+      false,
+    );
+    assert.equal(
+      hasVideoFrameAdvanced({
+        videoWidth: 720,
+        videoHeight: 1600,
+        totalVideoFrames: 5,
+        baselineTotalVideoFrames: 5,
+        framesDecoded: 10,
+        baselineFramesDecoded: 10,
+        videoFrameCallbackFired: false,
+      }),
+      false,
+    );
+    assert.equal(
+      hasVideoFrameAdvanced({
+        videoWidth: 720,
+        videoHeight: 1600,
+        framesDecoded: 11,
+        baselineFramesDecoded: 10,
+      }),
+      true,
+    );
   });
 
   it('resolves outgoing message status and dynamic incoming sender label', () => {
@@ -261,5 +391,69 @@ describe('RTC config, states, DataChannel ACKs, and message labels', () => {
       }),
       'Mensagem de Celular H',
     );
+  });
+});
+
+describe('permissionsManager', () => {
+  it('requests zero local permissions for receive-only modes and GPS viewing', () => {
+    assert.deepEqual(getRequiredPermissionsForAction('camera_recvonly'), []);
+    assert.deepEqual(getRequiredPermissionsForAction('mic_recvonly'), []);
+    assert.deepEqual(getRequiredPermissionsForAction('screen_view'), []);
+    assert.deepEqual(getRequiredPermissionsForAction('gps_view'), []);
+    assert.deepEqual(getRequiredPermissionsForAction('startup'), ['notifications']);
+    assert.deepEqual(getRequiredPermissionsForAction('camera_sendrecv'), [
+      'microphone',
+      'camera',
+    ]);
+  });
+
+  it('requests missing permissions sequentially without simultaneous prompts', async () => {
+    const requestedOrder: string[] = [];
+    const result = await evaluateSequentialPermissionsWithReader({
+      required: ['microphone', 'camera'],
+      readStates: async () => ({
+        notifications: 'granted',
+        microphone: 'prompt',
+        camera: 'prompt',
+      }),
+      requestOne: async (perm) => {
+        requestedOrder.push(perm);
+        return { state: 'granted', granted: true, permanentlyDenied: false };
+      },
+    });
+    assert.equal(result.granted, true);
+    assert.deepEqual(requestedOrder, ['microphone', 'camera']);
+  });
+
+  it('stops sequence and returns Android Settings guidance when permanently denied', async () => {
+    const requestedOrder: string[] = [];
+    const result = await evaluateSequentialPermissionsWithReader({
+      required: ['microphone', 'camera'],
+      readStates: async () => ({
+        notifications: 'granted',
+        microphone: 'denied',
+        camera: 'prompt',
+      }),
+      requestOne: async (perm) => {
+        requestedOrder.push(perm);
+        return { state: 'granted', granted: true, permanentlyDenied: false };
+      },
+    });
+    assert.equal(result.granted, false);
+    assert.equal(result.blockedPermission, 'microphone');
+    assert.equal(result.permanentlyDenied, true);
+    assert.equal(requestedOrder.length, 0);
+    assert.equal(result.guidance?.settingsTarget, 'app');
+    assert.equal(
+      buildPermissionGuidanceCopy('notifications', true).settingsTarget,
+      'notifications',
+    );
+  });
+
+  it('detects versionCode changes cleanly for APK updates', () => {
+    assert.equal(hasVersionChangedForPermissionRecheck(2, null), true);
+    assert.equal(hasVersionChangedForPermissionRecheck(2, '1'), true);
+    assert.equal(hasVersionChangedForPermissionRecheck(2, '2'), false);
+    assert.equal(hasVersionChangedForPermissionRecheck(null, '1'), false);
   });
 });

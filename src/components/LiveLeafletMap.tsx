@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -7,6 +7,7 @@ interface LiveLeafletMapProps {
   lng: number;
   accuracyMeters: number | null;
   label: string;
+  className?: string;
 }
 
 /**
@@ -18,11 +19,13 @@ export function LiveLeafletMap({
   lng,
   accuracyMeters,
   label,
+  className = 'w-full h-[360px] sm:h-[440px]',
 }: LiveLeafletMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
   const accuracyCircleRef = useRef<L.Circle | null>(null);
+  const [tileError, setTileError] = useState(false);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -34,13 +37,20 @@ export function LiveLeafletMap({
         attributionControl: true,
       }).setView([lat, lng], 16);
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      const layer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '&copy; OpenStreetMap',
         className: 'he-dark-osm-tiles',
-      }).addTo(map);
+      });
+
+      layer.on('tileerror', () => setTileError(true));
+      layer.on('tileload', () => setTileError(false));
+      layer.addTo(map);
 
       mapRef.current = map;
+      window.setTimeout(() => {
+        map.invalidateSize();
+      }, 120);
     }
 
     const map = mapRef.current;
@@ -74,8 +84,22 @@ export function LiveLeafletMap({
           fillOpacity: 0.14,
         }).addTo(map);
       }
+    } else if (accuracyCircleRef.current) {
+      accuracyCircleRef.current.remove();
+      accuracyCircleRef.current = null;
     }
   }, [lat, lng, accuracyMeters, label]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    const map = mapRef.current;
+    if (!el || !map || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -89,10 +113,20 @@ export function LiveLeafletMap({
   }, []);
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full h-[360px] sm:h-[440px] z-0"
-      aria-label={`Mapa mostrando a localização compartilhada de ${label}`}
-    />
+    <div className={`relative overflow-hidden ${className}`}>
+      <div
+        ref={containerRef}
+        className="w-full h-full z-0"
+        aria-label={`Mapa mostrando a localização compartilhada de ${label}`}
+      />
+      {tileError ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-3 left-3 right-3 z-[400] rounded-xl bg-[#11141B]/90 border border-white/[0.1] px-3 py-2 text-[11px] text-[#C5CDDC] text-center"
+        >
+          Mapa em grade sem blocos OpenStreetMap no momento. Coordenadas reais preservadas abaixo.
+        </div>
+      ) : null}
+    </div>
   );
 }

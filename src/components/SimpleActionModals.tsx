@@ -34,7 +34,8 @@ export type ActiveModalType =
   | 'camera'
   | 'mic'
   | 'message'
-  | 'notifications';
+  | 'notifications'
+  | 'location';
 
 interface SimpleModalProps {
   title: string;
@@ -601,14 +602,48 @@ export function MessageModalBody({
 interface NotificationsModalBodyProps {
   isPaired: boolean;
   items: DeviceNotificationDoc[];
+  loading?: boolean;
+  error?: string | null;
   onDelete: (id: string) => Promise<void>;
 }
 
 export function NotificationsModalBody({
   isPaired,
   items,
+  loading = false,
+  error = null,
   onDelete,
 }: NotificationsModalBodyProps) {
+  if (loading && items.length === 0) {
+    return (
+      <div className="h-full min-h-[260px] flex items-center justify-center">
+        <div className="w-full rounded-xl bg-[#0D1017] border border-white/[0.06] py-9 px-4 text-center space-y-2.5">
+          <Loader2
+            className="w-6 h-6 animate-spin text-[#5C94FF] mx-auto"
+            aria-hidden="true"
+          />
+          <p className="text-sm font-medium text-[#E2E6EF]">
+            Carregando notificações…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && items.length === 0) {
+    return (
+      <div className="h-full min-h-[260px] flex items-center justify-center">
+        <div className="w-full rounded-xl bg-[#0D1017] border border-amber-400/30 py-9 px-4 text-center space-y-2.5">
+          <Bell className="w-6 h-6 text-amber-300 mx-auto" aria-hidden="true" />
+          <p className="text-sm font-medium text-[#E2E6EF]">
+            Não foi possível sincronizar
+          </p>
+          <p className="text-xs text-amber-300 leading-relaxed">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!isPaired || items.length === 0) {
     return (
       <div className="h-full min-h-[260px] flex items-center justify-center">

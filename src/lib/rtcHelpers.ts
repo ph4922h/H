@@ -5,6 +5,10 @@ export const MAX_SDP_LENGTH = 16000;
 export const MAX_CANDIDATE_LENGTH = 2048;
 export const MAX_SDP_MID_LENGTH = 64;
 export const MEDIA_REQUEST_TIMEOUT_MS = 45_000;
+export const SCREEN_RECONNECT_WINDOW_MS = 60_000;
+export const SCREEN_RECONNECT_BACKOFF_MS = [1500, 3000, 5000, 8000, 10000] as const;
+
+export type ScreenRecoveryState = 'idle' | 'reconnecting' | 'timed_out';
 
 export type DeviceControlPayload =
   | { type: 'torch'; enabled: boolean }
@@ -340,4 +344,73 @@ export function resolveIncomingMessageSenderLabel(params: {
     return `Mensagem de ${hostName?.trim() || 'H'}`;
   }
   return `Mensagem de ${guestName?.trim() || 'E'}`;
+}
+
+export function getScreenReconnectDelayMs(attempt: number): number {
+  const safeIdx = Math.max(
+    0,
+    Math.min(SCREEN_RECONNECT_BACKOFF_MS.length - 1, Math.floor(attempt)),
+  );
+  return SCREEN_RECONNECT_BACKOFF_MS[safeIdx];
+}
+
+export function isScreenRecoveryExpired(
+  startedAtMs: number | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (startedAtMs === null) return false;
+  return nowMs - startedAtMs >= SCREEN_RECONNECT_WINDOW_MS;
+}
+
+export function hasVideoFrameAdvanced(params: {
+  videoWidth: number;
+  videoHeight: number;
+  totalVideoFrames?: number;
+  baselineTotalVideoFrames?: number;
+  framesDecoded?: number;
+  baselineFramesDecoded?: number;
+  videoFrameCallbackFired?: boolean;
+}): boolean {
+  const {
+    videoWidth,
+    videoHeight,
+    totalVideoFrames = 0,
+    baselineTotalVideoFrames = 0,
+    framesDecoded = 0,
+    baselineFramesDecoded = 0,
+    videoFrameCallbackFired = false,
+  } = params;
+  if (videoWidth <= 0 || videoHeight <= 0) return false;
+  if (videoFrameCallbackFired) return true;
+  if (totalVideoFrames > baselineTotalVideoFrames) return true;
+  if (framesDecoded > baselineFramesDecoded) return true;
+  return false;
+}
+
+export function describeDeviceControlError(code: string): string {
+  const normalized = code.trim().toLowerCase();
+  switch (normalized) {
+    case 'front_camera':
+    case 'front_camera_active':
+      return 'Lanterna indisponível na câmera frontal. Inverta para a câmera traseira.';
+    case 'camera_in_use':
+    case 'camera_busy':
+      return 'Câmera ocupada ou bloqueada por outro aplicativo no aparelho E.';
+    case 'os_blocked':
+    case 'torch_disabled_by_os':
+    case 'torch_policy_blocked':
+      return 'O sistema Android do aparelho E bloqueou temporariamente o uso do flash.';
+    case 'no_flash':
+    case 'flash_unavailable':
+    case 'torch_unavailable':
+      return 'Flash indisponível na câmera selecionada ou bloqueado pelo sistema do aparelho E.';
+    case 'channel_closed':
+    case 'disconnected':
+      return 'Canal de controle desconectado do aparelho E.';
+    case 'timeout':
+    case 'ack_timeout':
+      return 'O aparelho E não confirmou o comando da lanterna a tempo.';
+    default:
+      return 'Não foi possível acionar o controle no aparelho E.';
+  }
 }

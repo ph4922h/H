@@ -15,14 +15,17 @@ import {
   Copy,
   LogIn,
   LogOut,
+  MapPin,
   MessageSquare,
   Mic,
   Monitor,
+  Settings,
   Unlink,
   Wifi,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullscreenScreenViewer } from './components/FullscreenScreenViewer';
+import { LocationScreen } from './components/LocationScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import {
   MediaModalBody,
@@ -33,21 +36,46 @@ import {
   type ActiveModalType,
 } from './components/SimpleActionModals';
 import { useHeRtcSession } from './hooks/useHeRtcSession';
-import { derivePeerPresence } from './lib/connectionState';
+import {
+  derivePeerPresence,
+  evaluateLocationStatus,
+} from './lib/connectionState';
 import {
   auth,
   formatSafeFirebaseError,
   testFirestoreConnection,
 } from './lib/firebase';
 import {
+  addNativePipListener,
+  addNativeResumeListener,
+  enterNativePictureInPicture,
+  getNativeAppVersionInfo,
+  getNativePipState,
+  isNativeAndroid,
+  openNativeAppSettings,
+  setNativeScreenSharePipState,
+} from './lib/heNativeBridge';
+import {
   dismissNotificationPrompt,
   getNotificationPermission,
+  getNotificationPermissionAsync,
   isNotificationPromptDismissed,
   requestLocalNotificationPermission,
   showIncomingDeviceNotification,
   type LocalNotificationPermission,
 } from './lib/notifications';
-import { resolveIncomingMessageSenderLabel } from './lib/rtcHelpers';
+import {
+  buildPermissionGuidanceCopy,
+  ensureSequentialPermissions,
+  getStoredNativeVersionCode,
+  hasVersionChangedForPermissionRecheck,
+  markNativeVersionChecked,
+  type PermissionGuidanceInfo,
+} from './lib/permissionsManager';
+import {
+  resolveIncomingMessageSenderLabel,
+  type MediaCallDirection,
+} from './lib/rtcHelpers';
 import {
   createPairingRoom,
   deleteNotificationItem,
@@ -78,6 +106,14 @@ export default function App() {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  // Picture-in-Picture nativo oficial (somente durante transmissão de tela)
+  const [pipSupported, setPipSupported] = useState(false);
+  const [isInPip, setIsInPip] = useState(false);
+
+  // Orientação contextual para permissões Android
+  const [permissionGuidance, setPermissionGuidance] =
+    useState<PermissionGuidanceInfo | null>(null);
+
   useEffect(() => {
     const onOnline = () => setIsLocalOnline(true);
     const onOffline = () => setIsLocalOnline(false);
@@ -95,6 +131,7 @@ export default function App() {
   }, []);
 
   const notificationsOpen = activeModal === 'notifications';
+  const locationOpen = activeModal === 'location';
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -125,21 +162,102 @@ export default function App() {
   const [messageSignal, setMessageSignal] = useState<SignalDoc | null>(null);
   const [lastSentMessage, setLastSentMessage] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<DeviceNotificationDoc[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const seenNotificationIdsRef = useRef<Set<string> | null>(null);
 
   const [notifPermission, setNotifPermission] =
     useState<LocalNotificationPermission>(() => getNotificationPermission());
   const [showNotifPrompt, setShowNotifPrompt] = useState<boolean>(
     () =>
+      !isNativeAndroid() &&
       getNotificationPermission() === 'default' &&
       !isNotificationPromptDismissed(),
   );
+
+  // Sincronização de permissões nativas na abertura, atualização de versão e retorno ao app (onResume)
+  useEffect(() => {
+    let active = true;
+
+    const syncNativeState = async () => {
+      const [perm, pipState, versionInfo] = await Promise.all([
+        getNotificationPermissionAsync(),
+        getNativePipState(),
+        getNativeAppVersionInfo(),
+      ]);
+      if (!active) return;
+
+      setNotifPermission(perm);
+      setPipSupported(pipState.supported);
+      setIsInPip(pipState.isInPictureInPicture);
+
+      if (isNativeAndroid()) {
+        const versionChanged = hasVersionChangedForPermissionRecheck(
+          versionInfo?.versionCode ?? null,
+          getStoredNativeVersionCode(),
+        );
+        if (versionInfo?.versionCode) {
+          markNativeVersionChecked(versionInfo.versionCode);
+        }
+        if (perm === 'default' && (versionChanged || !isNotificationPromptDismissed())) {
+          setShowNotifPrompt(true);
+        } else if (perm !== 'default') {
+          setShowNotifPrompt(false);
+        }
+      }
+    };
+
+    void syncNativeState();
+
+    let pipHandle: { remove: () => Promise<void> } | null = null;
+    let resumeHandle: { remove: () => Promise<void> } | null = null;
+
+    void addNativePipListener((inPip) => {
+      if (active) setIsInPip(inPip);
+    }).then((handle) => {
+      pipHandle = handle;
+    });
+
+    void addNativeResumeListener((states) => {
+      if (!active) return;
+      const mapped: LocalNotificationPermission =
+        states.notifications === 'granted'
+          ? 'granted'
+          : states.notifications === 'denied'
+            ? 'denied'
+            : states.notifications === 'prompt' ||
+                states.notifications === 'prompt-with-rationale'
+              ? 'default'
+              : 'unsupported';
+      setNotifPermission(mapped);
+      if (mapped === 'granted') {
+        setShowNotifPrompt(false);
+        setPermissionGuidance((prev) =>
+          prev?.permission === 'notifications' ? null : prev,
+        );
+      }
+      void getNativePipState().then((pipState) => {
+        if (active) setIsInPip(pipState.isInPictureInPicture);
+      });
+    }).then((handle) => {
+      resumeHandle = handle;
+    });
+
+    return () => {
+      active = false;
+      void pipHandle?.remove();
+      void resumeHandle?.remove();
+    };
+  }, []);
 
   const handleRequestNotifPermission = async () => {
     const result = await requestLocalNotificationPermission();
     setNotifPermission(result);
     if (result !== 'default') {
       setShowNotifPrompt(false);
+    }
+    if (result === 'denied' && isNativeAndroid()) {
+      setPermissionGuidance(buildPermissionGuidanceCopy('notifications', true));
     }
   };
 
@@ -165,6 +283,8 @@ export default function App() {
         setScreenSignal(null);
         setMessageSignal(null);
         setNotifications([]);
+        setNotificationsLoading(false);
+        setNotificationsError(null);
         setLastSentMessage(null);
         setConfirmUnpair(false);
         setConfirmSignOut(false);
@@ -271,6 +391,13 @@ export default function App() {
     }, []),
   });
 
+  // Mantém o estado nativo de auto-PiP sincronizado exclusivamente com a transmissão de tela ativa
+  useEffect(() => {
+    const pipEligible =
+      rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out';
+    void setNativeScreenSharePipState({ active: pipEligible });
+  }, [rtc.screenRecoveryState, rtc.screenViewOpen]);
+
   // Inscrição em telemetria, sinais e notificações quando pareado
   useEffect(() => {
     if (!authReady || !user || !roomCode || !isPaired) {
@@ -280,9 +407,14 @@ export default function App() {
       setScreenSignal(null);
       setMessageSignal(null);
       setNotifications([]);
+      setNotificationsLoading(false);
+      setNotificationsError(null);
       seenNotificationIdsRef.current = null;
       return;
     }
+    setNotificationsLoading(true);
+    setNotificationsError(null);
+
     const u1 = subscribeTelemetry(roomCode, setTelemetry, (err) => {
       setPairingError(
         formatSafeFirebaseError(
@@ -315,6 +447,8 @@ export default function App() {
       roomCode,
       (items) => {
         setNotifications(items);
+        setNotificationsLoading(false);
+        setNotificationsError(null);
         if (seenNotificationIdsRef.current === null) {
           seenNotificationIdsRef.current = new Set(items.map((item) => item.id));
           return;
@@ -330,12 +464,13 @@ export default function App() {
           });
       },
       (err) => {
-        setPairingError(
-          formatSafeFirebaseError(
-            err,
-            'Erro ao acompanhar notificações de E.',
-          ),
+        const msg = formatSafeFirebaseError(
+          err,
+          'Erro ao acompanhar notificações de E.',
         );
+        setNotificationsLoading(false);
+        setNotificationsError(msg);
+        setPairingError(msg);
       },
     );
     return () => {
@@ -357,6 +492,38 @@ export default function App() {
         nowMs,
       }),
     [isLocalOnline, nowMs, room, telemetry],
+  );
+
+  const locationStatus = useMemo(
+    () =>
+      evaluateLocationStatus({
+        isPaired,
+        telemetry,
+        nowMs,
+      }),
+    [isPaired, nowMs, telemetry],
+  );
+
+  // Verificação sequencial de permissões apenas quando H transmite câmera ou microfone local
+  const handleStartCallWithPermissions = useCallback(
+    async (
+      type: 'audio_call' | 'video_call',
+      direction: MediaCallDirection = 'recvonly',
+    ) => {
+      if (direction === 'sendrecv') {
+        const check = await ensureSequentialPermissions(
+          type === 'video_call' ? 'camera_sendrecv' : 'mic_sendrecv',
+        );
+        if (!check.granted) {
+          if (check.guidance) {
+            setPermissionGuidance(check.guidance);
+          }
+          return;
+        }
+      }
+      await rtc.handleStartCall(type, direction);
+    },
+    [rtc],
   );
 
   // Login / Logout / Pareamento
@@ -406,6 +573,8 @@ export default function App() {
       setScreenSignal(null);
       setMessageSignal(null);
       setNotifications([]);
+      setNotificationsLoading(false);
+      setNotificationsError(null);
       seenNotificationIdsRef.current = null;
       setLastSentMessage(null);
       setConfirmUnpair(false);
@@ -508,6 +677,7 @@ export default function App() {
   const isScreenActive =
     Boolean(rtc.localScreenStream) ||
     Boolean(rtc.remoteScreenStream) ||
+    rtc.screenViewOpen ||
     screenSignal?.status === 'accepted';
   const isCameraActive =
     Boolean(rtc.localCallStream?.getVideoTracks().some((t) => t.enabled)) ||
@@ -553,44 +723,72 @@ export default function App() {
               : 'space-y-6'
           }`}
         >
-          {/* Topo compacto: notificações à esquerda + bateria + nome completo do Wi-Fi */}
-          <header className="flex items-center justify-between gap-3 shrink-0 w-full">
-            <button
-              type="button"
-              onClick={() =>
-                setActiveModal((prev) =>
-                  prev === 'notifications' ? null : 'notifications',
-                )
-              }
-              aria-pressed={notificationsOpen}
-              aria-label={
-                notificationsOpen
-                  ? 'Fechar notificações do dispositivo E'
-                  : notifications.length > 0
-                    ? `Ver ${notifications.length} notificações do dispositivo E`
-                    : 'Ver notificações do dispositivo E'
-              }
-              title="Notificações de E"
-              className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
-                notificationsOpen
-                  ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
-                  : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
-              }`}
-            >
-              <Bell
-                className={`w-4 h-4 ${
-                  notificationsOpen || notifications.length > 0
-                    ? 'text-[#5C94FF]'
-                    : 'text-[#A6B0C2]'
+          {/* Topo compacto: notificações + GPS à esquerda + bateria + nome completo do Wi-Fi */}
+          <header className="flex items-center justify-between gap-2.5 shrink-0 w-full">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveModal((prev) =>
+                    prev === 'notifications' ? null : 'notifications',
+                  )
+                }
+                aria-pressed={notificationsOpen}
+                aria-label={
+                  notificationsOpen
+                    ? 'Fechar notificações do dispositivo E'
+                    : notifications.length > 0
+                      ? `Ver ${notifications.length} notificações do dispositivo E`
+                      : 'Ver notificações do dispositivo E'
+                }
+                title="Notificações de E"
+                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
+                  notificationsOpen
+                    ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
+                    : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
                 }`}
-                aria-hidden="true"
-              />
-              {notifications.length > 0 ? (
-                <span className="font-mono tabular-nums text-[11px] text-[#7AA8FF]">
-                  {notifications.length}
-                </span>
-              ) : null}
-            </button>
+              >
+                <Bell
+                  className={`w-4 h-4 ${
+                    notificationsOpen || notifications.length > 0
+                      ? 'text-[#5C94FF]'
+                      : 'text-[#A6B0C2]'
+                  }`}
+                  aria-hidden="true"
+                />
+                {notifications.length > 0 ? (
+                  <span className="font-mono tabular-nums text-[11px] text-[#7AA8FF]">
+                    {notifications.length}
+                  </span>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveModal((prev) =>
+                    prev === 'location' ? null : 'location',
+                  )
+                }
+                aria-pressed={locationOpen}
+                aria-label="Ver localização do dispositivo E"
+                title="Localização de E"
+                className={`min-h-[44px] min-w-[44px] rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                  locationOpen
+                    ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
+                    : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
+                }`}
+              >
+                <MapPin
+                  className={`w-4 h-4 ${
+                    locationOpen || locationStatus.kind === 'current'
+                      ? 'text-[#5C94FF]'
+                      : 'text-[#A6B0C2]'
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
 
             <div
               aria-label="Bateria e Wi-Fi do dispositivo conectado"
@@ -685,6 +883,8 @@ export default function App() {
                 <NotificationsModalBody
                   isPaired={isPaired}
                   items={notifications}
+                  loading={notificationsLoading}
+                  error={notificationsError}
                   onDelete={async (id) => {
                     if (!roomCode) return;
                     await deleteNotificationItem(roomCode, id);
@@ -990,8 +1190,17 @@ export default function App() {
         </div>
       </div>
 
+      {/* Tela dedicada de localização (GPS do aparelho E) */}
+      {locationOpen ? (
+        <LocationScreen
+          peerLabel={room?.guestName?.trim() || 'Aparelho E'}
+          location={locationStatus}
+          onBack={() => setActiveModal(null)}
+        />
+      ) : null}
+
       {/* Modais simples sob demanda */}
-      {activeModal === 'screen' && !rtc.screenStreamReady ? (
+      {activeModal === 'screen' && !rtc.screenViewOpen ? (
         <SimpleModal
           title="Transmissão de tela"
           onClose={() => setActiveModal(null)}
@@ -1012,10 +1221,24 @@ export default function App() {
         </SimpleModal>
       ) : null}
 
-      {rtc.remoteScreenStream && rtc.screenStreamReady ? (
+      {rtc.screenViewOpen ? (
         <FullscreenScreenViewer
           stream={rtc.remoteScreenStream}
           label="Transmissão de tela em tela cheia"
+          isScreenShare
+          recoveryState={rtc.screenRecoveryState}
+          onFramesConfirmed={rtc.confirmScreenFramesRecovered}
+          onGetInboundFramesDecoded={rtc.getScreenInboundVideoStats}
+          onRetryReconnect={() => void rtc.retryScreenConnection()}
+          isInPictureInPicture={isInPip}
+          pipSupported={pipSupported}
+          onEnterPip={(w, h) =>
+            void enterNativePictureInPicture({ aspectWidth: w, aspectHeight: h })
+          }
+          messageSignal={messageSignal}
+          myUid={user?.uid ?? null}
+          onSendMessage={handleSendMessage}
+          onCancelPendingMessage={handleCancelPendingMessage}
           connectionPhase={rtc.screenConnPhase}
           onExit={() => void rtc.handleStopScreen()}
         />
@@ -1046,7 +1269,7 @@ export default function App() {
             micMuted={rtc.micMuted}
             cameraMuted={rtc.cameraMuted}
             callError={rtc.callError}
-            onStartCall={rtc.handleStartCall}
+            onStartCall={handleStartCallWithPermissions}
             onEndCall={rtc.handleEndCall}
             onToggleMic={rtc.handleToggleMic}
             onToggleCamera={rtc.handleToggleCamera}
@@ -1065,6 +1288,7 @@ export default function App() {
           controlFeedback={rtc.controlFeedback}
           connectionPhase={rtc.callConnPhase}
           torchOn={rtc.torchOn}
+          torchPending={rtc.torchPending}
           onToggleTorch={rtc.handleToggleTorch}
           onSwitchCamera={rtc.handleSwitchCamera}
           onExit={() => void rtc.handleEndCall()}
@@ -1087,7 +1311,53 @@ export default function App() {
         </SimpleModal>
       ) : null}
 
-      {showNotifPrompt && notifPermission === 'default' ? (
+      {permissionGuidance ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={permissionGuidance.title}
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-[#11141B] border border-white/[0.12] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#5C94FF]/15 border border-[#5C94FF]/30 flex items-center justify-center shrink-0">
+                <Settings className="w-5 h-5 text-[#5C94FF]" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-[#F2F4F8]">
+                  {permissionGuidance.title}
+                </h2>
+                <p className="text-xs text-[#9AA5B8] leading-relaxed">
+                  {permissionGuidance.description}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {permissionGuidance.permanentlyDenied ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void openNativeAppSettings(permissionGuidance.settingsTarget);
+                  }}
+                  className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold cursor-pointer"
+                >
+                  Abrir Configurações
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setPermissionGuidance(null)}
+                className="w-full min-h-[44px] rounded-xl text-xs font-medium text-[#8D98AD] hover:text-[#E2E6EF] cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showNotifPrompt && notifPermission === 'default' && !permissionGuidance ? (
         <div
           role="dialog"
           aria-modal="true"

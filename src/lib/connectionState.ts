@@ -107,3 +107,137 @@ export function formatDurationSeconds(totalSeconds: number): string {
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+export const LOCATION_FRESH_WINDOW_MS = 5 * 60 * 1000;
+
+export type LocationStatusKind =
+  | 'current'
+  | 'stale'
+  | 'sharing_disabled'
+  | 'unavailable'
+  | 'unpaired';
+
+export interface LocationStatusSummary {
+  kind: LocationStatusKind;
+  label: string;
+  detail: string;
+  lat: number | null;
+  lng: number | null;
+  accuracyMeters: number | null;
+  ageMs: number | null;
+  updatedAt: TelemetryDoc['locationUpdatedAt'];
+}
+
+/**
+ * Valida privacidade (locationSharing) e frescor temporal real da localização enviada por E.
+ * Nunca exibe coordenadas antigas como se fossem atuais e nunca expõe coordenadas quando desativado.
+ */
+export function evaluateLocationStatus(params: {
+  isPaired: boolean;
+  telemetry: Pick<
+    TelemetryDoc,
+    'lat' | 'lng' | 'accuracyMeters' | 'locationSharing' | 'locationUpdatedAt' | 'updatedAt'
+  > | null;
+  nowMs?: number;
+}): LocationStatusSummary {
+  const { isPaired, telemetry, nowMs = Date.now() } = params;
+
+  if (!isPaired) {
+    return {
+      kind: 'unpaired',
+      label: 'Aparelho E não conectado',
+      detail: 'Conecte o aplicativo E com o código de pareamento para visualizar a localização.',
+      lat: null,
+      lng: null,
+      accuracyMeters: null,
+      ageMs: null,
+      updatedAt: null,
+    };
+  }
+
+  if (!telemetry || !telemetry.locationSharing) {
+    return {
+      kind: 'sharing_disabled',
+      label: 'Compartilhamento desativado',
+      detail: 'A localização só aparece quando o aparelho E autoriza e ativa o envio no Android.',
+      lat: null,
+      lng: null,
+      accuracyMeters: null,
+      ageMs: null,
+      updatedAt: null,
+    };
+  }
+
+  const hasValidCoords =
+    typeof telemetry.lat === 'number' &&
+    Number.isFinite(telemetry.lat) &&
+    telemetry.lat >= -90 &&
+    telemetry.lat <= 90 &&
+    typeof telemetry.lng === 'number' &&
+    Number.isFinite(telemetry.lng) &&
+    telemetry.lng >= -180 &&
+    telemetry.lng <= 180;
+
+  if (!hasValidCoords) {
+    return {
+      kind: 'unavailable',
+      label: 'Localização indisponível no momento',
+      detail: 'O compartilhamento está ativo, mas o aparelho E ainda não enviou coordenadas GPS válidas.',
+      lat: null,
+      lng: null,
+      accuracyMeters: null,
+      ageMs: null,
+      updatedAt: telemetry.locationUpdatedAt ?? telemetry.updatedAt ?? null,
+    };
+  }
+
+  const accuracy =
+    typeof telemetry.accuracyMeters === 'number' &&
+    Number.isFinite(telemetry.accuracyMeters) &&
+    telemetry.accuracyMeters >= 0
+      ? telemetry.accuracyMeters
+      : null;
+
+  const ts = telemetry.locationUpdatedAt ?? telemetry.updatedAt ?? null;
+  const updatedMs = extractTimestampMs(ts);
+
+  if (updatedMs === null) {
+    return {
+      kind: 'stale',
+      label: 'Localização sem horário confirmado',
+      detail: 'Coordenadas recebidas sem confirmação recente de horário do GPS em E.',
+      lat: telemetry.lat,
+      lng: telemetry.lng,
+      accuracyMeters: accuracy,
+      ageMs: null,
+      updatedAt: ts,
+    };
+  }
+
+  const ageMs = Math.max(0, nowMs - updatedMs);
+  const relative = formatRelativeAgePtBr(ageMs);
+
+  if (ageMs <= LOCATION_FRESH_WINDOW_MS) {
+    return {
+      kind: 'current',
+      label: `Atualizada ${relative}`,
+      detail: 'Localização recente enviada pelo aparelho E.',
+      lat: telemetry.lat,
+      lng: telemetry.lng,
+      accuracyMeters: accuracy,
+      ageMs,
+      updatedAt: ts,
+    };
+  }
+
+  return {
+    kind: 'stale',
+    label: `Localização desatualizada (${relative})`,
+    detail: 'O último ponto GPS de E tem mais de 5 minutos e pode não refletir a posição atual.',
+    lat: telemetry.lat,
+    lng: telemetry.lng,
+    accuracyMeters: accuracy,
+    ageMs,
+    updatedAt: ts,
+  };
+}
