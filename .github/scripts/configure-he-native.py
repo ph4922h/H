@@ -121,6 +121,7 @@ public class HeNativeBridgePlugin extends Plugin {
     private static volatile WeakReference<HeNativeBridgePlugin> activeInstance = new WeakReference<>(null);
     private static volatile boolean screenSharePipEnabled = false;
     private static volatile boolean youtubeSessionActive = false;
+    private static volatile boolean youtubePipActive = false;
     private static volatile int pipAspectWidth = 9;
     private static volatile int pipAspectHeight = 16;
     private static volatile JSObject pendingSharedYouTubeVideo = null;
@@ -203,6 +204,17 @@ public class HeNativeBridgePlugin extends Plugin {
         return builder.build();
     }
 
+    @NonNull
+    public static PictureInPictureParams buildYouTubePipParams() {
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+            .setAspectRatio(new Rational(16, 9));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(false);
+            builder.setSeamlessResizeEnabled(true);
+        }
+        return builder.build();
+    }
+
     public static void applyPipVisualMode(Activity activity, WebView webView, boolean inPip) {
         if (activity == null) return;
         try {
@@ -218,6 +230,26 @@ public class HeNativeBridgePlugin extends Plugin {
             }
             if (inPip && activity.getWindow() != null) {
                 activity.getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+            }
+            HeNativeBridgePlugin inst = activeInstance.get();
+            if (inst != null && inst.youtubePlayerContainer != null) {
+                FrameLayout ytContainer = inst.youtubePlayerContainer;
+                if (inPip && youtubePipActive) {
+                    applyCornerOutline(ytContainer, activity, 0.0d);
+                    FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    );
+                    fullLp.gravity = Gravity.TOP | Gravity.START;
+                    fullLp.leftMargin = 0;
+                    fullLp.topMargin = 0;
+                    ytContainer.setLayoutParams(fullLp);
+                    ytContainer.setVisibility(View.VISIBLE);
+                    ytContainer.bringToFront();
+                    ytContainer.requestLayout();
+                } else if (!inPip && youtubePipActive) {
+                    youtubePipActive = false;
+                }
             }
             if (webView != null) {
                 if (inPip) {
@@ -544,9 +576,55 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void enterYouTubePictureInPicture(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null || !isPipSupported() || youtubePlayerWebView == null || youtubePlayerContainer == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            JSObject res = new JSObject();
+            res.put("entered", false);
+            res.put("supported", isPipSupported());
+            res.put("isInPictureInPicture", false);
+            call.resolve(res);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            boolean entered = false;
+            WebView webView = bridge != null ? bridge.getWebView() : null;
+            try {
+                if (youtubeFullscreenActive) {
+                    applyYouTubeFullscreenLandscapeInternal(activity, false);
+                }
+                youtubePipActive = true;
+                applyPipVisualMode(activity, webView, true);
+                notifyPipChanged(true);
+                entered = activity.enterPictureInPictureMode(buildYouTubePipParams());
+                if (!entered && !activity.isInPictureInPictureMode()) {
+                    youtubePipActive = false;
+                    applyPipVisualMode(activity, webView, false);
+                    notifyPipChanged(false);
+                }
+            } catch (Exception ignored) {
+                entered = false;
+                if (!activity.isInPictureInPictureMode()) {
+                    youtubePipActive = false;
+                    applyPipVisualMode(activity, webView, false);
+                    notifyPipChanged(false);
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("entered", entered);
+            res.put("supported", true);
+            res.put("isInPictureInPicture", activity.isInPictureInPictureMode());
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
     public void setYouTubeSessionActive(PluginCall call) {
         Boolean activeVal = call.getBoolean("active", false);
         youtubeSessionActive = Boolean.TRUE.equals(activeVal);
+        if (!youtubeSessionActive) {
+            youtubePipActive = false;
+        }
         Activity activity = getActivity();
         if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             activity.runOnUiThread(() -> {
@@ -815,52 +893,41 @@ public class HeNativeBridgePlugin extends Plugin {
                 Window window = dialog.getWindow();
                 if (window != null) {
                     WindowCompat.setDecorFitsSystemWindows(window, false);
-                    window.setStatusBarColor(Color.TRANSPARENT);
-                    window.setNavigationBarColor(Color.parseColor("#0A0C10"));
+                    window.setStatusBarColor(Color.parseColor("#0F0F0F"));
+                    window.setNavigationBarColor(Color.parseColor("#0F0F0F"));
                     WindowInsetsControllerCompat ctrl = new WindowInsetsControllerCompat(window, window.getDecorView());
                     ctrl.setAppearanceLightStatusBars(false);
                 }
 
                 float density = activity.getResources().getDisplayMetrics().density;
-                int padH = (int) (14 * density);
-                int baseExtraTop = (int) (12 * density);
-                int padBottom = (int) (10 * density);
+                int padH = (int) (10 * density);
+                int baseExtraTop = (int) (10 * density);
+                int padBottom = (int) (6 * density);
                 int btnSize = (int) (48 * density);
-                int arrowSize = (int) (22 * density);
+                int arrowSize = (int) (24 * density);
                 int arrowPad = (btnSize - arrowSize) / 2;
 
                 LinearLayout root = new LinearLayout(activity);
                 root.setOrientation(LinearLayout.VERTICAL);
-                root.setBackgroundColor(Color.parseColor("#0A0C10"));
+                root.setBackgroundColor(Color.parseColor("#0F0F0F"));
 
-                // Cabeçalho discreto com aparência de vidro fosco (WRAP_CONTENT para nunca esmagar a WebView)
+                // Cabeçalho na mesma cor oficial do YouTube dark mode (#0F0F0F), sem divisória
                 LinearLayout topBar = new LinearLayout(activity);
                 topBar.setOrientation(LinearLayout.HORIZONTAL);
                 topBar.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                GradientDrawable glassBg = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{ Color.parseColor("#CC141A26"), Color.parseColor("#B810141E") }
-                );
-                topBar.setBackground(glassBg);
+                topBar.setBackgroundColor(Color.parseColor("#0F0F0F"));
                 int initialTopPad = resolveStatusBarFallbackPx(activity) + baseExtraTop;
                 topBar.setPadding(padH, initialTopPad, padH, padBottom);
 
+                // Botão de voltar: somente o símbolo da seta, fundo transparente e sem borda
                 ImageButton backBtn = new ImageButton(activity);
                 backBtn.setContentDescription("Voltar");
                 backBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 backBtn.setPadding(arrowPad, arrowPad, arrowPad, arrowPad);
                 backBtn.setImageDrawable(createBackArrowDrawable(density, Color.parseColor("#5C94FF")));
-                GradientDrawable backBg = new GradientDrawable();
-                backBg.setColor(Color.parseColor("#18FFFFFF"));
-                backBg.setCornerRadius(12f * density);
-                backBg.setStroke(Math.max(1, (int) (density * 0.75f)), Color.parseColor("#1FFFFFFF"));
-                backBtn.setBackground(backBg);
+                backBtn.setBackgroundColor(Color.TRANSPARENT);
                 backBtn.setOnClickListener(v -> dismissYouTubeDialogInternal("user_back", true));
                 topBar.addView(backBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
-
-                View topDivider = new View(activity);
-                topDivider.setBackgroundColor(Color.parseColor("#1FFFFFFF"));
-                int dividerHeightPx = Math.max(1, (int) (density * 0.75f));
 
                 // Ajusta a seta para respeitar área segura / barra de status e recorte da tela
                 ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
@@ -874,7 +941,7 @@ public class HeNativeBridgePlugin extends Plugin {
 
                 WebView wv = new WebView(activity);
                 wv.setVisibility(View.VISIBLE);
-                wv.setBackgroundColor(Color.parseColor("#0A0C10"));
+                wv.setBackgroundColor(Color.parseColor("#0F0F0F"));
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
@@ -931,10 +998,6 @@ public class HeNativeBridgePlugin extends Plugin {
                 root.addView(topBar, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ));
-                root.addView(topDivider, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dividerHeightPx
                 ));
                 root.addView(wv, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2097,6 +2160,7 @@ public class HeNativeBridgePlugin extends Plugin {
 
     private void destroyYouTubePlayerInternal() {
         activePlayerInstanceSeq++;
+        youtubePipActive = false;
         if (youtubeFullscreenActive) {
             applyYouTubeFullscreenLandscapeInternal(getActivity(), false);
         }

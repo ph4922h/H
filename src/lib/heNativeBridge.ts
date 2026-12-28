@@ -67,6 +67,7 @@ export interface HeNativeBridgePlugin {
   setYouTubeSessionActive(options: {
     active: boolean;
   }): Promise<{ youtubeSessionActive: boolean; screenSharePipActive: boolean }>;
+  enterYouTubePictureInPicture(): Promise<HeEnterPipResult>;
   setYouTubeFullscreenLandscape(options: {
     active: boolean;
   }): Promise<{ active: boolean }>;
@@ -312,6 +313,17 @@ export async function setNativeYouTubeSessionActive(active: boolean): Promise<vo
     await NativePlugin.setYouTubeSessionActive({ active });
   } catch {
     // ignore
+  }
+}
+
+export async function enterNativeYouTubePictureInPicture(): Promise<HeEnterPipResult> {
+  if (!isNativeAndroid()) {
+    return { entered: false, supported: false, isInPictureInPicture: false };
+  }
+  try {
+    return await NativePlugin.enterYouTubePictureInPicture();
+  } catch {
+    return { entered: false, supported: false, isInPictureInPicture: false };
   }
 }
 

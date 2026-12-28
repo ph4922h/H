@@ -8,6 +8,7 @@ import {
   Home,
   Loader2,
   Maximize2,
+  Minimize2,
   Pause,
   PictureInPicture2,
   Play,
@@ -34,6 +35,7 @@ import {
 import {
   addNativeYouTubePlayerEventListener,
   destroyNativeYouTubePlayer,
+  enterNativeYouTubePictureInPicture,
   getNativeYouTubeEmbedDebugInfo,
   isNativeAndroid,
   mountNativeYouTubePlayer,
@@ -240,6 +242,7 @@ interface YouTubePlayerViewProps {
   phase: YouTubeUiPhase;
   video: YouTubeSelectedVideo | null;
   isMinimized: boolean;
+  isInPip?: boolean;
   authSecondsLeft: number;
   errorMessage: string | null;
   connectionWarning: string | null;
@@ -266,6 +269,7 @@ export function YouTubePlayerView({
   phase,
   video,
   isMinimized,
+  isInPip = false,
   authSecondsLeft,
   errorMessage,
   connectionWarning,
@@ -332,6 +336,18 @@ export function YouTubePlayerView({
     const wrapperEl = playerSlotWrapperRef.current;
     const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (isInPip) {
+      return {
+        left: 0,
+        top: 0,
+        width: viewportWidth,
+        height: viewportHeight,
+        viewportWidth,
+        viewportHeight,
+        visible: shouldMountPlayer && viewportWidth > 0 && viewportHeight > 0,
+        cornerRadiusDp: 0,
+      };
+    }
     if (!hostEl) {
       return {
         left: 0,
@@ -437,20 +453,34 @@ export function YouTubePlayerView({
     }
   };
 
-  const handleOpenInAppMiniplayer = () => {
+  const handleOpenHomeScreenMiniplayer = async () => {
     if (miniplayerNoticeTimerRef.current !== null) {
       window.clearTimeout(miniplayerNoticeTimerRef.current);
+      miniplayerNoticeTimerRef.current = null;
+    }
+    setMiniplayerNotice(null);
+    if (useNativePlayer) {
+      const res = await enterNativeYouTubePictureInPicture();
+      if (!res.entered && !res.isInPictureInPicture) {
+        setMiniplayerNotice(
+          res.supported
+            ? 'Ative Picture-in-Picture para o app H nas configurações do Android para usar o miniplayer na tela inicial.'
+            : 'Este aparelho não oferece suporte a Picture-in-Picture na tela inicial.',
+        );
+        miniplayerNoticeTimerRef.current = window.setTimeout(() => {
+          setMiniplayerNotice(null);
+          miniplayerNoticeTimerRef.current = null;
+        }, 5000);
+      }
+      return;
     }
     setMiniplayerNotice(
-      'Miniplayer ativo dentro do H (sincronizado com E). O Android/YouTube bloqueia sobreposição na tela inicial sem PiP nativo (desativado durante YouTube) ou permissão SYSTEM_ALERT_WINDOW (proibida pelas regras de segurança).',
+      'Miniplayer na tela inicial disponível no app Android (Picture-in-Picture oficial).',
     );
     miniplayerNoticeTimerRef.current = window.setTimeout(() => {
       setMiniplayerNotice(null);
       miniplayerNoticeTimerRef.current = null;
-    }, 6000);
-    if (!isMinimized) {
-      onToggleMinimize();
-    }
+    }, 5000);
   };
 
   // Inicializa o player oficial do YouTube SOMENTE após autorização de E
@@ -719,7 +749,7 @@ export function YouTubePlayerView({
       window.cancelAnimationFrame(raf1);
       window.clearTimeout(t1);
     };
-  }, [useNativePlayer, shouldMountPlayer, isMinimized, isFullscreenLandscape, phase, connectionWarning]);
+  }, [useNativePlayer, shouldMountPlayer, isMinimized, isFullscreenLandscape, isInPip, phase, connectionWarning]);
 
   // Atualiza tempo local continuamente sem disparar comandos de rede (fallback web)
   useEffect(() => {
@@ -988,7 +1018,7 @@ export function YouTubePlayerView({
     );
   }
 
-  // Player oficial do YouTube (mantém o MESMO nó DOM montado ao minimizar — sem PiP nativo!)
+  // Player oficial do YouTube (casinha minimiza dentro do H; botão Miniplayer ativa PiP oficial na tela inicial)
   return (
     <div
       data-testid={
@@ -998,16 +1028,18 @@ export function YouTubePlayerView({
             ? 'youtube_player_minimized'
             : 'youtube_player_expanded'
       }
-      data-youtube-pip-disabled="true"
+      data-pip-root={isInPip ? 'true' : undefined}
       className={
-        isFullscreenLandscape
-          ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
-          : isMinimized
-            ? 'fixed bottom-4 inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden'
-            : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
+        isInPip
+          ? 'fixed inset-0 z-[80] bg-black flex items-center justify-center overflow-hidden'
+          : isFullscreenLandscape
+            ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
+            : isMinimized
+              ? 'fixed bottom-4 inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden'
+              : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
       }
       style={
-        !isMinimized && !isFullscreenLandscape
+        !isMinimized && !isFullscreenLandscape && !isInPip
           ? {
               paddingTop: 'max(1rem, env(safe-area-inset-top))',
               paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
@@ -1015,25 +1047,22 @@ export function YouTubePlayerView({
           : undefined
       }
     >
-      {/* Cabeçalho expandido (limpo: apenas ícone casa, fase e "Encerrar" vermelho sem fundo) */}
-      {!isMinimized && !isFullscreenLandscape ? (
-        <header className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+      {/* Cabeçalho expandido: apenas ícone casa transparente e "Encerrar" vermelho sem fundo */}
+      {!isMinimized && !isFullscreenLandscape && !isInPip ? (
+        <header
+          data-pip-hide="true"
+          className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0"
+        >
           <button
             type="button"
             data-testid="youtube_minimize_button"
             onClick={onToggleMinimize}
-            aria-label="Voltar ao início mantendo o vídeo minimizado"
+            aria-label="Voltar ao início mantendo o vídeo minimizado no H"
             title="Início"
-            className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.08] inline-flex items-center justify-center cursor-pointer"
+            className="min-h-[48px] min-w-[48px] bg-transparent hover:opacity-80 inline-flex items-center justify-center cursor-pointer"
           >
             <Home className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
           </button>
-
-          <div className="min-w-0 text-center flex-1">
-            <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
-              {phaseLabel}
-            </p>
-          </div>
 
           <button
             type="button"
@@ -1050,7 +1079,7 @@ export function YouTubePlayerView({
       {/* Conteúdo principal: quando minimizado, o player segue montado (áudio/vídeo contínuos) */}
       <div
         className={
-          isFullscreenLandscape
+          isInPip || isFullscreenLandscape
             ? 'w-full h-full relative bg-black'
             : isMinimized
               ? 'flex flex-col'
@@ -1059,7 +1088,7 @@ export function YouTubePlayerView({
       >
         <div
           className={
-            isFullscreenLandscape
+            isInPip || isFullscreenLandscape
               ? 'w-full h-full relative'
               : isMinimized
                 ? 'flex items-center gap-3 p-3'
@@ -1068,8 +1097,9 @@ export function YouTubePlayerView({
         >
           <div
             ref={playerSlotWrapperRef}
+            data-pip-video={isInPip ? 'true' : undefined}
             className={
-              isFullscreenLandscape
+              isInPip || isFullscreenLandscape
                 ? 'w-full h-full bg-black relative'
                 : isMinimized
                   ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative'
@@ -1089,26 +1119,35 @@ export function YouTubePlayerView({
             ) : null}
           </div>
 
-          {isFullscreenLandscape ? (
-            <button
-              type="button"
-              data-testid="youtube_fullscreen_pause_button"
-              onClick={handleManualPlayPause}
-              aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
-              className="fixed bottom-4 right-4 z-[75] min-h-[48px] min-w-[48px] bg-transparent text-white/95 hover:text-white flex items-center justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-            >
-              {isPlaying ? (
-                <Pause className="w-7 h-7" aria-hidden="true" />
-              ) : (
-                <Play className="w-7 h-7" aria-hidden="true" />
-              )}
-            </button>
+          {isInPip ? null : isFullscreenLandscape ? (
+            <>
+              <button
+                type="button"
+                data-testid="youtube_fullscreen_exit_button"
+                onClick={handleToggleFullscreenLandscape}
+                aria-label="Voltar à tela normal"
+                title="Voltar à tela normal"
+                className="fixed bottom-4 left-4 z-[75] min-h-[48px] min-w-[48px] bg-transparent text-white/95 hover:text-white flex items-center justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+              >
+                <Minimize2 className="w-7 h-7" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="youtube_fullscreen_pause_button"
+                onClick={handleManualPlayPause}
+                aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+                className="fixed bottom-4 right-4 z-[75] min-h-[48px] min-w-[48px] bg-transparent text-white/95 hover:text-white flex items-center justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+              >
+                {isPlaying ? (
+                  <Pause className="w-7 h-7" aria-hidden="true" />
+                ) : (
+                  <Play className="w-7 h-7" aria-hidden="true" />
+                )}
+              </button>
+            </>
           ) : isMinimized ? (
             <>
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
-                  {phaseLabel}
-                </p>
                 <p className="text-xs font-medium text-[#F2F4F8] truncate">
                   {video?.title || `YouTube · ${video?.videoId ?? ''}`}
                 </p>
@@ -1146,7 +1185,7 @@ export function YouTubePlayerView({
               </div>
             </>
           ) : (
-            <div className="w-full max-w-3xl mx-auto space-y-3">
+            <div data-pip-hide="true" className="w-full max-w-3xl mx-auto space-y-3">
               {connectionWarning ? (
                 <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-200">
                   <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1154,7 +1193,7 @@ export function YouTubePlayerView({
                 </div>
               ) : null}
 
-              {/* Novos controles abaixo do vídeo: Expandir (horizontal) e Miniplayer */}
+              {/* Controles abaixo do vídeo: Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}
               <div className="flex items-center justify-center gap-4 pt-1">
                 <button
                   type="button"
@@ -1170,26 +1209,26 @@ export function YouTubePlayerView({
                 <button
                   type="button"
                   data-testid="youtube_floating_miniplayer_button"
-                  onClick={handleOpenInAppMiniplayer}
-                  aria-label="Abrir miniplayer dentro do H"
-                  title="Miniplayer"
+                  onClick={() => void handleOpenHomeScreenMiniplayer()}
+                  aria-label="Colocar vídeo na tela inicial do celular"
+                  title="Miniplayer na tela inicial"
                   className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.1] inline-flex items-center justify-center cursor-pointer"
                 >
                   <PictureInPicture2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
               </div>
+
+              {miniplayerNotice ? (
+                <p
+                  data-testid="youtube_miniplayer_notice"
+                  className="text-center text-[11px] leading-relaxed text-amber-200/90 px-2"
+                >
+                  {miniplayerNotice}
+                </p>
+              ) : null}
             </div>
           )}
         </div>
-
-        {isMinimized && miniplayerNotice ? (
-          <p
-            data-testid="youtube_miniplayer_notice"
-            className="px-3 pb-2.5 text-[10px] leading-relaxed text-[#9AA5B8]"
-          >
-            {miniplayerNotice}
-          </p>
-        ) : null}
       </div>
     </div>
   );

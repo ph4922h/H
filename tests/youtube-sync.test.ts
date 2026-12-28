@@ -311,7 +311,8 @@ test('contratos estáticos: firestore.rules, App.tsx, YouTubePlayerView, YouTube
 
   const player = readProjectFile('src/components/YouTubePlayerView.tsx');
   assert.match(player, /https:\/\/www\.youtube\.com\/iframe_api/);
-  assert.match(player, /data-youtube-pip-disabled="true"/);
+  assert.match(player, /data-youtube-pip-disabled/);
+  assert.match(player, /data-pip-root=\{isInPip \? 'true' : undefined\}/);
   assert.match(player, /Tentar novamente/);
   assert.match(player, /youtube_minimize_button/);
   assert.match(player, /youtube_expand_button/);
@@ -319,8 +320,10 @@ test('contratos estáticos: firestore.rules, App.tsx, YouTubePlayerView, YouTube
 
   const browser = readProjectFile('src/components/YouTubeBrowserView.tsx');
   assert.match(browser, /YOUTUBE_OFFICIAL_HOME_URL/);
-  assert.match(browser, /X-Frame-Options/);
-  assert.match(browser, /youtube_request_watch_button/);
+  assert.match(browser, /return null;/);
+  assert.doesNotMatch(browser, /Navegador oficial do YouTube aberto em tela cheia/);
+  assert.doesNotMatch(browser, /Selecionar vídeo por link oficial ou ID/);
+  assert.doesNotMatch(browser, /sem extração de streams/);
 
   const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
   assert.match(nativePy, /youtubeSessionActive/);
@@ -737,13 +740,12 @@ test('auditoria 11: diagnóstico real de erros Firestore, Custom Tabs e receptor
   assert.match(bridge, /addNativeSharedYouTubeVideoListener/);
 
   const browser = readProjectFile('src/components/YouTubeBrowserView.tsx');
-  assert.match(browser, /youtube_browser_header/);
-  assert.match(browser, /youtube_browser_back/);
-  assert.match(browser, /youtube_open_official_app/);
+  assert.match(browser, /return null;/);
   assert.match(browser, /isYouTubeShortsUrl/);
   assert.doesNotMatch(browser, /Voltar ao H/);
   assert.doesNotMatch(browser, /youtube_open_custom_tab/);
   assert.doesNotMatch(browser, />Aba integrada</);
+  assert.doesNotMatch(browser, /Navegador oficial do YouTube aberto em tela cheia/);
 
   const app = readProjectFile('src/App.tsx');
   assert.match(app, /consumePendingSharedYouTubeVideo/);
@@ -919,49 +921,57 @@ test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he,
   assert.match(player, /widget_referrer: window\.location\.href/);
 });
 
-test('auditoria 13: cabeçalho fosco do YouTube, bloqueio completo de Shorts, cookies persistentes, novos controles e miniplayer sem SYSTEM_ALERT_WINDOW', () => {
+test('auditoria 13: tela intermediária removida, cabeçalho #0F0F0F com seta transparente, bloqueio de Shorts, controles limpos, sair da tela cheia e Miniplayer PiP oficial sem SYSTEM_ALERT_WINDOW', () => {
   assert.match(YOUTUBE_SHORTS_BLOCKED_MESSAGE, /Shorts/i);
 
   const browser = readProjectFile('src/components/YouTubeBrowserView.tsx');
-  assert.match(browser, /backdrop-blur-\[6px\]/);
-  assert.match(browser, /env\(safe-area-inset-top\)/);
-  assert.match(browser, /<ArrowLeft/);
+  assert.match(browser, /return null;/);
+  assert.match(browser, /isYouTubeShortsUrl\(candidateUrl\)/);
   assert.doesNotMatch(browser, /Voltar ao H/);
   assert.doesNotMatch(browser, /Aba integrada/);
-  assert.match(browser, /isYouTubeShortsUrl\(candidateUrl\)/);
-  assert.match(browser, /isYouTubeShortsUrl\(urlInput\)/);
+  assert.doesNotMatch(browser, /Navegador oficial do YouTube aberto em tela cheia/);
+  assert.doesNotMatch(browser, /Selecionar vídeo por link oficial ou ID/);
+  assert.doesNotMatch(browser, /O login Google segue as políticas oficiais do Android/);
 
   const player = readProjectFile('src/components/YouTubePlayerView.tsx');
-  // Botão Minimizar agora é apenas ícone Home sem rótulo "Minimizar"
-  assert.match(player, /<Home/);
+  // Botão Minimizar agora é apenas ícone Home transparente sem rótulo "Minimizar"
+  assert.match(player, /data-testid="youtube_minimize_button"[\s\S]*?bg-transparent[\s\S]*?<Home/);
   assert.doesNotMatch(player, />Minimizar</);
   // Texto "H: pronto · E: aguardando" removido da UI
   assert.doesNotMatch(player, /H:\s*\{/);
+  // Palavras Pausado/Reproduzindo (phaseLabel) removidas durante o vídeo (expanded e minimized)
+  const playerBody = player.slice(player.indexOf('// Player oficial do YouTube'));
+  assert.doesNotMatch(playerBody, /\{phaseLabel\}/);
   // Botão Encerrar vermelho sem fundo e sem ícone X no cabeçalho
   assert.match(player, /data-testid="youtube_end_button"[\s\S]*?bg-transparent[\s\S]*?text-rose-500[\s\S]*?>\s*Encerrar\s*<\/button>/);
-  // Barra inferior antiga (progresso/timestamps/qualidade/botão pausar inferior) removida
+  // Barra inferior antiga removida
   assert.doesNotMatch(player, /input[\s\S]*type="range"/);
   assert.doesNotMatch(player, /formatPlaybackTime/);
   assert.doesNotMatch(player, /formatYouTubeQualityLabel/);
-  // Dois novos botões abaixo do vídeo: Expandir (horizontal) e Miniplayer
+  // Controles abaixo do vídeo + sair da tela cheia no canto inferior esquerdo + pausa no direito
   assert.match(player, /data-testid="youtube_fullscreen_expand_button"/);
   assert.match(player, /data-testid="youtube_floating_miniplayer_button"/);
   assert.match(player, /'youtube_player_fullscreen'/);
-  assert.match(player, /data-testid="youtube_fullscreen_pause_button"/);
-  assert.match(player, /data-testid="youtube_miniplayer_notice"/);
-  assert.match(player, /setNativeYouTubeFullscreenLandscape/);
+  assert.match(player, /data-testid="youtube_fullscreen_exit_button"[\s\S]*?bottom-4 left-4/);
+  assert.match(player, /data-testid="youtube_fullscreen_pause_button"[\s\S]*?bottom-4 right-4/);
+  assert.match(player, /enterNativeYouTubePictureInPicture/);
   assert.match(player, /<PictureInPicture2/);
-  assert.match(player, /SYSTEM_ALERT_WINDOW/);
 
   const bridge = readProjectFile('src/lib/heNativeBridge.ts');
   assert.match(bridge, /setYouTubeFullscreenLandscape/);
   assert.match(bridge, /setNativeYouTubeFullscreenLandscape/);
+  assert.match(bridge, /enterYouTubePictureInPicture/);
+  assert.match(bridge, /enterNativeYouTubePictureInPicture/);
 
   const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
   assert.match(nativePy, /createBackArrowDrawable/);
   assert.match(nativePy, /LinearLayout topBar = new LinearLayout\(activity\)/);
-  assert.match(nativePy, /GradientDrawable\.Orientation\.TOP_BOTTOM/);
+  assert.match(nativePy, /Color\.parseColor\("#0F0F0F"\)/);
+  assert.match(nativePy, /backBtn\.setBackgroundColor\(Color\.TRANSPARENT\)/);
   assert.match(nativePy, /window\.setLayout\(ViewGroup\.LayoutParams\.MATCH_PARENT, ViewGroup\.LayoutParams\.MATCH_PARENT\)/);
+  assert.match(nativePy, /enterYouTubePictureInPicture/);
+  assert.match(nativePy, /buildYouTubePipParams/);
+  assert.match(nativePy, /youtubePipActive/);
   assert.doesNotMatch(nativePy, /glassLayer\.setRenderEffect/);
   assert.doesNotMatch(nativePy, /topBar\.addView\(glassLayer/);
   assert.match(nativePy, /WindowCompat\.setDecorFitsSystemWindows\(window, false\)/);

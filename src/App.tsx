@@ -2039,11 +2039,12 @@ export default function App() {
         />
       ) : null}
 
-      {/* Player oficial sincronizado do YouTube (com Minimizar interno e SEM PiP nativo) */}
+      {/* Player oficial sincronizado do YouTube (casinha interna + Miniplayer PiP oficial) */}
       <YouTubePlayerView
         phase={yt.phase}
         video={yt.selectedVideo}
         isMinimized={yt.isMinimized}
+        isInPip={isInPip}
         authSecondsLeft={yt.authSecondsLeft}
         errorMessage={yt.errorMessage}
         connectionWarning={yt.connectionWarning}
