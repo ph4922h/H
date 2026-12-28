@@ -273,7 +273,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     inst.youtubeFullscreenControlsVisible = false;
                 }
                 if (inPip && youtubePipActive) {
-                    applyCornerOutline(ytContainer, activity, 0.0d);
+                    applyCornerOutline(ytContainer, activity, 0.0d, false);
                     FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
