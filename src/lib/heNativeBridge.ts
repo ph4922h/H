@@ -67,6 +67,9 @@ export interface HeNativeBridgePlugin {
   setYouTubeSessionActive(options: {
     active: boolean;
   }): Promise<{ youtubeSessionActive: boolean; screenSharePipActive: boolean }>;
+  setYouTubeFullscreenLandscape(options: {
+    active: boolean;
+  }): Promise<{ active: boolean }>;
   openYouTubeBrowser(options?: {
     url?: string;
   }): Promise<{ opened: boolean }>;
@@ -309,6 +312,39 @@ export async function setNativeYouTubeSessionActive(active: boolean): Promise<vo
     await NativePlugin.setYouTubeSessionActive({ active });
   } catch {
     // ignore
+  }
+}
+
+export async function setNativeYouTubeFullscreenLandscape(
+  active: boolean,
+): Promise<boolean> {
+  if (!isNativeAndroid()) {
+    try {
+      const orientation = screen?.orientation as {
+        lock?: (mode: string) => Promise<void>;
+        unlock?: () => void;
+      } | undefined;
+      if (active) {
+        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        }
+        await orientation?.lock?.('landscape');
+      } else {
+        orientation?.unlock?.();
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      }
+      return active;
+    } catch {
+      return active;
+    }
+  }
+  try {
+    const res = await NativePlugin.setYouTubeFullscreenLandscape({ active });
+    return Boolean(res.active);
+  } catch {
+    return false;
   }
 }
 

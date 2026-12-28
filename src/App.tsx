@@ -40,6 +40,7 @@ import {
   YouTubePlayerView,
 } from './components/YouTubePlayerView';
 import { useHeRtcSession } from './hooks/useHeRtcSession';
+import { useLockStateRecovery } from './hooks/useLockStateRecovery';
 import { useYouTubeSession } from './hooks/useYouTubeSession';
 import {
   FOREGROUND_LOCK_CHECK_INTERVAL_MS,
@@ -556,6 +557,18 @@ export default function App() {
       void setNativeScreenSharePipState({ active: false });
     }
   }, []);
+
+  useLockStateRecovery({
+    roomCode,
+    isPaired,
+    isLocalOnline,
+    isAppForeground,
+    lockKind: lockStatus.kind,
+    lockAgeMs: lockStatus.ageMs,
+    liveLockState,
+    onTelemetryFetched: setTelemetry,
+    onProbeDataChannel: rtc.requestLockStateProbe,
+  });
 
   const yt = useYouTubeSession({
     roomCode,

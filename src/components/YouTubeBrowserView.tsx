@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  ExternalLink,
   Play,
   Search,
   ShieldAlert,
@@ -13,15 +12,16 @@ import {
   addNativeYouTubeVideoListener,
   closeNativeYouTubeBrowser,
   isNativeAndroid,
-  openExternalBrowserUrl,
   openNativeYouTubeBrowser,
   openOfficialYouTubeApp,
   openYouTubeCustomTab,
 } from '../lib/heNativeBridge';
 import {
   YOUTUBE_OFFICIAL_HOME_URL,
+  YOUTUBE_SHORTS_BLOCKED_MESSAGE,
   buildSelectedVideoFromUrlOrId,
   buildYouTubeThumbnailUrl,
+  isYouTubeShortsUrl,
   type YouTubeSelectedVideo,
 } from '../lib/youtubeHelpers';
 
@@ -53,8 +53,13 @@ export function YouTubeBrowserView({
     const setup = async () => {
       const hVideo = await addNativeYouTubeVideoListener((payload) => {
         if (!active) return;
+        const candidateUrl = payload.videoUrl || payload.videoId;
+        if (isYouTubeShortsUrl(candidateUrl)) {
+          setNativeNote(YOUTUBE_SHORTS_BLOCKED_MESSAGE);
+          return;
+        }
         const selected = buildSelectedVideoFromUrlOrId(
-          payload.videoUrl || payload.videoId,
+          candidateUrl,
           payload.title ?? null,
         );
         if (selected) {
@@ -76,7 +81,7 @@ export function YouTubeBrowserView({
       const hAuth = await addNativeYouTubeAuthListener(() => {
         if (!active) return;
         setNativeNote(
-          'Por política OAuth do Google, o login web abre em aba integrada (Chrome Custom Tabs) dentro do H. Você também pode escolher vídeos direto no app oficial do YouTube (já logado) e usar Compartilhar → H & E.',
+          'Por política OAuth do Google, o login web abre fora da WebView em uma aba segura e os cookies não são compartilhados com a WebView. Para assistir usando sua conta já logada, abra o app oficial do YouTube e use Compartilhar → H & E.',
         );
       });
       if (hAuth) handles.push(hAuth);
@@ -137,11 +142,16 @@ export function YouTubeBrowserView({
 
   const handleParseSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (isYouTubeShortsUrl(urlInput)) {
+      setPreviewVideo(null);
+      setInputError(YOUTUBE_SHORTS_BLOCKED_MESSAGE);
+      return;
+    }
     const parsed = buildSelectedVideoFromUrlOrId(urlInput);
     if (!parsed) {
       setPreviewVideo(null);
       setInputError(
-        'Cole um link oficial do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...) ou o ID de 11 caracteres.',
+        'Cole um link oficial de vídeo normal do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...) ou o ID de 11 caracteres.',
       );
       return;
     }
@@ -162,34 +172,24 @@ export function YouTubeBrowserView({
       data-testid="youtube_browser_view"
       className="fixed inset-0 z-[55] bg-[#0A0C10] text-[#F2F4F8] flex flex-col"
       style={{
-        paddingTop: 'max(1rem, env(safe-area-inset-top))',
         paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
       }}
     >
-      <header className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+      <header
+        data-testid="youtube_browser_header"
+        className="px-4 pb-3 border-b border-white/[0.08] bg-[#0A0C10]/70 backdrop-blur-[6px] flex items-center shrink-0"
+        style={{
+          paddingTop: 'max(1.75rem, calc(env(safe-area-inset-top) + 0.75rem))',
+        }}
+      >
         <button
           type="button"
           data-testid="youtube_browser_back"
           onClick={onClose}
-          aria-label="Voltar ao H"
-          className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.08] flex items-center justify-center cursor-pointer"
+          aria-label="Voltar"
+          className="min-h-[48px] min-w-[48px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] flex items-center justify-center cursor-pointer"
         >
           <ArrowLeft className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-        </button>
-
-        <div className="flex items-center gap-2 min-w-0 flex-1 justify-center">
-          <Youtube className="w-5 h-5 text-red-500 shrink-0" aria-hidden="true" />
-          <h1 className="text-sm font-semibold truncate">YouTube</h1>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleOpenExternalYouTube}
-          aria-label="Abrir YouTube no navegador oficial"
-          title="Abrir no navegador"
-          className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.08] flex items-center justify-center cursor-pointer"
-        >
-          <ExternalLink className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
         </button>
       </header>
 
@@ -237,26 +237,15 @@ export function YouTubeBrowserView({
               </button>
 
               {nativeAndroid ? (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    data-testid="youtube_open_custom_tab"
-                    onClick={() => void openYouTubeCustomTab(YOUTUBE_OFFICIAL_HOME_URL)}
-                    className="min-h-[48px] px-3 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#5C94FF]" aria-hidden="true" />
-                    <span>Aba integrada</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="youtube_open_official_app"
-                    onClick={() => void handleOpenOfficialYouTubeApp()}
-                    className="min-h-[48px] px-3 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Youtube className="w-3.5 h-3.5 shrink-0 text-red-500" aria-hidden="true" />
-                    <span>App YouTube</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="youtube_open_official_app"
+                  onClick={() => void handleOpenOfficialYouTubeApp()}
+                  className="w-full min-h-[48px] px-3 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Youtube className="w-3.5 h-3.5 shrink-0 text-red-500" aria-hidden="true" />
+                  <span>App YouTube</span>
+                </button>
               ) : null}
             </div>
           )}

@@ -15,7 +15,8 @@ export type ScreenRecoveryState = 'idle' | 'reconnecting' | 'timed_out';
 
 export type DeviceControlPayload =
   | { type: 'torch'; enabled: boolean }
-  | { type: 'switch_camera' };
+  | { type: 'switch_camera' }
+  | { type: 'request_lock_state' };
 
 export type DeviceControlAckPayload =
   | { type: 'torch_state'; enabled: boolean }

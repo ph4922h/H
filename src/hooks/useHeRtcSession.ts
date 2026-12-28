@@ -2125,8 +2125,9 @@ export function useHeRtcSession({
   const sendDeviceControl = useCallback(
     (payload: DeviceControlPayload): boolean => {
       const channel = callDataChannelRef.current;
+      const silent = payload.type === 'torch' || payload.type === 'request_lock_state';
       if (!channel || channel.readyState !== 'open') {
-        if (payload.type !== 'torch') {
+        if (!silent) {
           showTimedControlFeedback(
             'Canal de controle ainda não está aberto.',
             3000,
@@ -2138,7 +2139,7 @@ export function useHeRtcSession({
         channel.send(JSON.stringify(payload));
         return true;
       } catch {
-        if (payload.type !== 'torch') {
+        if (!silent) {
           showTimedControlFeedback('Não foi possível enviar o comando.', 3000);
         }
         return false;
@@ -2146,6 +2147,10 @@ export function useHeRtcSession({
     },
     [showTimedControlFeedback],
   );
+
+  const requestLockStateProbe = useCallback((): boolean => {
+    return sendDeviceControl({ type: 'request_lock_state' });
+  }, [sendDeviceControl]);
 
   const handleToggleTorch = useCallback(() => {
     if (torchPending) return;
@@ -2347,6 +2352,7 @@ export function useHeRtcSession({
     handleStopScreen,
     handleToggleTorch,
     handleSwitchCamera,
+    requestLockStateProbe,
     localFacingMode,
     handleSwitchLocalCamera,
     switchingLocalCamera,

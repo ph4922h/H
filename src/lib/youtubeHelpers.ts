@@ -7,6 +7,8 @@ export const YOUTUBE_SYNC_INTERVAL_MS = 5_000;
 export const YOUTUBE_DRIFT_THRESHOLD_SEC = 1.5;
 export const YOUTUBE_PREFERRED_QUALITY = 'hd1080';
 export const YOUTUBE_READY_TIMEOUT_MS = 15_000;
+export const YOUTUBE_SHORTS_BLOCKED_MESSAGE =
+  'Shorts não estão disponíveis para reprodução conjunta. Escolha um vídeo normal do YouTube.';
 export const MAX_ACTION_SEQ = 100_000_000;
 export const YOUTUBE_ACTION_SEQ_EXHAUSTED_MESSAGE =
   'Limite de sequência de sincronização atingido. Encerre e inicie uma nova sessão.';
@@ -98,7 +100,39 @@ const GOOGLE_AUTH_HOSTS = new Set([
 ]);
 
 /**
- * Extrai o ID oficial de 11 caracteres de URLs do YouTube ou de um ID direto.
+ * Identifica URLs oficiais de YouTube Shorts para bloqueio completo na integração H ↔ E.
+ */
+export function isYouTubeShortsUrl(rawInput: string): boolean {
+  const input = rawInput.trim();
+  if (!input) return false;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    try {
+      parsed = new URL(`https://${input}`);
+    } catch {
+      return false;
+    }
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_YT_HOSTS.has(host)) {
+    return false;
+  }
+
+  const path = parsed.pathname.toLowerCase();
+  return path === '/shorts' || path.startsWith('/shorts/');
+}
+
+/**
+ * Extrai o ID oficial de 11 caracteres de URLs de vídeos normais do YouTube ou de um ID direto.
+ * URLs de Shorts (/shorts/...) são explicitamente recusadas.
  * Não realiza extração de streams nem contorna restrições da plataforma.
  */
 export function extractYouTubeVideoId(rawInput: string): string | null {
@@ -129,6 +163,10 @@ export function extractYouTubeVideoId(rawInput: string): string | null {
     return null;
   }
 
+  if (isYouTubeShortsUrl(parsed.toString())) {
+    return null;
+  }
+
   if (host === 'youtu.be' || host === 'www.youtu.be') {
     const seg = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
     return VIDEO_ID_REGEX.test(seg) ? seg : null;
@@ -142,8 +180,7 @@ export function extractYouTubeVideoId(rawInput: string): string | null {
   const segments = parsed.pathname.split('/').filter(Boolean);
   if (
     segments.length >= 2 &&
-    (segments[0] === 'shorts' ||
-      segments[0] === 'embed' ||
+    (segments[0] === 'embed' ||
       segments[0] === 'live' ||
       segments[0] === 'v')
   ) {

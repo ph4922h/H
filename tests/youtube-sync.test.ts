@@ -13,6 +13,7 @@ import {
   YOUTUBE_PREFERRED_QUALITY,
   YOUTUBE_READY_TIMEOUT_MS,
   YOUTUBE_REFERRER_POLICY,
+  YOUTUBE_SHORTS_BLOCKED_MESSAGE,
   buildOfficialYouTubeWatchUrl,
   buildSelectedVideoFromUrlOrId,
   buildYouTubeEmbedOrigin,
@@ -31,6 +32,7 @@ import {
   isAllowedYouTubePlayerNavigation,
   isGoogleAuthUrl,
   isOfficialYouTubeHost,
+  isYouTubeShortsUrl,
   mapYouTubeIFrameError,
   mergeYouTubeSignalTransaction,
   resolveHandshakeStartPositionSec,
@@ -87,7 +89,11 @@ test('identificação de IDs e URLs oficiais do YouTube (watch, youtu.be, shorts
     'AbC123_-xyz',
   );
   assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?si=abc'), 'dQw4w9WgXcQ');
-  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  // Shorts são estritamente bloqueados
+  assert.equal(isYouTubeShortsUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'), true);
+  assert.equal(isYouTubeShortsUrl('https://m.youtube.com/shorts/dQw4w9WgXcQ?feature=share'), true);
+  assert.equal(isYouTubeShortsUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), false);
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), null);
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/live/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 
@@ -731,9 +737,13 @@ test('auditoria 11: diagnóstico real de erros Firestore, Custom Tabs e receptor
   assert.match(bridge, /addNativeSharedYouTubeVideoListener/);
 
   const browser = readProjectFile('src/components/YouTubeBrowserView.tsx');
-  assert.match(browser, /youtube_open_custom_tab/);
+  assert.match(browser, /youtube_browser_header/);
+  assert.match(browser, /youtube_browser_back/);
   assert.match(browser, /youtube_open_official_app/);
-  assert.match(browser, /Chrome Custom Tabs/);
+  assert.match(browser, /isYouTubeShortsUrl/);
+  assert.doesNotMatch(browser, /Voltar ao H/);
+  assert.doesNotMatch(browser, /youtube_open_custom_tab/);
+  assert.doesNotMatch(browser, />Aba integrada</);
 
   const app = readProjectFile('src/App.tsx');
   assert.match(app, /consumePendingSharedYouTubeVideo/);
@@ -909,4 +919,58 @@ test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he,
   assert.match(player, /widget_referrer: window\.location\.href/);
 });
 
+test('auditoria 13: cabeçalho fosco do YouTube, bloqueio completo de Shorts, cookies persistentes, novos controles e miniplayer sem SYSTEM_ALERT_WINDOW', () => {
+  assert.match(YOUTUBE_SHORTS_BLOCKED_MESSAGE, /Shorts/i);
 
+  const browser = readProjectFile('src/components/YouTubeBrowserView.tsx');
+  assert.match(browser, /backdrop-blur-\[6px\]/);
+  assert.match(browser, /env\(safe-area-inset-top\)/);
+  assert.match(browser, /<ArrowLeft/);
+  assert.doesNotMatch(browser, /Voltar ao H/);
+  assert.doesNotMatch(browser, /Aba integrada/);
+  assert.match(browser, /isYouTubeShortsUrl\(candidateUrl\)/);
+  assert.match(browser, /isYouTubeShortsUrl\(urlInput\)/);
+
+  const player = readProjectFile('src/components/YouTubePlayerView.tsx');
+  // Botão Minimizar agora é apenas ícone Home sem rótulo "Minimizar"
+  assert.match(player, /<Home/);
+  assert.doesNotMatch(player, />Minimizar</);
+  // Texto "H: pronto · E: aguardando" removido da UI
+  assert.doesNotMatch(player, /H:\s*\{/);
+  // Botão Encerrar vermelho sem fundo e sem ícone X no cabeçalho
+  assert.match(player, /data-testid="youtube_end_button"[\s\S]*?bg-transparent[\s\S]*?text-rose-500[\s\S]*?>\s*Encerrar\s*<\/button>/);
+  // Barra inferior antiga (progresso/timestamps/qualidade/botão pausar inferior) removida
+  assert.doesNotMatch(player, /input[\s\S]*type="range"/);
+  assert.doesNotMatch(player, /formatPlaybackTime/);
+  assert.doesNotMatch(player, /formatYouTubeQualityLabel/);
+  // Dois novos botões abaixo do vídeo: Expandir (horizontal) e Miniplayer
+  assert.match(player, /data-testid="youtube_fullscreen_expand_button"/);
+  assert.match(player, /data-testid="youtube_floating_miniplayer_button"/);
+  assert.match(player, /'youtube_player_fullscreen'/);
+  assert.match(player, /data-testid="youtube_fullscreen_pause_button"/);
+  assert.match(player, /data-testid="youtube_miniplayer_notice"/);
+  assert.match(player, /setNativeYouTubeFullscreenLandscape/);
+  assert.match(player, /<PictureInPicture2/);
+  assert.match(player, /SYSTEM_ALERT_WINDOW/);
+
+  const bridge = readProjectFile('src/lib/heNativeBridge.ts');
+  assert.match(bridge, /setYouTubeFullscreenLandscape/);
+  assert.match(bridge, /setNativeYouTubeFullscreenLandscape/);
+
+  const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
+  assert.match(nativePy, /createBackArrowDrawable/);
+  assert.match(nativePy, /RenderEffect\.createBlurEffect/);
+  assert.match(nativePy, /WindowCompat\.setDecorFitsSystemWindows\(window, false\)/);
+  assert.match(nativePy, /WindowInsetsCompat\.Type\.systemBars\(\)/);
+  assert.match(nativePy, /injectYouTubeShortsBlocker/);
+  assert.match(nativePy, /isYouTubeShortsUri/);
+  assert.match(nativePy, /CookieManager\.getInstance\(\)\.flush\(\)/);
+  assert.match(nativePy, /setDatabaseEnabled\(true\)/);
+  assert.match(nativePy, /setYouTubeFullscreenLandscape/);
+  assert.match(nativePy, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+  assert.match(nativePy, /youtubeSessionActive/);
+  assert.doesNotMatch(nativePy, /SYSTEM_ALERT_WINDOW/);
+
+  const manifestPy = readProjectFile('.github/scripts/configure-android-permissions.py');
+  assert.match(manifestPy, /if "android\.permission\.SYSTEM_ALERT_WINDOW" in verified_perms:/);
+});

@@ -5,10 +5,11 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Home,
   Loader2,
   Maximize2,
-  Minimize2,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCw,
   WifiOff,
@@ -23,8 +24,6 @@ import {
   YOUTUBE_PREFERRED_QUALITY,
   YOUTUBE_REFERRER_POLICY,
   buildYouTubeThumbnailUrl,
-  formatPlaybackTime,
-  formatYouTubeQualityLabel,
   getYouTubePhaseLabel,
   mapYouTubeIFrameError,
   shouldSeekForDrift,
@@ -39,6 +38,7 @@ import {
   isNativeAndroid,
   mountNativeYouTubePlayer,
   sendNativeYouTubePlayerCommand,
+  setNativeYouTubeFullscreenLandscape,
   updateNativeYouTubePlayerLayout,
   type YouTubeEmbedDebugInfo,
 } from '../lib/heNativeBridge';
@@ -269,11 +269,11 @@ export function YouTubePlayerView({
   authSecondsLeft,
   errorMessage,
   connectionWarning,
-  hReady,
-  eReady,
+  hReady: _hReady,
+  eReady: _eReady,
   isPlaying,
   currentPositionSec,
-  actualQuality,
+  actualQuality: _actualQuality,
   remoteCommand,
   onToggleMinimize,
   onRetryAuth,
@@ -282,7 +282,7 @@ export function YouTubePlayerView({
   onPlayerReady,
   onLocalPlay,
   onLocalPause,
-  onLocalSeek,
+  onLocalSeek: _onLocalSeek,
   onLocalProgress,
   onLocalQuality,
   onPlayerError,
@@ -294,11 +294,14 @@ export function YouTubePlayerView({
   const lastAppliedCmdIdRef = useRef<number>(0);
   const nativePosRef = useRef<number>(0);
   const nativeMountedRef = useRef<boolean>(false);
-  const [durationSec, setDurationSec] = useState(0);
   const [playerReadyLocal, setPlayerReadyLocal] = useState(false);
+  const [isFullscreenLandscape, setIsFullscreenLandscape] = useState(false);
+  const [miniplayerNotice, setMiniplayerNotice] = useState<string | null>(null);
   const [debugInfo, setDebugInfo] = useState<YouTubeEmbedDebugInfo | null>(null);
   const [showDiagPanel, setShowDiagPanel] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
+  const fullscreenHistoryPushedRef = useRef(false);
+  const miniplayerNoticeTimerRef = useRef<number | null>(null);
 
   const useNativePlayer = isNativeAndroid();
 
@@ -378,8 +381,76 @@ export function YouTubePlayerView({
       viewportWidth,
       viewportHeight,
       visible,
-      cornerRadiusDp: isMinimized ? 8 : 16,
+      cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 8 : 16,
     };
+  };
+
+  // Gerencia orientação horizontal/fullscreen e retorno pelo botão Voltar do Android
+  useEffect(() => {
+    if (!isFullscreenLandscape) return;
+    void setNativeYouTubeFullscreenLandscape(true);
+    if (!fullscreenHistoryPushedRef.current) {
+      try {
+        window.history.pushState({ heYtFullscreen: true }, '');
+        fullscreenHistoryPushedRef.current = true;
+      } catch {
+        // ignore history error
+      }
+    }
+    const handlePopState = () => {
+      fullscreenHistoryPushedRef.current = false;
+      setIsFullscreenLandscape(false);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      void setNativeYouTubeFullscreenLandscape(false);
+    };
+  }, [isFullscreenLandscape]);
+
+  // Sai do fullscreen automaticamente se a sessão encerrar, minimizar ou entrar em erro
+  useEffect(() => {
+    if (isFullscreenLandscape && (!shouldMountPlayer || isMinimized)) {
+      fullscreenHistoryPushedRef.current = false;
+      setIsFullscreenLandscape(false);
+    }
+  }, [isFullscreenLandscape, isMinimized, shouldMountPlayer]);
+
+  useEffect(() => {
+    return () => {
+      if (miniplayerNoticeTimerRef.current !== null) {
+        window.clearTimeout(miniplayerNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleToggleFullscreenLandscape = () => {
+    if (isFullscreenLandscape) {
+      if (fullscreenHistoryPushedRef.current) {
+        fullscreenHistoryPushedRef.current = false;
+        window.history.back();
+      } else {
+        setIsFullscreenLandscape(false);
+      }
+    } else {
+      setIsFullscreenLandscape(true);
+    }
+  };
+
+  const handleOpenInAppMiniplayer = () => {
+    if (miniplayerNoticeTimerRef.current !== null) {
+      window.clearTimeout(miniplayerNoticeTimerRef.current);
+    }
+    setMiniplayerNotice(
+      'Miniplayer ativo dentro do H (sincronizado com E). O Android/YouTube bloqueia sobreposição na tela inicial sem PiP nativo (desativado durante YouTube) ou permissão SYSTEM_ALERT_WINDOW (proibida pelas regras de segurança).',
+    );
+    miniplayerNoticeTimerRef.current = window.setTimeout(() => {
+      setMiniplayerNotice(null);
+      miniplayerNoticeTimerRef.current = null;
+    }, 6000);
+    if (!isMinimized) {
+      onToggleMinimize();
+    }
   };
 
   // Inicializa o player oficial do YouTube SOMENTE após autorização de E
@@ -390,7 +461,6 @@ export function YouTubePlayerView({
 
     let cancelled = false;
     setPlayerReadyLocal(false);
-    setDurationSec(0);
     nativePosRef.current = 0;
 
     if (useNativePlayer) {
@@ -407,9 +477,6 @@ export function YouTubePlayerView({
       const startNativePlayer = async () => {
         listenerHandle = await addNativeYouTubePlayerEventListener((ev) => {
           if (cancelled) return;
-          if (typeof ev.durationSec === 'number' && Number.isFinite(ev.durationSec) && ev.durationSec > 0) {
-            setDurationSec(ev.durationSec);
-          }
           if (ev.event === 'ready') {
             onLocalQualityRef.current(ev.quality || YOUTUBE_PREFERRED_QUALITY);
             setPlayerReadyLocal(true);
@@ -550,8 +617,6 @@ export function YouTubePlayerView({
               } catch {
                 // O player oficial decide a qualidade final disponível
               }
-              const dur = Number(event.target.getDuration?.() ?? 0);
-              if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
               onLocalQualityRef.current(
                 event.target.getPlaybackQuality?.() || YOUTUBE_PREFERRED_QUALITY,
               );
@@ -562,8 +627,6 @@ export function YouTubePlayerView({
               if (cancelled) return;
               const q = event.target.getPlaybackQuality?.();
               if (q) onLocalQualityRef.current(q);
-              const dur = Number(event.target.getDuration?.() ?? 0);
-              if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
 
               if (Date.now() < suppressLocalUntilRef.current) {
                 return;
@@ -656,7 +719,7 @@ export function YouTubePlayerView({
       window.cancelAnimationFrame(raf1);
       window.clearTimeout(t1);
     };
-  }, [useNativePlayer, shouldMountPlayer, isMinimized, phase, connectionWarning]);
+  }, [useNativePlayer, shouldMountPlayer, isMinimized, isFullscreenLandscape, phase, connectionWarning]);
 
   // Atualiza tempo local continuamente sem disparar comandos de rede (fallback web)
   useEffect(() => {
@@ -667,8 +730,6 @@ export function YouTubePlayerView({
       try {
         const t = Number(p.getCurrentTime?.() ?? 0);
         if (Number.isFinite(t)) onLocalProgressRef.current(t);
-        const dur = Number(p.getDuration?.() ?? 0);
-        if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
       } catch {
         // ignore read error
       }
@@ -768,31 +829,6 @@ export function YouTubePlayerView({
         p.playVideo();
         onLocalPlay(pos);
       }
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleSeekInput = (value: number) => {
-    if (useNativePlayer) {
-      suppressLocalUntilRef.current = Date.now() + 600;
-      nativePosRef.current = value;
-      void sendNativeYouTubePlayerCommand({
-        kind: 'seek',
-        positionSec: value,
-        suppressMs: 600,
-        driftThresholdSec: 0.1,
-      });
-      onLocalSeek(value);
-      return;
-    }
-
-    const p = playerInstanceRef.current;
-    if (!p) return;
-    suppressLocalUntilRef.current = Date.now() + 600;
-    try {
-      p.seekTo(value, true);
-      onLocalSeek(value);
     } catch {
       // ignore
     }
@@ -955,15 +991,23 @@ export function YouTubePlayerView({
   // Player oficial do YouTube (mantém o MESMO nó DOM montado ao minimizar — sem PiP nativo!)
   return (
     <div
-      data-testid={isMinimized ? 'youtube_player_minimized' : 'youtube_player_expanded'}
+      data-testid={
+        isFullscreenLandscape
+          ? 'youtube_player_fullscreen'
+          : isMinimized
+            ? 'youtube_player_minimized'
+            : 'youtube_player_expanded'
+      }
       data-youtube-pip-disabled="true"
       className={
-        isMinimized
-          ? 'fixed bottom-4 inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden'
-          : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
+        isFullscreenLandscape
+          ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
+          : isMinimized
+            ? 'fixed bottom-4 inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden'
+            : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
       }
       style={
-        !isMinimized
+        !isMinimized && !isFullscreenLandscape
           ? {
               paddingTop: 'max(1rem, env(safe-area-inset-top))',
               paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
@@ -971,26 +1015,23 @@ export function YouTubePlayerView({
           : undefined
       }
     >
-      {/* Cabeçalho expandido */}
-      {!isMinimized ? (
+      {/* Cabeçalho expandido (limpo: apenas ícone casa, fase e "Encerrar" vermelho sem fundo) */}
+      {!isMinimized && !isFullscreenLandscape ? (
         <header className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             data-testid="youtube_minimize_button"
             onClick={onToggleMinimize}
-            aria-label="Minimizar player dentro do H"
-            className="min-h-[48px] px-3 rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.08] text-xs font-medium text-[#E2E6EF] inline-flex items-center gap-1.5 cursor-pointer"
+            aria-label="Voltar ao início mantendo o vídeo minimizado"
+            title="Início"
+            className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.08] inline-flex items-center justify-center cursor-pointer"
           >
-            <Minimize2 className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-            <span>Minimizar</span>
+            <Home className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
           </button>
 
           <div className="min-w-0 text-center flex-1">
             <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
               {phaseLabel}
-            </p>
-            <p className="text-[10px] text-[#8D98AD] truncate">
-              H: {hReady ? 'pronto' : 'carregando'} · E: {eReady ? 'pronto' : 'aguardando'}
             </p>
           </div>
 
@@ -999,149 +1040,156 @@ export function YouTubePlayerView({
             data-testid="youtube_end_button"
             onClick={onEndSession}
             aria-label="Encerrar reprodução nos dois dispositivos"
-            className="min-h-[48px] px-3 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[48px] px-2 bg-transparent hover:opacity-80 text-sm font-semibold text-rose-500 inline-flex items-center justify-center cursor-pointer"
           >
-            <X className="w-4 h-4" aria-hidden="true" />
-            <span>Encerrar</span>
+            Encerrar
           </button>
         </header>
       ) : null}
 
-      {/* Conteúdo principal: quando minimizado, o iframe segue montado (áudio/vídeo contínuos) */}
+      {/* Conteúdo principal: quando minimizado, o player segue montado (áudio/vídeo contínuos) */}
       <div
         className={
-          isMinimized
-            ? 'flex items-center gap-3 p-3'
-            : 'flex-1 flex flex-col justify-center px-4 py-4 gap-4 overflow-y-auto'
+          isFullscreenLandscape
+            ? 'w-full h-full relative bg-black'
+            : isMinimized
+              ? 'flex flex-col'
+              : 'flex-1 flex flex-col justify-center px-4 py-4 gap-4 overflow-y-auto'
         }
       >
         <div
-          ref={playerSlotWrapperRef}
           className={
-            isMinimized
-              ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative'
-              : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
+            isFullscreenLandscape
+              ? 'w-full h-full relative'
+              : isMinimized
+                ? 'flex items-center gap-3 p-3'
+                : 'w-full flex flex-col gap-4'
           }
         >
-          <div ref={playerHostRef} className="w-full h-full" />
-          {!playerReadyLocal && video ? (
-            <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none">
-              <img
-                src={buildYouTubeThumbnailUrl(video.videoId)}
-                alt=""
-                className="absolute inset-0 w-full h-full object-cover opacity-35"
-              />
-              <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF] relative z-10" />
-            </div>
-          ) : null}
-        </div>
-
-        {isMinimized ? (
-          <>
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
-                {phaseLabel}
-              </p>
-              <p className="text-xs font-medium text-[#F2F4F8] truncate">
-                {video?.title || `YouTube · ${video?.videoId ?? ''}`}
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleManualPlayPause}
-                aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
-                className="min-h-[48px] min-w-[48px] rounded-xl bg-[#171B24] border border-white/[0.1] flex items-center justify-center cursor-pointer"
-              >
-                {isPlaying ? (
-                  <Pause className="w-4 h-4 text-[#F2F4F8]" />
-                ) : (
-                  <Play className="w-4 h-4 text-[#F2F4F8]" />
-                )}
-              </button>
-              <button
-                type="button"
-                data-testid="youtube_expand_button"
-                onClick={onToggleMinimize}
-                aria-label="Expandir player"
-                className="min-h-[48px] min-w-[48px] rounded-xl bg-[#171B24] border border-white/[0.1] flex items-center justify-center cursor-pointer"
-              >
-                <Maximize2 className="w-4 h-4 text-[var(--color-accent)]" />
-              </button>
-              <button
-                type="button"
-                onClick={onEndSession}
-                aria-label="Encerrar sessão"
-                className="min-h-[48px] min-w-[48px] rounded-xl bg-rose-500/90 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4 text-white" />
-              </button>
-            </div>
-          </>
-        ) : (
-          <div className="w-full max-w-3xl mx-auto space-y-4">
-            {connectionWarning ? (
-              <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-200">
-                <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{connectionWarning}</span>
+          <div
+            ref={playerSlotWrapperRef}
+            className={
+              isFullscreenLandscape
+                ? 'w-full h-full bg-black relative'
+                : isMinimized
+                  ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative'
+                  : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
+            }
+          >
+            <div ref={playerHostRef} className="w-full h-full" />
+            {!playerReadyLocal && video ? (
+              <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none">
+                <img
+                  src={buildYouTubeThumbnailUrl(video.videoId)}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover opacity-35"
+                />
+                <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF] relative z-10" />
               </div>
             ) : null}
+          </div>
 
-            <div className="rounded-2xl bg-[#11141B] border border-white/[0.08] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[#9AA5B8]">
-                <span className="truncate font-medium text-[#E2E6EF]">
-                  {video?.title || `Vídeo ${video?.videoId ?? ''}`}
-                </span>
-                <span className="shrink-0 font-mono text-[#7AA8FF]">
-                  {formatYouTubeQualityLabel(actualQuality)}
-                </span>
+          {isFullscreenLandscape ? (
+            <button
+              type="button"
+              data-testid="youtube_fullscreen_pause_button"
+              onClick={handleManualPlayPause}
+              aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+              className="fixed bottom-4 right-4 z-[75] min-h-[48px] min-w-[48px] bg-transparent text-white/95 hover:text-white flex items-center justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+            >
+              {isPlaying ? (
+                <Pause className="w-7 h-7" aria-hidden="true" />
+              ) : (
+                <Play className="w-7 h-7" aria-hidden="true" />
+              )}
+            </button>
+          ) : isMinimized ? (
+            <>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
+                  {phaseLabel}
+                </p>
+                <p className="text-xs font-medium text-[#F2F4F8] truncate">
+                  {video?.title || `YouTube · ${video?.videoId ?? ''}`}
+                </p>
               </div>
-
-              <div className="flex items-center gap-3">
-                <span className="font-mono tabular-nums text-[11px] text-[#9AA5B8] w-10">
-                  {formatPlaybackTime(currentPositionSec)}
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(1, Math.floor(durationSec))}
-                  step={1}
-                  value={Math.min(
-                    Math.max(0, Math.floor(currentPositionSec)),
-                    Math.max(1, Math.floor(durationSec)),
-                  )}
-                  onChange={(event) => handleSeekInput(Number(event.target.value))}
-                  aria-label="Posição do vídeo"
-                  className="flex-1 accent-[#5C94FF] cursor-pointer"
-                />
-                <span className="font-mono tabular-nums text-[11px] text-[#9AA5B8] w-10 text-right">
-                  {formatPlaybackTime(durationSec)}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-center gap-3">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  data-testid="youtube_play_pause_button"
                   onClick={handleManualPlayPause}
-                  className="min-h-[48px] px-6 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+                  className="min-h-[48px] min-w-[48px] rounded-xl bg-[#171B24] border border-white/[0.1] flex items-center justify-center cursor-pointer"
                 >
                   {isPlaying ? (
-                    <>
-                      <Pause className="w-4 h-4" aria-hidden="true" />
-                      <span>Pausar</span>
-                    </>
+                    <Pause className="w-4 h-4 text-[#F2F4F8]" />
                   ) : (
-                    <>
-                      <Play className="w-4 h-4" aria-hidden="true" />
-                      <span>Reproduzir</span>
-                    </>
+                    <Play className="w-4 h-4 text-[#F2F4F8]" />
                   )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="youtube_expand_button"
+                  onClick={onToggleMinimize}
+                  aria-label="Expandir player"
+                  className="min-h-[48px] min-w-[48px] rounded-xl bg-[#171B24] border border-white/[0.1] flex items-center justify-center cursor-pointer"
+                >
+                  <Maximize2 className="w-4 h-4 text-[var(--color-accent)]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onEndSession}
+                  aria-label="Encerrar sessão"
+                  className="min-h-[48px] min-w-[48px] rounded-xl bg-rose-500/90 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4 text-white" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="w-full max-w-3xl mx-auto space-y-3">
+              {connectionWarning ? (
+                <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-200">
+                  <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{connectionWarning}</span>
+                </div>
+              ) : null}
+
+              {/* Novos controles abaixo do vídeo: Expandir (horizontal) e Miniplayer */}
+              <div className="flex items-center justify-center gap-4 pt-1">
+                <button
+                  type="button"
+                  data-testid="youtube_fullscreen_expand_button"
+                  onClick={handleToggleFullscreenLandscape}
+                  aria-label="Expandir vídeo na horizontal"
+                  title="Expandir na horizontal"
+                  className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.1] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <Maximize2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="youtube_floating_miniplayer_button"
+                  onClick={handleOpenInAppMiniplayer}
+                  aria-label="Abrir miniplayer dentro do H"
+                  title="Miniplayer"
+                  className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.1] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <PictureInPicture2 className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
+
+        {isMinimized && miniplayerNotice ? (
+          <p
+            data-testid="youtube_miniplayer_notice"
+            className="px-3 pb-2.5 text-[10px] leading-relaxed text-[#9AA5B8]"
+          >
+            {miniplayerNotice}
+          </p>
+        ) : null}
       </div>
     </div>
   );
