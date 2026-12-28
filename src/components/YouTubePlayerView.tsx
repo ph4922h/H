@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -20,13 +19,12 @@ import {
 } from 'lucide-react';
 import type { YouTubeRemoteCommand } from '../hooks/useYouTubeSession';
 import {
-  YOUTUBE_AUTH_EXPIRED_MESSAGE,
   YOUTUBE_AUTH_PROMPT_TEXT,
+  YOUTUBE_AUTH_TIMEOUT_MS,
   YOUTUBE_DRIFT_THRESHOLD_SEC,
   YOUTUBE_PREFERRED_QUALITY,
   YOUTUBE_REFERRER_POLICY,
   buildYouTubeThumbnailUrl,
-  getYouTubePhaseLabel,
   mapYouTubeIFrameError,
   shouldSeekForDrift,
   type YouTubeSelectedVideo,
@@ -245,6 +243,8 @@ interface YouTubePlayerViewProps {
   isMinimized: boolean;
   isInPip?: boolean;
   authSecondsLeft: number;
+  authExpiresAtMs?: number | null;
+  suppressStatusModal?: boolean;
   errorMessage: string | null;
   connectionWarning: string | null;
   hReady: boolean;
@@ -255,6 +255,7 @@ interface YouTubePlayerViewProps {
   remoteCommand: YouTubeRemoteCommand | null;
   onToggleMinimize: () => void;
   onRetryAuth: () => void;
+  onCancelPendingAuth?: () => void;
   onEndSession: () => void;
   onDismissOutcome: () => void;
   onPlayerReady: () => void;
@@ -271,7 +272,9 @@ export function YouTubePlayerView({
   video,
   isMinimized,
   isInPip = false,
-  authSecondsLeft,
+  authSecondsLeft: _authSecondsLeft,
+  authExpiresAtMs = null,
+  suppressStatusModal = false,
   errorMessage,
   connectionWarning,
   hReady: _hReady,
@@ -282,6 +285,7 @@ export function YouTubePlayerView({
   remoteCommand,
   onToggleMinimize,
   onRetryAuth,
+  onCancelPendingAuth,
   onEndSession,
   onDismissOutcome,
   onPlayerReady,
@@ -316,12 +320,18 @@ export function YouTubePlayerView({
   const onLocalProgressRef = useRef(onLocalProgress);
   const onLocalQualityRef = useRef(onLocalQuality);
   const onPlayerErrorRef = useRef(onPlayerError);
+  const onToggleMinimizeRef = useRef(onToggleMinimize);
+  const isMinimizedRef = useRef(isMinimized);
+  const isFullscreenLandscapeRef = useRef(isFullscreenLandscape);
   onPlayerReadyRef.current = onPlayerReady;
   onLocalPlayRef.current = onLocalPlay;
   onLocalPauseRef.current = onLocalPause;
   onLocalProgressRef.current = onLocalProgress;
   onLocalQualityRef.current = onLocalQuality;
   onPlayerErrorRef.current = onPlayerError;
+  onToggleMinimizeRef.current = onToggleMinimize;
+  isMinimizedRef.current = isMinimized;
+  isFullscreenLandscapeRef.current = isFullscreenLandscape;
 
   const shouldMountPlayer =
     Boolean(video) &&
@@ -347,6 +357,8 @@ export function YouTubePlayerView({
         viewportHeight,
         visible: shouldMountPlayer && viewportWidth > 0 && viewportHeight > 0,
         cornerRadiusDp: 0,
+        isMinimized: false,
+        isFullscreen: false,
       };
     }
     if (!hostEl) {
@@ -359,6 +371,8 @@ export function YouTubePlayerView({
         viewportHeight,
         visible: false,
         cornerRadiusDp: isMinimized ? 8 : 16,
+        isMinimized,
+        isFullscreen: isFullscreenLandscape,
       };
     }
     const rect = hostEl.getBoundingClientRect();
@@ -399,6 +413,8 @@ export function YouTubePlayerView({
       viewportHeight,
       visible,
       cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 8 : 16,
+      isMinimized,
+      isFullscreen: isFullscreenLandscape,
     };
   };
 
@@ -539,6 +555,20 @@ export function YouTubePlayerView({
               onLocalPlayRef.current(Number.isFinite(pos) ? pos : 0);
             } else {
               onLocalPauseRef.current(Number.isFinite(pos) ? pos : 0);
+            }
+            return;
+          }
+          if (ev.event === 'fullscreen_exit') {
+            fullscreenHistoryPushedRef.current = false;
+            setIsFullscreenLandscape(false);
+            return;
+          }
+          if (ev.event === 'back_minimize') {
+            if (isFullscreenLandscapeRef.current) {
+              fullscreenHistoryPushedRef.current = false;
+              setIsFullscreenLandscape(false);
+            } else if (!isMinimizedRef.current) {
+              onToggleMinimizeRef.current();
             }
             return;
           }
@@ -869,9 +899,7 @@ export function YouTubePlayerView({
     return null;
   }
 
-  const phaseLabel = getYouTubePhaseLabel(phase, isMinimized);
-
-  // Estados de pré-reprodução: aguardando autorização, recusado, expirado ou erro
+  // Estados de pré-reprodução: aguardando confirmação, recusado, expirado ou erro
   if (
     phase === 'waiting_auth' ||
     phase === 'rejected' ||
@@ -879,67 +907,79 @@ export function YouTubePlayerView({
     phase === 'error' ||
     phase === 'ending'
   ) {
+    if (suppressStatusModal && phase !== 'ending') {
+      return null;
+    }
+
+    const isWaitingAuth = phase === 'waiting_auth';
+    const isRetryable =
+      phase === 'expired' || phase === 'rejected' || phase === 'error';
+    const handleCancelOrBack = () => {
+      if (isWaitingAuth) {
+        if (onCancelPendingAuth) {
+          onCancelPendingAuth();
+        } else {
+          onEndSession();
+        }
+      } else {
+        onDismissOutcome();
+      }
+    };
+    const remainingMs =
+      typeof authExpiresAtMs === 'number'
+        ? Math.max(0, authExpiresAtMs - Date.now())
+        : YOUTUBE_AUTH_TIMEOUT_MS;
+    const startScale = Math.max(
+      0,
+      Math.min(1, remainingMs / YOUTUBE_AUTH_TIMEOUT_MS),
+    );
+    const barAnimKey = authExpiresAtMs ?? 'default';
+
+    // Para erros técnicos de carregamento do player (fora do fluxo de espera), exibe diagnóstico
+    const showErrorDetails = phase === 'error' && Boolean(debugInfo || errorMessage);
+
     return (
       <div
         role="dialog"
         aria-modal="true"
         data-testid="youtube_status_modal"
-        className="fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-5"
+        className="fixed inset-0 z-[65] bg-black/75 backdrop-blur-sm flex items-center justify-center p-5"
       >
-        <div className="w-full max-w-sm rounded-3xl bg-[#11141B] border border-white/[0.1] p-6 space-y-4 text-center shadow-2xl">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#171B24] border border-white/[0.08] flex items-center justify-center">
-            {phase === 'waiting_auth' || phase === 'ending' ? (
-              <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF]" aria-hidden="true" />
-            ) : (
-              <AlertTriangle className="w-6 h-6 text-amber-300" aria-hidden="true" />
-            )}
-          </div>
+        <div className="relative w-full max-w-sm rounded-3xl bg-[#11141B] border border-white/[0.1] px-6 pt-12 pb-6 text-center shadow-2xl flex flex-col gap-5">
+          <button
+            type="button"
+            data-testid="youtube_popup_back_button"
+            onClick={handleCancelOrBack}
+            aria-label="Voltar"
+            title="Voltar"
+            className="absolute top-2.5 left-2.5 min-h-[48px] min-w-[48px] bg-transparent border-0 text-[#5C94FF] hover:opacity-80 inline-flex items-center justify-center cursor-pointer"
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          </button>
 
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-[#7AA8FF]">
-              {phaseLabel}
-            </p>
-            {phase === 'waiting_auth' ? (
-              <>
-                <h2 className="text-base font-semibold text-[#F2F4F8]">
-                  {YOUTUBE_AUTH_PROMPT_TEXT}
-                </h2>
-                <p className="text-xs text-[#9AA5B8]">
-                  Aguardando resposta do dispositivo E ({authSecondsLeft}s restantes)
-                </p>
-                <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden mt-3">
-                  <div
-                    className="h-full bg-[#5C94FF] transition-all duration-300"
-                    style={{
-                      width: `${Math.max(0, Math.min(100, (authSecondsLeft / 30) * 100))}%`,
-                    }}
-                  />
-                </div>
-              </>
-            ) : phase === 'expired' ? (
-              <h2
-                data-testid="youtube_expired_message"
-                className="text-sm font-semibold text-[#F2F4F8]"
-              >
-                {YOUTUBE_AUTH_EXPIRED_MESSAGE}
-              </h2>
-            ) : (
-              <h2
-                data-testid="youtube_error_message"
-                className="text-sm font-semibold text-[#F2F4F8] [overflow-wrap:anywhere]"
-              >
-                {errorMessage || 'A sessão do YouTube não pôde ser concluída.'}
-              </h2>
-            )}
-            {connectionWarning && connectionWarning !== errorMessage ? (
-              <p className="text-xs text-amber-200 leading-relaxed [overflow-wrap:anywhere]">
-                {connectionWarning}
+          <div className="flex flex-col items-center justify-center gap-2">
+            <h2
+              data-testid={
+                phase === 'expired'
+                  ? 'youtube_expired_message'
+                  : phase === 'error'
+                    ? 'youtube_error_message'
+                    : 'youtube_waiting_message'
+              }
+              className="text-base font-semibold text-[#5C94FF] leading-snug"
+            >
+              Aguardando Confirmação
+            </h2>
+
+            {showErrorDetails && errorMessage ? (
+              <p className="text-xs text-[#C5CDDC] leading-relaxed [overflow-wrap:anywhere]">
+                {errorMessage}
               </p>
             ) : null}
           </div>
 
           {phase === 'error' && useNativePlayer && debugInfo ? (
-            <div className="text-left space-y-2 pt-1">
+            <div className="text-left space-y-2">
               <button
                 type="button"
                 data-testid="youtube_diag_toggle"
@@ -957,7 +997,7 @@ export function YouTubePlayerView({
                 <div className="rounded-xl bg-[#0A0C10] border border-white/[0.1] p-3 space-y-2.5">
                   <pre
                     data-testid="youtube_diag_report"
-                    className="max-h-48 overflow-auto text-[10px] leading-relaxed font-mono text-[#C5CDDC] whitespace-pre-wrap break-all select-text"
+                    className="max-h-48 overflow-auto no-scrollbar text-[10px] leading-relaxed font-mono text-[#C5CDDC] whitespace-pre-wrap break-all select-text"
                   >
                     {formatYouTubeEmbedDebugReport(debugInfo)}
                   </pre>
@@ -992,26 +1032,40 @@ export function YouTubePlayerView({
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-2.5 pt-2">
-            {phase === 'expired' || phase === 'error' || phase === 'rejected' ? (
-              <button
-                type="button"
-                data-testid="youtube_retry_auth_button"
-                onClick={onRetryAuth}
-                className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <RotateCw className="w-4 h-4" aria-hidden="true" />
-                <span>Tentar novamente</span>
-              </button>
-            ) : null}
+          <div className="flex flex-col gap-2.5">
+            {/* Espaço de altura fixa: impede o pop-up e o fundo de mudarem de tamanho quando o botão "Tente novamente" substitui a barra azul */}
+            <div className="w-full h-12 flex items-center justify-center shrink-0">
+              {isWaitingAuth ? (
+                <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    key={barAnimKey}
+                    className="h-full w-full bg-[#5C94FF] he-yt-progress-bar-continuous"
+                    style={{
+                      ['--he-yt-start-scale' as string]: String(startScale),
+                      animationDuration: `${remainingMs}ms`,
+                    }}
+                  />
+                </div>
+              ) : isRetryable ? (
+                <button
+                  type="button"
+                  data-testid="youtube_retry_auth_button"
+                  onClick={onRetryAuth}
+                  className="w-full h-12 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RotateCw className="w-4 h-4" aria-hidden="true" />
+                  <span>Tente novamente</span>
+                </button>
+              ) : null}
+            </div>
 
             <button
               type="button"
               data-testid="youtube_cancel_auth_button"
-              onClick={phase === 'waiting_auth' ? onEndSession : onDismissOutcome}
-              className="w-full min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] cursor-pointer"
+              onClick={handleCancelOrBack}
+              className="w-full h-12 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] cursor-pointer"
             >
-              {phase === 'waiting_auth' ? 'Cancelar solicitação' : 'Fechar'}
+              Cancelar solicitação
             </button>
           </div>
         </div>
@@ -1019,7 +1073,7 @@ export function YouTubePlayerView({
     );
   }
 
-  // Player oficial do YouTube (casinha minimiza dentro do H; botão Miniplayer ativa PiP oficial na tela inicial)
+    // Player oficial do YouTube (casinha minimiza dentro do H; botão Miniplayer ativa PiP oficial na tela inicial)
   return (
     <div
       data-testid={
@@ -1084,7 +1138,7 @@ export function YouTubePlayerView({
             ? 'w-full h-full relative bg-black'
             : isMinimized
               ? 'flex flex-col'
-              : 'flex-1 flex flex-col justify-center px-4 py-4 gap-4 overflow-y-auto'
+              : 'flex-1 flex flex-col justify-center px-4 py-4 gap-4 overflow-y-auto no-scrollbar'
         }
       >
         <div

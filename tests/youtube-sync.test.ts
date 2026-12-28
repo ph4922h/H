@@ -313,7 +313,7 @@ test('contratos estáticos: firestore.rules, App.tsx, YouTubePlayerView, YouTube
   assert.match(player, /https:\/\/www\.youtube\.com\/iframe_api/);
   assert.match(player, /data-youtube-pip-disabled/);
   assert.match(player, /data-pip-root=\{isInPip \? 'true' : undefined\}/);
-  assert.match(player, /Tentar novamente/);
+  assert.match(player, /Tent(?:e|ar) novamente/);
   assert.match(player, /youtube_minimize_button/);
   assert.match(player, /youtube_expand_button/);
   assert.match(player, /suppressLocalUntilRef/);

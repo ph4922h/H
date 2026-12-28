@@ -21,7 +21,8 @@ export type LockRecoveryTrigger =
   | 'stale_detected'
   | 'foreground_return'
   | 'network_reconnect'
-  | 'retry_timer';
+  | 'retry_timer'
+  | 'manual_transmission_click';
 
 export interface LockRecoveryLogEntry {
   atMs: number;

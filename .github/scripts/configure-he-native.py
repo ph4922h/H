@@ -12,12 +12,13 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 15
-TARGET_VERSION_NAME = "1.3.2"
+TARGET_VERSION_CODE = 16
+TARGET_VERSION_NAME = "1.3.3"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -30,6 +31,8 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -38,13 +41,17 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.Log;
 import android.util.Rational;
 import android.app.Dialog;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
@@ -62,6 +69,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
@@ -128,11 +136,27 @@ public class HeNativeBridgePlugin extends Plugin {
     private static volatile long sharedYouTubeSeq = 0L;
     private Dialog youtubeDialog = null;
     private WebView youtubeWebView = null;
+    private FrameLayout youtubeAuthOverlay = null;
+    private TextView youtubeAuthRetryBtn = null;
+    private View youtubeAuthProgressTrack = null;
+    private View youtubeAuthProgressFill = null;
+    private ValueAnimator youtubeAuthAnimator = null;
+    private boolean youtubeAuthOverlayVisible = false;
+    private boolean youtubeNavigatedForVideo = false;
     private boolean youtubeVideoEmitted = false;
     private FrameLayout youtubePlayerContainer = null;
     private WebView youtubePlayerWebView = null;
+    private ImageButton youtubeFullscreenOverlayBtn = null;
+    private final Handler youtubeOverlayHandler = new Handler(Looper.getMainLooper());
+    private Runnable youtubeHideOverlayRunnable = null;
+    private boolean youtubeFullscreenControlsVisible = false;
+    private boolean youtubePlayerIsPlaying = false;
+    private boolean youtubePlayerMinimized = false;
     private long activePlayerInstanceSeq = 0L;
     private boolean youtubeFullscreenActive = false;
+    private float ytTapDownX = 0f;
+    private float ytTapDownY = 0f;
+    private long ytTapDownTimeMs = 0L;
     private final Object ytDiagLock = new Object();
     private volatile String lastVerifiedYouTubeReferer = null;
     private volatile String lastVerifiedYouTubeRefererStatus = "not_observed";
@@ -234,6 +258,10 @@ public class HeNativeBridgePlugin extends Plugin {
             HeNativeBridgePlugin inst = activeInstance.get();
             if (inst != null && inst.youtubePlayerContainer != null) {
                 FrameLayout ytContainer = inst.youtubePlayerContainer;
+                if (inPip && inst.youtubeFullscreenOverlayBtn != null) {
+                    inst.youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
+                    inst.youtubeFullscreenControlsVisible = false;
+                }
                 if (inPip && youtubePipActive) {
                     applyCornerOutline(ytContainer, activity, 0.0d);
                     FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
@@ -594,6 +622,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     applyYouTubeFullscreenLandscapeInternal(activity, false);
                 }
                 youtubePipActive = true;
+                hideFullscreenOverlayControls();
                 applyPipVisualMode(activity, webView, true);
                 notifyPipChanged(true);
                 entered = activity.enterPictureInPictureMode(buildYouTubePipParams());
@@ -839,6 +868,10 @@ public class HeNativeBridgePlugin extends Plugin {
             + "st.textContent='a[href^=\\"/shorts\\"],a[href*=\\"/shorts/\\"],ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]{pointer-events:none!important;opacity:0.25!important;}ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]{display:none!important;}';"
             + "if(document.head)document.head.appendChild(st);"
             + "}"
+            + "if(!document.getElementById('he-no-scrollbar')){"
+            + "var st=document.createElement('style');st.id='he-no-scrollbar';"
+            + "st.textContent='html,body,*{scrollbar-width:none!important;-ms-overflow-style:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;background:transparent!important;}';"
+            + "(document.head||document.documentElement).appendChild(st);}"
             + "var disableItems=function(){"
             + "var items=document.querySelectorAll('ytm-pivot-bar-item-renderer,ytd-guide-entry-renderer,ytd-mini-guide-entry-renderer,a,button');"
             + "for(var i=0;i<items.length;i++){"
@@ -907,6 +940,9 @@ public class HeNativeBridgePlugin extends Plugin {
                 int arrowSize = (int) (24 * density);
                 int arrowPad = (btnSize - arrowSize) / 2;
 
+                FrameLayout dialogRoot = new FrameLayout(activity);
+                dialogRoot.setBackgroundColor(Color.parseColor("#0F0F0F"));
+
                 LinearLayout root = new LinearLayout(activity);
                 root.setOrientation(LinearLayout.VERTICAL);
                 root.setBackgroundColor(Color.parseColor("#0F0F0F"));
@@ -930,18 +966,23 @@ public class HeNativeBridgePlugin extends Plugin {
                 topBar.addView(backBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
 
                 // Ajusta a seta para respeitar área segura / barra de status e recorte da tela
-                ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+                ViewCompat.setOnApplyWindowInsetsListener(dialogRoot, (v, insets) -> {
                     Insets bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout());
                     int topInset = bars.top > 0 ? bars.top : resolveStatusBarFallbackPx(activity);
                     topBar.setPadding(padH, topInset + baseExtraTop, padH, padBottom);
                     Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-                    v.setPadding(bars.left, 0, bars.right, nav.bottom);
+                    root.setPadding(bars.left, 0, bars.right, nav.bottom);
                     return insets;
                 });
 
                 WebView wv = new WebView(activity);
                 wv.setVisibility(View.VISIBLE);
                 wv.setBackgroundColor(Color.parseColor("#0F0F0F"));
+                wv.setVerticalScrollBarEnabled(false);
+                wv.setHorizontalScrollBarEnabled(false);
+                wv.setScrollbarFadingEnabled(true);
+                wv.setScrollBarSize(0);
+                wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
@@ -980,7 +1021,7 @@ public class HeNativeBridgePlugin extends Plugin {
                             } catch (Exception ignored) {
                             }
                             injectYouTubeShortsBlocker(view);
-                            checkYouTubeVideoSelectedUrl(url, view.getTitle());
+                            checkYouTubeVideoSelectedUrl(url, view.getTitle(), true);
                         }
                     }
 
@@ -990,7 +1031,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         CookieManager.getInstance().flush();
                         injectYouTubeShortsBlocker(view);
                         if (url != null) {
-                            checkYouTubeVideoSelectedUrl(url, view.getTitle());
+                            checkYouTubeVideoSelectedUrl(url, view.getTitle(), true);
                         }
                     }
                 });
@@ -1005,17 +1046,52 @@ public class HeNativeBridgePlugin extends Plugin {
                     1f
                 ));
 
-                dialog.setContentView(root);
-                dialog.setOnCancelListener(d -> dismissYouTubeDialogInternal("user_back", true));
+                dialogRoot.addView(root, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+
+                FrameLayout authOverlay = buildYouTubeAuthOverlayView(activity, density);
+                dialogRoot.addView(authOverlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+
+                dialog.setContentView(dialogRoot);
+                dialog.setOnKeyListener((d, keyCode, event) -> {
+                    if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                        if (youtubeAuthOverlayVisible) {
+                            hideYouTubeAuthOverlayAndNotify("cancel");
+                            return true;
+                        }
+                        if (youtubeWebView != null && youtubeWebView.canGoBack()) {
+                            youtubeWebView.goBack();
+                            return true;
+                        }
+                        dismissYouTubeDialogInternal("user_back", true);
+                        return true;
+                    }
+                    return false;
+                });
+                dialog.setOnCancelListener(d -> {
+                    if (youtubeAuthOverlayVisible) {
+                        hideYouTubeAuthOverlayAndNotify("cancel");
+                    } else {
+                        dismissYouTubeDialogInternal("user_back", true);
+                    }
+                });
                 dialog.setOnDismissListener(d -> destroyYouTubeWebView());
 
                 youtubeDialog = dialog;
                 youtubeWebView = wv;
+                youtubeAuthOverlay = authOverlay;
+                youtubeAuthOverlayVisible = false;
+                youtubeNavigatedForVideo = false;
                 dialog.show();
                 if (window != null) {
                     window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 }
-                ViewCompat.requestApplyInsets(root);
+                ViewCompat.requestApplyInsets(dialogRoot);
                 String safeStartUrl = (startUrl != null && !startUrl.isEmpty()) ? startUrl : "https://www.youtube.com/";
                 try {
                     if (isYouTubeShortsUri(Uri.parse(safeStartUrl))) {
@@ -1049,13 +1125,256 @@ public class HeNativeBridgePlugin extends Plugin {
         call.resolve(res);
     }
 
-    private boolean checkYouTubeVideoSelectedUrl(String rawUrl, String pageTitle) {
+    private FrameLayout buildYouTubeAuthOverlayView(Activity activity, float density) {
+        FrameLayout overlay = new FrameLayout(activity);
+        overlay.setBackgroundColor(Color.parseColor("#B3000000"));
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setVisibility(View.GONE);
+
+        int maxCardW = (int) (384 * density);
+        int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+        int marginH = (int) (20 * density);
+        int cardW = Math.min(Math.max((int) (260 * density), screenW - (marginH * 2)), maxCardW);
+
+        FrameLayout card = new FrameLayout(activity);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#11141B"));
+        cardBg.setCornerRadius(24f * density);
+        cardBg.setStroke(Math.max(1, (int) density), Color.parseColor("#1AFFFFFF"));
+        card.setBackground(cardBg);
+
+        // Seta para voltar no canto superior esquerdo dentro do pop-up, sem fundo próprio
+        int btnSize = (int) (48 * density);
+        int arrowSize = (int) (22 * density);
+        int arrowPad = (btnSize - arrowSize) / 2;
+        ImageButton backArrow = new ImageButton(activity);
+        backArrow.setContentDescription("Voltar");
+        backArrow.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        backArrow.setPadding(arrowPad, arrowPad, arrowPad, arrowPad);
+        backArrow.setImageDrawable(createBackArrowDrawable(density, Color.parseColor("#5C94FF")));
+        backArrow.setBackgroundColor(Color.TRANSPARENT);
+        backArrow.setOnClickListener(v -> hideYouTubeAuthOverlayAndNotify("back"));
+        FrameLayout.LayoutParams arrowLp = new FrameLayout.LayoutParams(btnSize, btnSize);
+        arrowLp.gravity = Gravity.TOP | Gravity.START;
+        arrowLp.leftMargin = (int) (10 * density);
+        arrowLp.topMargin = (int) (10 * density);
+        card.addView(backArrow, arrowLp);
+
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        body.setPadding((int) (24 * density), (int) (48 * density), (int) (24 * density), (int) (24 * density));
+
+        TextView label = new TextView(activity);
+        label.setText("Aguardando Confirmação");
+        label.setTextColor(Color.parseColor("#5C94FF"));
+        label.setTextSize(16f);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        labelLp.bottomMargin = (int) (20 * density);
+        body.addView(label, labelLp);
+
+        // Espaço de altura fixa (48dp): impede o pop-up e o background de aumentarem de tamanho
+        FrameLayout actionSlot = new FrameLayout(activity);
+        int slotHeight = (int) (48 * density);
+        LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            slotHeight
+        );
+        slotLp.bottomMargin = (int) (10 * density);
+
+        FrameLayout progressTrack = new FrameLayout(activity);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(Color.parseColor("#14FFFFFF"));
+        trackBg.setCornerRadius(3f * density);
+        progressTrack.setBackground(trackBg);
+        FrameLayout.LayoutParams trackLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Math.max(4, (int) (6 * density))
+        );
+        trackLp.gravity = Gravity.CENTER_VERTICAL;
+
+        View progressFill = new View(activity);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setColor(Color.parseColor("#5C94FF"));
+        fillBg.setCornerRadius(3f * density);
+        progressFill.setBackground(fillBg);
+        progressFill.setPivotX(0f);
+        progressTrack.addView(progressFill, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        actionSlot.addView(progressTrack, trackLp);
+
+        TextView retryBtn = new TextView(activity);
+        retryBtn.setText("Tente novamente");
+        retryBtn.setTextColor(Color.parseColor("#070A10"));
+        retryBtn.setTextSize(14f);
+        retryBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        retryBtn.setGravity(Gravity.CENTER);
+        retryBtn.setClickable(true);
+        retryBtn.setFocusable(true);
+        GradientDrawable retryBg = new GradientDrawable();
+        retryBg.setColor(Color.parseColor("#5C94FF"));
+        retryBg.setCornerRadius(12f * density);
+        retryBtn.setBackground(retryBg);
+        retryBtn.setVisibility(View.GONE);
+        retryBtn.setOnClickListener(v -> {
+            JSObject payload = new JSObject();
+            payload.put("action", "retry");
+            notifyListeners("youtubeAuthOverlayAction", payload, true);
+        });
+        actionSlot.addView(retryBtn, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        body.addView(actionSlot, slotLp);
+
+        TextView cancelBtn = new TextView(activity);
+        cancelBtn.setText("Cancelar solicitação");
+        cancelBtn.setTextColor(Color.parseColor("#E2E6EF"));
+        cancelBtn.setTextSize(12f);
+        cancelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setClickable(true);
+        cancelBtn.setFocusable(true);
+        GradientDrawable cancelBg = new GradientDrawable();
+        cancelBg.setColor(Color.parseColor("#171B24"));
+        cancelBg.setCornerRadius(12f * density);
+        cancelBg.setStroke(Math.max(1, (int) density), Color.parseColor("#1AFFFFFF"));
+        cancelBtn.setBackground(cancelBg);
+        cancelBtn.setOnClickListener(v -> hideYouTubeAuthOverlayAndNotify("cancel"));
+        body.addView(cancelBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (int) (48 * density)
+        ));
+
+        card.addView(body, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+            cardW,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        cardLp.gravity = Gravity.CENTER;
+        overlay.addView(card, cardLp);
+
+        youtubeAuthProgressTrack = progressTrack;
+        youtubeAuthProgressFill = progressFill;
+        youtubeAuthRetryBtn = retryBtn;
+        return overlay;
+    }
+
+    private void cancelYouTubeAuthAnimator() {
+        ValueAnimator anim = youtubeAuthAnimator;
+        youtubeAuthAnimator = null;
+        if (anim != null) {
+            try {
+                anim.cancel();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void applyYouTubeAuthOverlayState(String state, long remainingMs, long totalMs) {
+        FrameLayout overlay = youtubeAuthOverlay;
+        if (overlay == null) return;
+        if ("hidden".equals(state)) {
+            cancelYouTubeAuthAnimator();
+            overlay.setVisibility(View.GONE);
+            youtubeAuthOverlayVisible = false;
+            youtubeVideoEmitted = false;
+            if (youtubeNavigatedForVideo && youtubeWebView != null && youtubeWebView.canGoBack()) {
+                try {
+                    youtubeWebView.goBack();
+                } catch (Exception ignored) {
+                }
+            }
+            youtubeNavigatedForVideo = false;
+            return;
+        }
+        overlay.setVisibility(View.VISIBLE);
+        overlay.bringToFront();
+        youtubeAuthOverlayVisible = true;
+        if ("waiting_auth".equals(state)) {
+            cancelYouTubeAuthAnimator();
+            if (youtubeAuthRetryBtn != null) youtubeAuthRetryBtn.setVisibility(View.GONE);
+            if (youtubeAuthProgressTrack != null) youtubeAuthProgressTrack.setVisibility(View.VISIBLE);
+            long safeTotal = Math.max(1000L, totalMs);
+            long safeRemaining = Math.max(0L, Math.min(safeTotal, remainingMs));
+            float startScale = (float) safeRemaining / (float) safeTotal;
+            View fill = youtubeAuthProgressFill;
+            if (fill != null) {
+                fill.setPivotX(0f);
+                fill.setScaleX(startScale);
+                if (safeRemaining > 0L) {
+                    ValueAnimator anim = ValueAnimator.ofFloat(startScale, 0f);
+                    anim.setDuration(safeRemaining);
+                    anim.setInterpolator(new LinearInterpolator());
+                    anim.addUpdateListener(a -> {
+                        Object val = a.getAnimatedValue();
+                        if (val instanceof Float && youtubeAuthProgressFill != null) {
+                            youtubeAuthProgressFill.setScaleX((Float) val);
+                        }
+                    });
+                    youtubeAuthAnimator = anim;
+                    anim.start();
+                }
+            }
+        } else {
+            cancelYouTubeAuthAnimator();
+            if (youtubeAuthProgressTrack != null) youtubeAuthProgressTrack.setVisibility(View.GONE);
+            if (youtubeAuthRetryBtn != null) youtubeAuthRetryBtn.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void hideYouTubeAuthOverlayAndNotify(String action) {
+        applyYouTubeAuthOverlayState("hidden", 0L, 30000L);
+        JSObject payload = new JSObject();
+        payload.put("action", action);
+        notifyListeners("youtubeAuthOverlayAction", payload, true);
+    }
+
+    @PluginMethod
+    public void updateYouTubeAuthOverlay(PluginCall call) {
+        String state = call.getString("state", "hidden");
+        long remainingMs = call.getInt("remainingMs", 30000);
+        long totalMs = call.getInt("totalMs", 30000);
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> applyYouTubeAuthOverlayState(state, remainingMs, totalMs));
+        }
+        JSObject res = new JSObject();
+        res.put("updated", true);
+        call.resolve(res);
+    }
+
+    private boolean checkYouTubeVideoSelectedUrl(String rawUrl, String pageTitle, boolean fromHistory) {
         if (rawUrl == null || rawUrl.isEmpty() || youtubeVideoEmitted) return false;
         try {
             Uri uri = Uri.parse(rawUrl);
             String videoId = extractYouTubeVideoIdNative(uri);
             if (videoId != null && !youtubeVideoEmitted) {
                 youtubeVideoEmitted = true;
+                youtubeNavigatedForVideo = fromHistory;
+                if (youtubeWebView != null) {
+                    try {
+                        youtubeWebView.evaluateJavascript(
+                            "document.querySelectorAll('video').forEach(function(v){try{v.pause();}catch(e){}});",
+                            null
+                        );
+                    } catch (Exception ignored) {
+                    }
+                }
+                applyYouTubeAuthOverlayState("waiting_auth", 30000L, 30000L);
                 JSObject payload = new JSObject();
                 payload.put("videoId", videoId);
                 payload.put("videoUrl", "https://www.youtube.com/watch?v=" + videoId);
@@ -1063,7 +1382,6 @@ public class HeNativeBridgePlugin extends Plugin {
                     payload.put("title", pageTitle.replace(" - YouTube", "").trim());
                 }
                 notifyListeners("youtubeVideoSelected", payload, true);
-                dismissYouTubeDialogInternal("video_selected", false);
                 return true;
             }
         } catch (Exception ignored) {
@@ -1092,7 +1410,7 @@ public class HeNativeBridgePlugin extends Plugin {
                 return true;
             }
 
-            if (checkYouTubeVideoSelectedUrl(rawUrl, pageTitle)) {
+            if (checkYouTubeVideoSelectedUrl(rawUrl, pageTitle, false)) {
                 return true;
             }
 
@@ -1253,6 +1571,14 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     private void destroyYouTubeWebView() {
+        cancelYouTubeAuthAnimator();
+        youtubeAuthOverlay = null;
+        youtubeAuthRetryBtn = null;
+        youtubeAuthProgressTrack = null;
+        youtubeAuthProgressFill = null;
+        youtubeAuthOverlayVisible = false;
+        youtubeNavigatedForVideo = false;
+        youtubeVideoEmitted = false;
         WebView wv = youtubeWebView;
         youtubeWebView = null;
         if (wv != null) {
@@ -1273,6 +1599,47 @@ public class HeNativeBridgePlugin extends Plugin {
         }
     }
 
+    private void cancelFullscreenHideRunnable() {
+        if (youtubeHideOverlayRunnable != null) {
+            youtubeOverlayHandler.removeCallbacks(youtubeHideOverlayRunnable);
+            youtubeHideOverlayRunnable = null;
+        }
+    }
+
+    private void showFullscreenOverlayControls(boolean autoHideIfPlaying) {
+        ImageButton btn = youtubeFullscreenOverlayBtn;
+        if (btn == null || !youtubeFullscreenActive || youtubePipActive) {
+            hideFullscreenOverlayControls();
+            return;
+        }
+        cancelFullscreenHideRunnable();
+        youtubeFullscreenControlsVisible = true;
+        btn.setVisibility(View.VISIBLE);
+        btn.bringToFront();
+        btn.animate().alpha(1f).setDuration(150L).start();
+        if (autoHideIfPlaying && youtubePlayerIsPlaying) {
+            youtubeHideOverlayRunnable = () -> {
+                if (youtubePlayerIsPlaying) {
+                    hideFullscreenOverlayControls();
+                }
+            };
+            youtubeOverlayHandler.postDelayed(youtubeHideOverlayRunnable, 3500L);
+        }
+    }
+
+    private void hideFullscreenOverlayControls() {
+        cancelFullscreenHideRunnable();
+        youtubeFullscreenControlsVisible = false;
+        ImageButton btn = youtubeFullscreenOverlayBtn;
+        if (btn != null) {
+            btn.animate().alpha(0f).setDuration(150L).withEndAction(() -> {
+                if (!youtubeFullscreenControlsVisible && youtubeFullscreenOverlayBtn != null) {
+                    youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
+                }
+            }).start();
+        }
+    }
+
     private void applyYouTubeFullscreenLandscapeInternal(Activity activity, boolean active) {
         if (activity == null) return;
         youtubeFullscreenActive = active;
@@ -1284,13 +1651,60 @@ public class HeNativeBridgePlugin extends Plugin {
                 ctrl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 ctrl.hide(WindowInsetsCompat.Type.systemBars());
             }
+            showFullscreenOverlayControls(true);
         } else {
+            hideFullscreenOverlayControls();
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             if (window != null) {
                 WindowInsetsControllerCompat ctrl = new WindowInsetsControllerCompat(window, window.getDecorView());
                 ctrl.show(WindowInsetsCompat.Type.systemBars());
             }
         }
+    }
+
+    public static boolean handleHardwareBackPressed() {
+        HeNativeBridgePlugin inst = activeInstance.get();
+        if (inst == null) return false;
+        Activity activity = inst.getActivity();
+        if (inst.youtubeAuthOverlayVisible) {
+            if (activity != null) {
+                activity.runOnUiThread(() -> inst.hideYouTubeAuthOverlayAndNotify("cancel"));
+            }
+            return true;
+        }
+        if (inst.youtubeDialog != null && inst.youtubeDialog.isShowing()) {
+            if (activity != null) {
+                activity.runOnUiThread(() -> {
+                    if (inst.youtubeWebView != null && inst.youtubeWebView.canGoBack()) {
+                        inst.youtubeWebView.goBack();
+                    } else {
+                        inst.dismissYouTubeDialogInternal("user_back", true);
+                    }
+                });
+            }
+            return true;
+        }
+        if (inst.youtubeFullscreenActive) {
+            if (activity != null) {
+                activity.runOnUiThread(() -> {
+                    inst.applyYouTubeFullscreenLandscapeInternal(activity, false);
+                    JSObject payload = new JSObject();
+                    payload.put("event", "fullscreen_exit");
+                    inst.notifyListeners("youtubePlayerEvent", payload, true);
+                });
+            }
+            return true;
+        }
+        if (inst.youtubePlayerContainer != null && inst.youtubePlayerContainer.getVisibility() == View.VISIBLE && !inst.youtubePlayerMinimized && !youtubePipActive) {
+            if (activity != null) {
+                activity.runOnUiThread(() -> inst.hideFullscreenOverlayControls());
+            }
+            JSObject payload = new JSObject();
+            payload.put("event", "back_minimize");
+            inst.notifyListeners("youtubePlayerEvent", payload, true);
+            return true;
+        }
+        return false;
     }
 
     @PluginMethod
@@ -1525,7 +1939,8 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "  <meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\\" />");
         appendHtmlLine(sb, "  <meta name=\\"referrer\\" content=\\"" + REFERRER_POLICY_VALUE + "\\" />");
         appendHtmlLine(sb, "  <style>");
-        appendHtmlLine(sb, "    html, body, #player-slot, #player-slot iframe { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; border: 0; display: block; }");
+        appendHtmlLine(sb, "    html, body, #player-slot, #player-slot iframe { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; border: 0; display: block; scrollbar-width: none !important; -ms-overflow-style: none !important; }");
+        appendHtmlLine(sb, "    ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }");
         appendHtmlLine(sb, "  </style>");
         appendHtmlLine(sb, "</head>");
         appendHtmlLine(sb, "<body>");
@@ -1738,12 +2153,56 @@ public class HeNativeBridgePlugin extends Plugin {
                     return;
                 }
 
-                FrameLayout container = new FrameLayout(activity);
+                final float tapSlopPx = 20f * activity.getResources().getDisplayMetrics().density;
+                FrameLayout container = new FrameLayout(activity) {
+                    @Override
+                    public boolean dispatchTouchEvent(MotionEvent ev) {
+                        if (youtubeFullscreenActive && !youtubePipActive && ev != null) {
+                            ImageButton btn = youtubeFullscreenOverlayBtn;
+                            boolean touchedOverlayBtn = false;
+                            if (btn != null && btn.getVisibility() == View.VISIBLE) {
+                                int[] loc = new int[2];
+                                btn.getLocationOnScreen(loc);
+                                float rx = ev.getRawX();
+                                float ry = ev.getRawY();
+                                if (rx >= loc[0] && rx <= loc[0] + btn.getWidth()
+                                        && ry >= loc[1] && ry <= loc[1] + btn.getHeight()) {
+                                    touchedOverlayBtn = true;
+                                }
+                            }
+                            if (!touchedOverlayBtn) {
+                                int action = ev.getActionMasked();
+                                if (action == MotionEvent.ACTION_DOWN) {
+                                    ytTapDownX = ev.getRawX();
+                                    ytTapDownY = ev.getRawY();
+                                    ytTapDownTimeMs = System.currentTimeMillis();
+                                } else if (action == MotionEvent.ACTION_UP) {
+                                    long dt = System.currentTimeMillis() - ytTapDownTimeMs;
+                                    float dx = Math.abs(ev.getRawX() - ytTapDownX);
+                                    float dy = Math.abs(ev.getRawY() - ytTapDownY);
+                                    if (dt < 350L && dx < tapSlopPx && dy < tapSlopPx) {
+                                        if (youtubeFullscreenControlsVisible && youtubePlayerIsPlaying) {
+                                            hideFullscreenOverlayControls();
+                                        } else {
+                                            showFullscreenOverlayControls(true);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return super.dispatchTouchEvent(ev);
+                    }
+                };
                 container.setBackgroundColor(Color.BLACK);
                 applyCornerOutline(container, activity, cornerRadiusDp);
 
                 WebView wv = new WebView(activity);
                 wv.setBackgroundColor(Color.BLACK);
+                wv.setVerticalScrollBarEnabled(false);
+                wv.setHorizontalScrollBarEnabled(false);
+                wv.setScrollbarFadingEnabled(true);
+                wv.setScrollBarSize(0);
+                wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
                 CookieManager cm = CookieManager.getInstance();
                 cm.setAcceptCookie(true);
                 cm.setAcceptThirdPartyCookies(wv, true);
@@ -1870,8 +2329,37 @@ public class HeNativeBridgePlugin extends Plugin {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ));
 
+                float playerDensity = activity.getResources().getDisplayMetrics().density;
+                int fsBtnSize = (int) (48 * playerDensity);
+                int fsArrowSize = (int) (22 * playerDensity);
+                int fsArrowPad = (fsBtnSize - fsArrowSize) / 2;
+                ImageButton fsBackBtn = new ImageButton(activity);
+                fsBackBtn.setContentDescription("Voltar da tela cheia");
+                fsBackBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                fsBackBtn.setPadding(fsArrowPad, fsArrowPad, fsArrowPad, fsArrowPad);
+                fsBackBtn.setImageDrawable(createBackArrowDrawable(playerDensity, Color.WHITE));
+                GradientDrawable fsBtnBg = new GradientDrawable();
+                fsBtnBg.setShape(GradientDrawable.OVAL);
+                fsBtnBg.setColor(Color.parseColor("#7A000000"));
+                fsBackBtn.setBackground(fsBtnBg);
+                fsBackBtn.setVisibility(View.GONE);
+                fsBackBtn.setAlpha(0f);
+                fsBackBtn.setOnClickListener(v -> {
+                    applyYouTubeFullscreenLandscapeInternal(activity, false);
+                    JSObject payload = new JSObject();
+                    payload.put("event", "fullscreen_exit");
+                    notifyListeners("youtubePlayerEvent", payload, true);
+                });
+                FrameLayout.LayoutParams fsBtnLp = new FrameLayout.LayoutParams(fsBtnSize, fsBtnSize);
+                fsBtnLp.gravity = Gravity.TOP | Gravity.START;
+                fsBtnLp.leftMargin = (int) (16 * playerDensity);
+                fsBtnLp.topMargin = (int) (16 * playerDensity);
+                container.addView(fsBackBtn, fsBtnLp);
+
                 youtubePlayerContainer = container;
                 youtubePlayerWebView = wv;
+                youtubeFullscreenOverlayBtn = fsBackBtn;
+                youtubePlayerMinimized = Boolean.TRUE.equals(call.getBoolean("isMinimized", false));
                 contentFrame.addView(container, new FrameLayout.LayoutParams(1, 1));
                 applyYouTubePlayerContainerLayout(
                     activity,
@@ -1915,6 +2403,8 @@ public class HeNativeBridgePlugin extends Plugin {
         double viewportHeight = call.getDouble("viewportHeight", 0.0d);
         boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", true));
         double cornerRadiusDp = call.getDouble("cornerRadiusDp", 0.0d);
+        boolean nextMinimized = Boolean.TRUE.equals(call.getBoolean("isMinimized", false));
+        youtubePlayerMinimized = nextMinimized;
 
         Activity activity = getActivity();
         WebView capWebView = bridge != null ? bridge.getWebView() : null;
@@ -1932,6 +2422,9 @@ public class HeNativeBridgePlugin extends Plugin {
                 res.put("updated", false);
                 call.resolve(res);
                 return;
+            }
+            if (nextMinimized) {
+                hideFullscreenOverlayControls();
             }
             applyYouTubePlayerContainerLayout(
                 activity,
@@ -2157,6 +2650,11 @@ public class HeNativeBridgePlugin extends Plugin {
     private void destroyYouTubePlayerInternal() {
         activePlayerInstanceSeq++;
         youtubePipActive = false;
+        youtubePlayerIsPlaying = false;
+        youtubePlayerMinimized = false;
+        cancelFullscreenHideRunnable();
+        youtubeFullscreenControlsVisible = false;
+        youtubeFullscreenOverlayBtn = null;
         if (youtubeFullscreenActive) {
             applyYouTubeFullscreenLandscapeInternal(getActivity(), false);
         }
@@ -2225,6 +2723,21 @@ public class HeNativeBridgePlugin extends Plugin {
                         }
                         Log.i(TAG_YT_DIAG, "page_diag " + diagMsg);
                         return;
+                    }
+                    if ("play".equals(event)) {
+                        youtubePlayerIsPlaying = true;
+                        if (youtubeFullscreenActive && youtubeFullscreenControlsVisible && !youtubePipActive) {
+                            showFullscreenOverlayControls(true);
+                        }
+                    } else if ("pause".equals(event)) {
+                        youtubePlayerIsPlaying = false;
+                        if (youtubeFullscreenActive && !youtubePipActive) {
+                            showFullscreenOverlayControls(false);
+                        }
+                    } else if ("ready".equals(event)) {
+                        if (youtubeFullscreenActive && !youtubePipActive) {
+                            showFullscreenOverlayControls(true);
+                        }
                     }
                     if ("error".equals(event) && json.has("code") && !json.isNull("code")) {
                         int errCode = json.optInt("code", -1);
@@ -2333,6 +2846,7 @@ import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import com.getcapacitor.BridgeActivity;
 
@@ -2342,6 +2856,20 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HeNativeBridgePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (HeNativeBridgePlugin.handleHardwareBackPressed()) {
+                    return;
+                }
+                setEnabled(false);
+                try {
+                    getOnBackPressedDispatcher().onBackPressed();
+                } finally {
+                    setEnabled(true);
+                }
+            }
+        });
         HeNativeBridgePlugin.handleIncomingIntent(getIntent());
         WebView webView = bridge != null ? bridge.getWebView() : null;
         if (webView != null) {
@@ -2354,6 +2882,10 @@ public class MainActivity extends BridgeActivity {
             settings.setDisplayZoomControls(false);
             settings.setLoadWithOverviewMode(false);
             settings.setUseWideViewPort(true);
+            webView.setVerticalScrollBarEnabled(false);
+            webView.setHorizontalScrollBarEnabled(false);
+            webView.setScrollbarFadingEnabled(true);
+            webView.setScrollBarSize(0);
             webView.setScaleX(1f);
             webView.setScaleY(1f);
             webView.scrollTo(0, 0);

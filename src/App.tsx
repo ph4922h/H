@@ -41,6 +41,7 @@ import {
 } from './components/YouTubePlayerView';
 import { useHeRtcSession } from './hooks/useHeRtcSession';
 import { useLockStateRecovery } from './hooks/useLockStateRecovery';
+import { isLockStatusNeedingRecovery } from './lib/lockStateRecovery';
 import { useYouTubeSession } from './hooks/useYouTubeSession';
 import {
   FOREGROUND_LOCK_CHECK_INTERVAL_MS,
@@ -558,7 +559,7 @@ export default function App() {
     }
   }, []);
 
-  useLockStateRecovery({
+  const lockRecovery = useLockStateRecovery({
     roomCode,
     isPaired,
     isLocalOnline,
@@ -1502,7 +1503,12 @@ export default function App() {
               >
                 <button
                   type="button"
-                  onClick={() => setActiveModal('screen')}
+                  onClick={() => {
+                    if (isPaired && isLockStatusNeedingRecovery(lockStatus.kind)) {
+                      lockRecovery.triggerNow('manual_transmission_click');
+                    }
+                    setActiveModal('screen');
+                  }}
                   className={`min-h-[126px] rounded-2xl border p-4 flex flex-col items-center justify-center gap-2.5 text-center transition-colors cursor-pointer ${
                     isScreenActive
                       ? 'bg-[#5C94FF]/12 border-[#5C94FF]/50 text-[#F2F4F8]'
@@ -2025,7 +2031,12 @@ export default function App() {
       {yt.browserOpen ? (
         <YouTubeBrowserView
           isPaired={isPaired}
+          phase={yt.phase}
+          authExpiresAtMs={yt.authExpiresAtMs}
           onSelectVideo={yt.requestVideoAuthorization}
+          onCancelPendingAuth={() => void yt.cancelPendingAuthorization()}
+          onRetryAuth={() => void yt.retryAuthorization()}
+          onDismissOutcome={yt.dismissOutcome}
           onClose={yt.closeBrowser}
         />
       ) : null}
@@ -2046,6 +2057,8 @@ export default function App() {
         isMinimized={yt.isMinimized}
         isInPip={isInPip}
         authSecondsLeft={yt.authSecondsLeft}
+        authExpiresAtMs={yt.authExpiresAtMs}
+        suppressStatusModal={yt.browserOpen && isNativeAndroid()}
         errorMessage={yt.errorMessage}
         connectionWarning={yt.connectionWarning}
         hReady={yt.hReady}
@@ -2056,6 +2069,7 @@ export default function App() {
         remoteCommand={yt.remoteCommand}
         onToggleMinimize={yt.toggleMinimize}
         onRetryAuth={() => void yt.retryAuthorization()}
+        onCancelPendingAuth={() => void yt.cancelPendingAuthorization()}
         onEndSession={() => void yt.endSession()}
         onDismissOutcome={yt.dismissOutcome}
         onPlayerReady={() => void yt.reportPlayerReady()}

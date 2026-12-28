@@ -39,6 +39,7 @@ export interface LockStateRecoveryState {
   attemptsUsed: number;
   lastEvent: LockRecoveryEventType | null;
   logs: LockRecoveryLogEntry[];
+  triggerNow: (trigger?: LockRecoveryTrigger) => void;
 }
 
 /**
@@ -386,10 +387,26 @@ export function useLockStateRecovery({
     };
   }, [clearRetryTimer]);
 
+  const triggerNow = useCallback(
+    (trigger: LockRecoveryTrigger = 'manual_transmission_click') => {
+      if (!isPairedRef.current || !roomCodeRef.current) return;
+      if (!isLockStatusNeedingRecovery(lockKindRef.current)) return;
+      clearRetryTimer();
+      episodeActiveRef.current = true;
+      attemptsRef.current = 0;
+      if (mountedRef.current) {
+        setAttemptsUsed(0);
+      }
+      void runRecoveryAttempt(trigger);
+    },
+    [clearRetryTimer, runRecoveryAttempt],
+  );
+
   return {
     isRecovering,
     attemptsUsed,
     lastEvent,
     logs,
+    triggerNow,
   };
 }

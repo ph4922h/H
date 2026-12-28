@@ -75,6 +75,11 @@ export interface HeNativeBridgePlugin {
     url?: string;
   }): Promise<{ opened: boolean }>;
   closeYouTubeBrowser(): Promise<{ closed: boolean }>;
+  updateYouTubeAuthOverlay(options: {
+    state: 'hidden' | 'waiting_auth' | 'expired' | 'rejected' | 'error';
+    remainingMs?: number;
+    totalMs?: number;
+  }): Promise<{ updated: boolean }>;
   openYouTubeCustomTab(options?: { url?: string }): Promise<{ opened: boolean }>;
   openOfficialYouTubeApp(): Promise<{ opened: boolean }>;
   mountYouTubePlayer(options: {
@@ -104,6 +109,8 @@ export interface HeNativeBridgePlugin {
     viewportHeight: number;
     visible: boolean;
     cornerRadiusDp?: number;
+    isMinimized?: boolean;
+    isFullscreen?: boolean;
   }): Promise<{ updated: boolean }>;
   sendYouTubePlayerCommand(options: {
     kind: 'play' | 'pause' | 'seek' | 'stop';
@@ -155,9 +162,22 @@ export interface HeNativeBridgePlugin {
     listenerFunc: (event: { url: string; mode?: string }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: 'youtubeAuthOverlayAction',
+    listenerFunc: (event: { action: 'cancel' | 'retry' | 'back' }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: 'youtubePlayerEvent',
     listenerFunc: (event: {
-      event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error' | 'diag';
+      event:
+        | 'ready'
+        | 'play'
+        | 'pause'
+        | 'progress'
+        | 'quality'
+        | 'error'
+        | 'diag'
+        | 'fullscreen_exit'
+        | 'back_minimize';
       positionSec?: number;
       durationSec?: number;
       quality?: string;
@@ -505,6 +525,8 @@ export interface YouTubeNativePlayerLayoutOptions {
   viewportHeight: number;
   visible: boolean;
   cornerRadiusDp?: number;
+  isMinimized?: boolean;
+  isFullscreen?: boolean;
 }
 
 export interface YouTubeEmbedDebugInfo {
@@ -534,7 +556,16 @@ export interface YouTubeEmbedDebugInfo {
 }
 
 export interface YouTubeNativePlayerEventPayload {
-  event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error' | 'diag';
+  event:
+    | 'ready'
+    | 'play'
+    | 'pause'
+    | 'progress'
+    | 'quality'
+    | 'error'
+    | 'diag'
+    | 'fullscreen_exit'
+    | 'back_minimize';
   positionSec?: number;
   durationSec?: number;
   quality?: string;
@@ -615,6 +646,42 @@ export async function addNativeYouTubePlayerEventListener(
     return await NativePlugin.addListener('youtubePlayerEvent', (event) => {
       if (event?.event) {
         listener(event);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export type YouTubeNativeAuthOverlayState =
+  | 'hidden'
+  | 'waiting_auth'
+  | 'expired'
+  | 'rejected'
+  | 'error';
+
+export async function updateNativeYouTubeAuthOverlay(options: {
+  state: YouTubeNativeAuthOverlayState;
+  remainingMs?: number;
+  totalMs?: number;
+}): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.updateYouTubeAuthOverlay(options);
+    return Boolean(res?.updated);
+  } catch {
+    return false;
+  }
+}
+
+export async function addNativeYouTubeAuthOverlayActionListener(
+  listener: (action: 'cancel' | 'retry' | 'back') => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('youtubeAuthOverlayAction', (event) => {
+      if (event?.action === 'cancel' || event?.action === 'retry' || event?.action === 'back') {
+        listener(event.action);
       }
     });
   } catch {

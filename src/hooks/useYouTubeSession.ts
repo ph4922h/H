@@ -57,6 +57,7 @@ export function useYouTubeSession({
   const [selectedVideo, setSelectedVideo] = useState<YouTubeSelectedVideo | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
   const [authSecondsLeft, setAuthSecondsLeft] = useState(0);
+  const [authExpiresAtMs, setAuthExpiresAtMs] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [connectionWarning, setConnectionWarning] = useState<string | null>(null);
   const [incomingAuthSignal, setIncomingAuthSignal] = useState<YouTubeSignalDoc | null>(null);
@@ -140,6 +141,7 @@ export function useYouTubeSession({
     setIsPlaying(false);
     setCurrentPositionSec(0);
     setAuthSecondsLeft(0);
+    setAuthExpiresAtMs(null);
     setIsMinimized(false);
     setActualQuality('auto');
     setConnectionWarning(null);
@@ -337,8 +339,8 @@ export function useYouTubeSession({
       setErrorMessage(null);
       setConnectionWarning(null);
       setSelectedVideo(video);
+      setAuthExpiresAtMs(expiresAtMs);
       setAuthSecondsLeft(Math.ceil(YOUTUBE_AUTH_TIMEOUT_MS / 1000));
-      setBrowserOpen(false);
       setPhase('waiting_auth');
 
       const sent = await pushSignal('waiting_auth', {
@@ -380,6 +382,7 @@ export function useYouTubeSession({
   useEffect(() => {
     if (phase !== 'waiting_auth') {
       setAuthSecondsLeft(0);
+      setAuthExpiresAtMs(null);
       return;
     }
 
@@ -399,6 +402,7 @@ export function useYouTubeSession({
       ) {
         const expiredReqId = requestIdRef.current;
         expiresAtMsRef.current = null;
+        setAuthExpiresAtMs(null);
         setPhase('expired');
         setErrorMessage(YOUTUBE_AUTH_EXPIRED_MESSAGE);
         if (expiredReqId) {
@@ -511,6 +515,7 @@ export function useYouTubeSession({
 
         // 1. E recusou a solicitação
         if (signal.status === 'rejected') {
+          setAuthExpiresAtMs(null);
           expiresAtMsRef.current = null;
           setErrorMessage('O dispositivo E recusou assistir ao vídeo agora.');
           setPhase('rejected');
@@ -520,6 +525,7 @@ export function useYouTubeSession({
         // 2. Expiração reportada
         if (signal.status === 'expired') {
           expiresAtMsRef.current = null;
+          setAuthExpiresAtMs(null);
           setErrorMessage(YOUTUBE_AUTH_EXPIRED_MESSAGE);
           setPhase('expired');
           return;
@@ -557,6 +563,8 @@ export function useYouTubeSession({
         // 5. E aceitou ("Sim"): H inicia preparação coordenada dos dois players
         if (signal.status === 'authorized') {
           expiresAtMsRef.current = null;
+          setAuthExpiresAtMs(null);
+          setBrowserOpen(false);
           setErrorMessage(null);
           const nextSessionId = signal.sessionId || sessionIdRef.current || generateUniqueYouTubeId('yt_ses');
           sessionIdRef.current = nextSessionId;
@@ -893,6 +901,27 @@ export function useYouTubeSession({
     setIsMinimized((prev) => !prev);
   }, []);
 
+  // Cancela somente a solicitação pendente, mantendo o navegador do YouTube aberto atrás
+  const cancelPendingAuthorization = useCallback(async () => {
+    const activeReqId = requestIdRef.current;
+    const activeSesId = sessionIdRef.current;
+    const activeVideo = selectedVideoRef.current;
+    resetLocalState('idle');
+    setAuthExpiresAtMs(null);
+    if (activeReqId && roomCode && userUid && peerUid) {
+      await pushSignal('ended', {
+        requestId: activeReqId,
+        sessionId: activeSesId,
+        videoId: activeVideo?.videoId ?? null,
+        videoUrl: activeVideo?.videoUrl ?? null,
+        videoTitle: activeVideo?.title ?? null,
+        hPlaying: false,
+        ePlaying: false,
+        expiresAtMs: null,
+      });
+    }
+  }, [peerUid, pushSignal, resetLocalState, roomCode, userUid]);
+
   // Encerramento bidirecional iniciado por H
   const endSession = useCallback(async () => {
     if (endingInFlightRef.current) return;
@@ -997,6 +1026,7 @@ export function useYouTubeSession({
     isMinimized,
     toggleMinimize,
     authSecondsLeft,
+    authExpiresAtMs,
     errorMessage,
     connectionWarning,
     incomingAuthSignal,
@@ -1009,6 +1039,7 @@ export function useYouTubeSession({
     isSessionOverlayVisible,
     requestVideoAuthorization,
     retryAuthorization,
+    cancelPendingAuthorization,
     respondIncomingAuth,
     reportPlayerReady,
     reportLocalPlay,
