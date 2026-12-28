@@ -10,6 +10,8 @@ import {
   RotateCw,
   Send,
   SwitchCamera,
+  Video,
+  VideoOff,
   Volume2,
   VolumeX,
   X,
@@ -80,6 +82,8 @@ interface FullscreenScreenViewerProps {
   hasLocalCamera?: boolean;
   switchingLocalCamera?: boolean;
   onSwitchLocalCamera?: () => void;
+  localCameraMuted?: boolean;
+  onToggleLocalCamera?: () => void;
   onToggleTorch?: () => void;
   onSwitchCamera?: () => void;
   onExit: () => void;
@@ -114,6 +118,8 @@ export function FullscreenScreenViewer({
   hasLocalCamera = false,
   switchingLocalCamera = false,
   onSwitchLocalCamera,
+  localCameraMuted = false,
+  onToggleLocalCamera,
   torchOn = false,
   torchPending = false,
   onToggleTorch,
@@ -595,6 +601,41 @@ export function FullscreenScreenViewer({
                 <span data-pip-top-anchor="true" className="w-12 h-12 shrink-0" aria-hidden="true" />
               )}
 
+              {onToggleLocalCamera ? (
+                <button
+                  type="button"
+                  data-testid="toggle_local_camera_e_visor_button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleLocalCamera();
+                  }}
+                  aria-label={
+                    localCameraMuted
+                      ? 'Ativar minha câmera no visor do App E'
+                      : 'Desativar minha câmera no visor do App E'
+                  }
+                  title={
+                    localCameraMuted
+                      ? 'Ativar câmera no App E'
+                      : 'Desativar câmera no App E'
+                  }
+                  className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
+                    localCameraMuted
+                      ? 'bg-rose-950/75 hover:bg-rose-900/85 border-rose-400/50 text-rose-300'
+                      : 'bg-black/65 hover:bg-black/85 border-white/20 text-[var(--color-accent)]'
+                  } ${
+                    controlsVisible || showBlackScreen
+                      ? 'opacity-100 pointer-events-auto'
+                      : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  {localCameraMuted ? (
+                    <VideoOff className="w-5 h-5" aria-hidden="true" />
+                  ) : (
+                    <Video className="w-5 h-5" aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
               {localVisorDisabled && localStream ? (
                 <button
                   type="button"

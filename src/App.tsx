@@ -1914,6 +1914,8 @@ export default function App() {
           hasLocalCamera={Boolean(rtc.localCallStream?.getVideoTracks().length)}
           switchingLocalCamera={rtc.switchingLocalCamera}
           onSwitchLocalCamera={() => void rtc.handleSwitchLocalCamera()}
+          localCameraMuted={rtc.cameraMuted}
+          onToggleLocalCamera={rtc.handleToggleCamera}
           torchOn={rtc.torchOn}
           torchPending={rtc.torchPending}
           onToggleTorch={rtc.handleToggleTorch}
