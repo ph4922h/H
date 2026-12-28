@@ -1897,7 +1897,7 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     private void showFullscreenOverlayControls(boolean autoHideAfterIntro) {
-        showPlayerControls(1500L);
+        showPlayerControls(3000L);
     }
 
     private void showPlayerControls(long autoHideMs) {
@@ -1967,7 +1967,7 @@ public class HeNativeBridgePlugin extends Plugin {
         Window window = activity.getWindow();
         if (active) {
             // Ao expandir, mostra imediatamente e some após 1,5s automaticamente sem precisar tocar
-            showPlayerControls(1500L);
+            showPlayerControls(3000L);
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             if (window != null) {
                 WindowInsetsControllerCompat ctrl = new WindowInsetsControllerCompat(window, window.getDecorView());
@@ -2523,7 +2523,7 @@ public class HeNativeBridgePlugin extends Plugin {
                                         if (youtubeFullscreenControlsVisible) {
                                             hideFullscreenOverlayControls();
                                         } else {
-                                            showPlayerControls(youtubeFullscreenActive ? 1500L : (youtubePlayerIsPlaying ? 3000L : 0L));
+                                            showPlayerControls(youtubeFullscreenActive ? 3000L : (youtubePlayerIsPlaying ? 3000L : 0L));
                                         }
                                     }
                                 }
@@ -2775,9 +2775,10 @@ public class HeNativeBridgePlugin extends Plugin {
                         String posLabel = formatTime(pos);
                         String sepLabel = " / " + formatTime(dur);
                         float textY = cy - (11f * playerDensity);
-                        canvas.drawText(posLabel, padH, textY, timePaint);
+                        float timeShiftX = padH + (84f * playerDensity);
+                        canvas.drawText(posLabel, timeShiftX, textY, timePaint);
                         float posW = timePaint.measureText(posLabel);
-                        canvas.drawText(sepLabel, padH + posW, textY, durPaint);
+                        canvas.drawText(sepLabel, timeShiftX + posW, textY, durPaint);
                         canvas.drawRoundRect(padH, cy - barH / 2f, w - padH, cy + barH / 2f, barH / 2f, barH / 2f, trackPaint);
                         canvas.drawRoundRect(padH, cy - barH / 2f, Math.max(padH, endX), cy + barH / 2f, barH / 2f, barH / 2f, progPaint);
                         float r = (youtubeSeekDragging ? 8f : 6f) * playerDensity;
@@ -2822,7 +2823,7 @@ public class HeNativeBridgePlugin extends Plugin {
                                 notifyListeners("youtubePlayerEvent", payload, true);
                             }
                             if (youtubeFullscreenControlsVisible) {
-                                showPlayerControls(youtubeFullscreenActive ? 1500L : (youtubePlayerIsPlaying ? 3000L : 0L));
+                                showPlayerControls(youtubeFullscreenActive ? 3000L : (youtubePlayerIsPlaying ? 3000L : 0L));
                             }
                             return true;
                         }
@@ -2988,12 +2989,12 @@ public class HeNativeBridgePlugin extends Plugin {
                 youtubePlayerIsPlaying = true;
                 youtubeLastProgressUpdateMs = System.currentTimeMillis();
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
-                    showPlayerControls(1500L);
+                    showPlayerControls(3000L);
                 }
             } else if ("pause".equals(kind) || "stop".equals(kind)) {
                 youtubePlayerIsPlaying = false;
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
-                    showPlayerControls(youtubeFullscreenActive ? 1500L : 0L);
+                    showPlayerControls(youtubeFullscreenActive ? 3000L : 0L);
                 }
             }
             try {
@@ -3357,14 +3358,14 @@ public class HeNativeBridgePlugin extends Plugin {
                         youtubePlayerIsPlaying = true;
                         youtubeLastProgressUpdateMs = System.currentTimeMillis();
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
-                            showPlayerControls(1500L);
+                            showPlayerControls(3000L);
                         }
                     } else if ("pause".equals(event)) {
                         youtubePlayerIsPlaying = false;
                         if (!youtubePlayerMinimized && !youtubePipActive) {
                             if (youtubeFullscreenActive) {
                                 if (youtubeFullscreenControlsVisible) {
-                                    showPlayerControls(1500L);
+                                    showPlayerControls(3000L);
                                 }
                             } else {
                                 showPlayerControls(0L);
@@ -3376,7 +3377,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         youtubePlayerIsPlaying = nowPlaying;
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                             if (startedPlaying || (youtubeFullscreenActive && youtubeHideOverlayRunnable == null && !youtubeSeekDragging)) {
-                                showPlayerControls(1500L);
+                                showPlayerControls(3000L);
                             }
                         }
                     }

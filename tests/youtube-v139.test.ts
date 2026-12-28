@@ -16,7 +16,7 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.9"/);
 
   // 1. Fullscreen controls auto-hide without needing a tap
-  assert.match(nativePy, /showPlayerControls\(1500L\);/);
+  assert.match(nativePy, /showPlayerControls\(3000L\)/);
   assert.match(nativePy, /btn\.animate\(\)\.cancel\(\);/);
   assert.match(nativePy, /seekBar\.animate\(\)\.cancel\(\);/);
   assert.match(nativePy, /playing: isPl/);
@@ -47,8 +47,8 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(nativePy, /ytLayoutRepaintSeq/);
   assert.match(nativePy, /if \(!radiusChanged && !boundsChanged && !minChanged\)/);
   assert.match(nativePy, /if \(youtubePlayerMinimized\) \{\s*return false;/);
-  assert.match(playerView, /w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative pointer-events-none select-none/);
-  assert.match(playerView, /flex items-center gap-3 p-3/);
+  assert.match(playerView, /h-full aspect-video rounded-2xl overflow-hidden bg-black shrink-0 relative pointer-events-none select-none/);
+  assert.match(playerView, /flex-1 flex items-center justify-center px-2/);
 
   // 7. Touch identification always re-initialized across SPA & page events
   assert.match(nativePy, /window\.__heYtReinitTouch/);
