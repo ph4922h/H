@@ -1078,18 +1078,14 @@ public class HeNativeBridgePlugin extends Plugin {
             String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
             String path = uri.getPath() != null ? uri.getPath() : "";
 
-            // Política OAuth do Google: abrir login em Chrome Custom Tabs integrado à tarefa do H (sem spoofing)
+            // Permite login direto na WebView para salvar os cookies de sessão no app H
             if ("accounts.google.com".equals(host)
+                    || "accounts.google.com.br".equals(host)
                     || "accounts.youtube.com".equals(host)
                     || "oauth2.googleapis.com".equals(host)
                     || "myaccount.google.com".equals(host)
                     || (host.endsWith(".youtube.com") && path.startsWith("/signin"))) {
-                launchCustomTab(rawUrl);
-                JSObject authPayload = new JSObject();
-                authPayload.put("url", rawUrl);
-                authPayload.put("mode", "custom_tab");
-                notifyListeners("youtubeAuthExternal", authPayload, true);
-                return true;
+                return false;
             }
 
             if (isYouTubeShortsUri(uri)) {
