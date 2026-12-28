@@ -535,10 +535,18 @@ export function YouTubePlayerView({
                 {YOUTUBE_AUTH_EXPIRED_MESSAGE}
               </h2>
             ) : (
-              <h2 className="text-sm font-semibold text-[#F2F4F8] break-words">
+              <h2
+                data-testid="youtube_error_message"
+                className="text-sm font-semibold text-[#F2F4F8] [overflow-wrap:anywhere]"
+              >
                 {errorMessage || 'A sessão do YouTube não pôde ser concluída.'}
               </h2>
             )}
+            {connectionWarning && connectionWarning !== errorMessage ? (
+              <p className="text-xs text-amber-200 leading-relaxed [overflow-wrap:anywhere]">
+                {connectionWarning}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2.5 pt-2">

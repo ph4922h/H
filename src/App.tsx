@@ -59,6 +59,8 @@ import {
   addNativePauseListener,
   addNativePipListener,
   addNativeResumeListener,
+  addNativeSharedYouTubeVideoListener,
+  consumePendingSharedYouTubeVideo,
   enterNativePictureInPicture,
   getNativeAppVersionInfo,
   getNativePipState,
@@ -67,6 +69,10 @@ import {
   setNativeScreenSharePipState,
   setNativeYouTubeSessionActive,
 } from './lib/heNativeBridge';
+import {
+  buildSelectedVideoFromUrlOrId,
+  type YouTubeSelectedVideo,
+} from './lib/youtubeHelpers';
 import {
   dismissNotificationPrompt,
   getNotificationPermission,
@@ -559,6 +565,88 @@ export default function App() {
     isLocalOnline,
     onForceDisableNativePip: handleYouTubePipLock,
   });
+
+  const [queuedSharedVideo, setQueuedSharedVideo] =
+    useState<YouTubeSelectedVideo | null>(null);
+  const lastHandledShareSeqRef = useRef<number>(0);
+  const ytShareHandlerRef = useRef(yt.requestVideoAuthorization);
+  const ytCloseBrowserRef = useRef(yt.closeBrowser);
+  ytShareHandlerRef.current = yt.requestVideoAuthorization;
+  ytCloseBrowserRef.current = yt.closeBrowser;
+
+  const processSharedYouTubePayload = useCallback(
+    (payload: {
+      videoId: string;
+      videoUrl: string;
+      title?: string;
+      shareSeq?: number;
+    }) => {
+      const seq = typeof payload.shareSeq === 'number' ? payload.shareSeq : 0;
+      if (seq > 0 && seq <= lastHandledShareSeqRef.current) {
+        return;
+      }
+      const selected = buildSelectedVideoFromUrlOrId(
+        payload.videoUrl || payload.videoId,
+        payload.title ?? null,
+      );
+      if (!selected) return;
+      if (seq > 0) {
+        lastHandledShareSeqRef.current = seq;
+      }
+      ytCloseBrowserRef.current();
+      setActiveModal(null);
+      setQueuedSharedVideo(selected);
+    },
+    [],
+  );
+
+  // Dispara o vídeo compartilhado assim que autenticação e estado da sala estiverem carregados
+  useEffect(() => {
+    if (!queuedSharedVideo || !authReady) return;
+    const roomSettled = !user || !roomCode || room !== null;
+    if (!roomSettled) return;
+    const nextVideo = queuedSharedVideo;
+    setQueuedSharedVideo(null);
+    void ytShareHandlerRef.current(nextVideo);
+  }, [authReady, queuedSharedVideo, room, roomCode, user]);
+
+  // Recebe vídeos compartilhados do app oficial do YouTube (Compartilhar -> H & E)
+  useEffect(() => {
+    if (!isNativeAndroid() || !authReady) return;
+    let active = true;
+    let sharedHandle: { remove: () => Promise<void> } | null = null;
+    let resumeShareHandle: { remove: () => Promise<void> } | null = null;
+
+    const checkPending = () => {
+      void consumePendingSharedYouTubeVideo().then((pending) => {
+        if (active && pending) {
+          processSharedYouTubePayload(pending);
+        }
+      });
+    };
+
+    checkPending();
+
+    void addNativeSharedYouTubeVideoListener((payload) => {
+      if (active) {
+        processSharedYouTubePayload(payload);
+      }
+    }).then((h) => {
+      sharedHandle = h;
+    });
+
+    void addNativeResumeListener(() => {
+      if (active) checkPending();
+    }).then((h) => {
+      resumeShareHandle = h;
+    });
+
+    return () => {
+      active = false;
+      void sharedHandle?.remove();
+      void resumeShareHandle?.remove();
+    };
+  }, [authReady, processSharedYouTubePayload]);
 
   screenLifecycleCallbacksRef.current.onAppLeft = rtc.handleAppLeftDuringScreenShare;
   screenLifecycleCallbacksRef.current.onAppReturned =

@@ -87,6 +87,7 @@ export function useYouTubeSession({
   const lastLocalUserPauseAtMsRef = useRef<number>(0);
   const latestIncomingSignalRef = useRef<YouTubeSignalDoc | null>(null);
   const incomingAuthSignalRef = useRef<YouTubeSignalDoc | null>(null);
+  const lastPushErrorRef = useRef<string | null>(null);
 
   phaseRef.current = phase;
   selectedVideoRef.current = selectedVideo;
@@ -174,12 +175,22 @@ export function useYouTubeSession({
         expiresAtMs: number | null;
       }>,
     ): Promise<WriteYouTubeSignalResult | null> => {
-      if (!roomCode || !userUid || !peerUid) return null;
+      lastPushErrorRef.current = null;
+      if (!roomCode || !userUid || !peerUid) {
+        const msg = 'Sala não pareada ou sessão Google indisponível.';
+        lastPushErrorRef.current = msg;
+        return null;
+      }
       const reqId = overrides?.requestId ?? requestIdRef.current;
-      if (!reqId) return null;
+      if (!reqId) {
+        const msg = 'Identificador da solicitação do YouTube ausente.';
+        lastPushErrorRef.current = msg;
+        return null;
+      }
 
       const isNewAuthRequest = status === 'waiting_auth';
       if (!isNewAuthRequest && actionSeqRef.current >= MAX_ACTION_SEQ) {
+        lastPushErrorRef.current = YOUTUBE_ACTION_SEQ_EXHAUSTED_MESSAGE;
         setErrorMessage(YOUTUBE_ACTION_SEQ_EXHAUSTED_MESSAGE);
         setPhase('error');
         return null;
@@ -260,16 +271,23 @@ export function useYouTubeSession({
           }
         }
 
+        lastPushErrorRef.current = null;
         return result;
       } catch (err) {
         if (err instanceof YouTubeActionSeqExhaustedError) {
+          lastPushErrorRef.current = err.message;
           setErrorMessage(err.message);
           setPhase('error');
           return null;
         }
-        setConnectionWarning(
-          formatSafeFirebaseError(err, 'Falha ao sincronizar com o aparelho E.'),
+        const safeErr = formatSafeFirebaseError(
+          err,
+          status === 'waiting_auth'
+            ? 'Não foi possível enviar a solicitação ao E.'
+            : 'Falha ao sincronizar com o aparelho E.',
         );
+        lastPushErrorRef.current = safeErr;
+        setConnectionWarning(safeErr);
         return null;
       }
     },
@@ -341,7 +359,8 @@ export function useYouTubeSession({
       if (!sent) {
         setPhase('error');
         setErrorMessage(
-          'Não foi possível enviar a solicitação ao E. Verifique a conexão e tente novamente.',
+          lastPushErrorRef.current ||
+            'Não foi possível enviar a solicitação ao E.',
         );
       }
     },

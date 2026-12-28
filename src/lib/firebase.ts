@@ -138,7 +138,7 @@ export function formatSafeFirebaseError(
     combined.includes('permission-denied') ||
     combined.includes('missing or insufficient permissions')
   ) {
-    return `${fallbackMessage} Não foi possível concluir por falta de permissão no servidor.`;
+    return `${fallbackMessage} Não foi possível concluir por falta de permissão no servidor. Confirme se as regras atualizadas do Firestore estão publicadas e se os dois aparelhos seguem pareados.`;
   }
   if (
     combined.includes('unauthenticated') ||
@@ -146,6 +146,18 @@ export function formatSafeFirebaseError(
     combined.includes('requires-recent-login')
   ) {
     return `${fallbackMessage} Sua sessão expirou. Entre novamente.`;
+  }
+  if (combined.includes('failed-precondition')) {
+    return `${fallbackMessage} Pré-condição não atendida no servidor (verifique se a sala está pareada e configurada corretamente).`;
+  }
+  if (combined.includes('aborted')) {
+    return `${fallbackMessage} Conflito simultâneo ao atualizar o documento no servidor. Tente novamente.`;
+  }
+  if (combined.includes('deadline-exceeded')) {
+    return `${fallbackMessage} Tempo limite excedido ao comunicar com o servidor.`;
+  }
+  if (combined.includes('not-found')) {
+    return `${fallbackMessage} Sala ou documento não encontrado no servidor.`;
   }
   if (
     combined.includes('unavailable') ||

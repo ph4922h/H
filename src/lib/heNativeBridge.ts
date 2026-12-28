@@ -71,6 +71,15 @@ export interface HeNativeBridgePlugin {
     url?: string;
   }): Promise<{ opened: boolean }>;
   closeYouTubeBrowser(): Promise<{ closed: boolean }>;
+  openYouTubeCustomTab(options?: { url?: string }): Promise<{ opened: boolean }>;
+  openOfficialYouTubeApp(): Promise<{ opened: boolean }>;
+  consumePendingSharedYouTubeVideo(): Promise<{
+    hasVideo: boolean;
+    videoId?: string;
+    videoUrl?: string;
+    title?: string;
+    shareSeq?: number;
+  }>;
   openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
   addListener(
     eventName: 'pipModeChanged',
@@ -89,12 +98,21 @@ export interface HeNativeBridgePlugin {
     listenerFunc: (event: { videoId: string; videoUrl: string; title?: string }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: 'youtubeSharedVideo',
+    listenerFunc: (event: {
+      videoId: string;
+      videoUrl: string;
+      title?: string;
+      shareSeq: number;
+    }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: 'youtubeBrowserClosed',
     listenerFunc: (event: { reason: string }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'youtubeAuthExternal',
-    listenerFunc: (event: { url: string }) => void,
+    listenerFunc: (event: { url: string; mode?: string }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -302,13 +320,81 @@ export async function addNativeYouTubeClosedListener(
   }
 }
 
+export async function openYouTubeCustomTab(
+  url = 'https://www.youtube.com/',
+): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.openYouTubeCustomTab({ url });
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function openOfficialYouTubeApp(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.openOfficialYouTubeApp();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function consumePendingSharedYouTubeVideo(): Promise<{
+  videoId: string;
+  videoUrl: string;
+  title?: string;
+  shareSeq: number;
+} | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const res = await NativePlugin.consumePendingSharedYouTubeVideo();
+    if (!res?.hasVideo || !res.videoId || !res.videoUrl) return null;
+    return {
+      videoId: res.videoId,
+      videoUrl: res.videoUrl,
+      title: res.title,
+      shareSeq: typeof res.shareSeq === 'number' ? res.shareSeq : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function addNativeYouTubeAuthListener(
-  listener: (payload: { url: string }) => void,
+  listener: (payload: { url: string; mode?: string }) => void,
 ): Promise<PluginListenerHandle | null> {
   if (!isNativeAndroid()) return null;
   try {
     return await NativePlugin.addListener('youtubeAuthExternal', (event) => {
-      listener({ url: event?.url ?? '' });
+      listener({ url: event?.url ?? '', mode: event?.mode });
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function addNativeSharedYouTubeVideoListener(
+  listener: (payload: {
+    videoId: string;
+    videoUrl: string;
+    title?: string;
+    shareSeq: number;
+  }) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('youtubeSharedVideo', (event) => {
+      if (event?.videoId && event?.videoUrl) {
+        listener({
+          videoId: event.videoId,
+          videoUrl: event.videoUrl,
+          title: event.title,
+          shareSeq: typeof event.shareSeq === 'number' ? event.shareSeq : 0,
+        });
+      }
     });
   } catch {
     return null;

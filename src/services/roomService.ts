@@ -361,6 +361,7 @@ export async function cleanupRoomSessionData(roomCode: string): Promise<void> {
     deleteDoc(doc(db, 'rooms', safeCode, 'signals', 'call')),
     deleteDoc(doc(db, 'rooms', safeCode, 'signals', 'screen')),
     deleteDoc(doc(db, 'rooms', safeCode, 'signals', 'message')),
+    deleteDoc(doc(db, 'rooms', safeCode, 'signals', 'youtube')),
   ];
 
   const results = await Promise.allSettled(tasks);

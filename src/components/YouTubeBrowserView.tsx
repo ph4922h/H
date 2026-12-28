@@ -15,6 +15,8 @@ import {
   isNativeAndroid,
   openExternalBrowserUrl,
   openNativeYouTubeBrowser,
+  openOfficialYouTubeApp,
+  openYouTubeCustomTab,
 } from '../lib/heNativeBridge';
 import {
   YOUTUBE_OFFICIAL_HOME_URL,
@@ -74,7 +76,7 @@ export function YouTubeBrowserView({
       const hAuth = await addNativeYouTubeAuthListener(() => {
         if (!active) return;
         setNativeNote(
-          'Por política de segurança do Google, o login na conta é concluído no navegador oficial do sistema.',
+          'Por política OAuth do Google, o login web abre em aba integrada (Chrome Custom Tabs) dentro do H. Você também pode escolher vídeos direto no app oficial do YouTube (já logado) e usar Compartilhar → H & E.',
         );
       });
       if (hAuth) handles.push(hAuth);
@@ -84,7 +86,7 @@ export function YouTubeBrowserView({
         setNativeOpen(opened);
         if (!opened) {
           setNativeNote(
-            'Não foi possível abrir a WebView nativa agora. Você pode abrir o YouTube oficial no navegador ou colar o link do vídeo abaixo.',
+            'Não foi possível abrir a WebView nativa agora. Use a aba integrada, compartilhe do app YouTube ou cole o link abaixo.',
           );
         }
       }
@@ -101,9 +103,24 @@ export function YouTubeBrowserView({
 
   const handleOpenExternalYouTube = () => {
     if (nativeAndroid) {
-      void openExternalBrowserUrl(YOUTUBE_OFFICIAL_HOME_URL);
+      void openYouTubeCustomTab(YOUTUBE_OFFICIAL_HOME_URL);
     } else {
       window.open(YOUTUBE_OFFICIAL_HOME_URL, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleOpenOfficialYouTubeApp = async () => {
+    if (!nativeAndroid) {
+      window.open(YOUTUBE_OFFICIAL_HOME_URL, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const opened = await openOfficialYouTubeApp();
+    if (opened) {
+      setNativeNote(
+        'No app oficial do YouTube (com sua conta já logada), toque em Compartilhar → H & E para trazer o vídeo direto para cá.',
+      );
+    } else {
+      await openYouTubeCustomTab(YOUTUBE_OFFICIAL_HOME_URL);
     }
   };
 
@@ -218,6 +235,29 @@ export function YouTubeBrowserView({
                   {nativeAndroid ? 'Abrir YouTube em tela cheia' : 'Abrir youtube.com'}
                 </span>
               </button>
+
+              {nativeAndroid ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="youtube_open_custom_tab"
+                    onClick={() => void openYouTubeCustomTab(YOUTUBE_OFFICIAL_HOME_URL)}
+                    className="min-h-[48px] px-3 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#5C94FF]" aria-hidden="true" />
+                    <span>Aba integrada</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="youtube_open_official_app"
+                    onClick={() => void handleOpenOfficialYouTubeApp()}
+                    className="min-h-[48px] px-3 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Youtube className="w-3.5 h-3.5 shrink-0 text-red-500" aria-hidden="true" />
+                    <span>App YouTube</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
           )}
 

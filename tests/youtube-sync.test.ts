@@ -668,3 +668,63 @@ test('auditoria MAX_ACTION_SEQ: abaixo do limite, exatamente no limite, tentativ
   assert.match(hook, /actionSeqRef\.current >= MAX_ACTION_SEQ/);
   assert.match(hook, /result\.resetForNewSession/);
 });
+
+test('auditoria 11: diagnóstico real de erros Firestore, Custom Tabs e receptor oficial Compartilhar do YouTube', () => {
+  const fb = readProjectFile('src/lib/firebase.ts');
+  assert.match(fb, /failed-precondition/);
+  assert.match(fb, /aborted/);
+  assert.match(fb, /deadline-exceeded/);
+  assert.match(fb, /not-found/);
+  assert.match(fb, /Confirme se as regras atualizadas do Firestore estão publicadas/);
+
+  const hook = readProjectFile('src/hooks/useYouTubeSession.ts');
+  assert.match(hook, /lastPushErrorRef/);
+  assert.match(hook, /lastPushErrorRef\.current \|\|/);
+  assert.doesNotMatch(
+    hook,
+    /Não foi possível enviar a solicitação ao E\. Verifique a conexão e tente novamente\./,
+  );
+
+  const player = readProjectFile('src/components/YouTubePlayerView.tsx');
+  assert.match(player, /data-testid="youtube_error_message"/);
+  assert.match(player, /connectionWarning && connectionWarning !== errorMessage/);
+
+  const roomSvc = readProjectFile('src/services/roomService.ts');
+  assert.match(roomSvc, /deleteDoc\(doc\(db, 'rooms', safeCode, 'signals', 'youtube'\)\)/);
+
+  const manifestPy = readProjectFile('.github/scripts/configure-android-permissions.py');
+  assert.match(manifestPy, /configure_youtube_share_and_queries/);
+  assert.match(manifestPy, /android\.intent\.action\.SEND/);
+  assert.match(manifestPy, /com\.google\.android\.youtube/);
+  assert.match(manifestPy, /CustomTabsService/);
+
+  const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
+  assert.match(nativePy, /TARGET_VERSION_CODE = 14/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.1"/);
+  assert.match(nativePy, /androidx\.browser:browser:1\.8\.0/);
+  assert.match(nativePy, /CustomTabsIntent/);
+  assert.match(nativePy, /request\.isForMainFrame\(\)/);
+  assert.match(nativePy, /handleIncomingIntent/);
+  assert.match(nativePy, /consumePendingSharedYouTubeVideo/);
+  assert.match(nativePy, /openYouTubeCustomTab/);
+  assert.match(nativePy, /openOfficialYouTubeApp/);
+  assert.doesNotMatch(nativePy, /setUserAgentString\(/);
+  assert.doesNotMatch(nativePy, /import java\.util\.regex\.Matcher;/);
+
+  const bridge = readProjectFile('src/lib/heNativeBridge.ts');
+  assert.match(bridge, /openYouTubeCustomTab/);
+  assert.match(bridge, /openOfficialYouTubeApp/);
+  assert.match(bridge, /consumePendingSharedYouTubeVideo/);
+  assert.match(bridge, /addNativeSharedYouTubeVideoListener/);
+
+  const browser = readProjectFile('src/components/YouTubeBrowserView.tsx');
+  assert.match(browser, /youtube_open_custom_tab/);
+  assert.match(browser, /youtube_open_official_app/);
+  assert.match(browser, /Chrome Custom Tabs/);
+
+  const app = readProjectFile('src/App.tsx');
+  assert.match(app, /consumePendingSharedYouTubeVideo/);
+  assert.match(app, /addNativeSharedYouTubeVideoListener/);
+  assert.match(app, /queuedSharedVideo/);
+});
+

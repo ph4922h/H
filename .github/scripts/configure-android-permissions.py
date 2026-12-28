@@ -64,6 +64,55 @@ def configure_main_activity_pip(root: ET.Element, name_attr: str) -> list[str]:
     return changes
 
 
+def configure_youtube_share_and_queries(root: ET.Element, name_attr: str) -> list[str]:
+    changes: list[str] = []
+    mime_attr = f"{{{ANDROID_NS}}}mimeType"
+
+    # 1. Declarar <queries> para o app oficial do YouTube e CustomTabsService (Android 11+)
+    queries_el = root.find("queries")
+    if queries_el is None:
+        queries_el = ET.Element("queries")
+        root.append(queries_el)
+        changes.append("queries")
+
+    has_yt_pkg = any(
+        pkg.attrib.get(name_attr) == "com.google.android.youtube"
+        for pkg in queries_el.findall("package")
+    )
+    if not has_yt_pkg:
+        queries_el.append(ET.Element("package", {name_attr: "com.google.android.youtube"}))
+        changes.append("query:youtube")
+
+    has_custom_tabs_query = any(
+        any(act.attrib.get(name_attr) == "android.support.customtabs.action.CustomTabsService" for act in intent_el.findall("action"))
+        for intent_el in queries_el.findall("intent")
+    )
+    if not has_custom_tabs_query:
+        ct_intent = ET.Element("intent")
+        ct_intent.append(ET.Element("action", {name_attr: "android.support.customtabs.action.CustomTabsService"}))
+        queries_el.append(ct_intent)
+        changes.append("query:customtabs")
+
+    # 2. Registrar receptor oficial ACTION_SEND (text/plain) em MainActivity para compartilhar do app YouTube para o H
+    app_el = root.find("application")
+    if app_el is not None:
+        for activity in app_el.findall("activity"):
+            act_name = activity.attrib.get(name_attr, "")
+            if act_name == ".MainActivity" or act_name.endswith(".MainActivity"):
+                has_send_filter = any(
+                    any(act.attrib.get(name_attr) == "android.intent.action.SEND" for act in flt.findall("action"))
+                    for flt in activity.findall("intent-filter")
+                )
+                if not has_send_filter:
+                    send_filter = ET.Element("intent-filter")
+                    send_filter.append(ET.Element("action", {name_attr: "android.intent.action.SEND"}))
+                    send_filter.append(ET.Element("category", {name_attr: "android.intent.category.DEFAULT"}))
+                    send_filter.append(ET.Element("data", {mime_attr: "text/plain"}))
+                    activity.append(send_filter)
+                    changes.append("intent-filter:ACTION_SEND")
+    return changes
+
+
 def main() -> int:
     if not MANIFEST_PATH.exists():
         print(f"::error::{MANIFEST_PATH} not found.", file=sys.stderr)
@@ -110,6 +159,7 @@ def main() -> int:
             added_features.append(feat)
 
     pip_changes = configure_main_activity_pip(root, name_attr)
+    yt_manifest_changes = configure_youtube_share_and_queries(root, name_attr)
 
     ET.indent(tree, space="    ")
     tree.write(MANIFEST_PATH, encoding="utf-8", xml_declaration=True)
@@ -135,7 +185,8 @@ def main() -> int:
     print(
         f"AndroidManifest.xml verified. Added permissions: {added_perms or 'none'}. "
         f"Added optional features: {added_features or 'none'}. "
-        f"MainActivity updates: {pip_changes or 'none'}."
+        f"MainActivity updates: {pip_changes or 'none'}. "
+        f"YouTube manifest updates: {yt_manifest_changes or 'none'}."
     )
 
     he_native_script = Path(__file__).with_name("configure-he-native.py")

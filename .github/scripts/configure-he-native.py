@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 13
-TARGET_VERSION_NAME = "1.3.0"
+TARGET_VERSION_CODE = 14
+TARGET_VERSION_NAME = "1.3.1"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -46,6 +46,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.browser.customtabs.CustomTabColorSchemeParams;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.app.NotificationCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -80,6 +82,8 @@ public class HeNativeBridgePlugin extends Plugin {
     private static volatile boolean youtubeSessionActive = false;
     private static volatile int pipAspectWidth = 9;
     private static volatile int pipAspectHeight = 16;
+    private static volatile JSObject pendingSharedYouTubeVideo = null;
+    private static volatile long sharedYouTubeSeq = 0L;
     private Dialog youtubeDialog = null;
     private WebView youtubeWebView = null;
     private boolean youtubeVideoEmitted = false;
@@ -480,12 +484,114 @@ public class HeNativeBridgePlugin extends Plugin {
         call.resolve(res);
     }
 
+    public static void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        String type = intent.getType();
+        if (!Intent.ACTION_SEND.equals(action) || type == null || !type.startsWith("text/")) {
+            return;
+        }
+        String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+        String sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        if (sharedText == null || sharedText.trim().isEmpty()) {
+            return;
+        }
+        String videoId = extractYouTubeVideoIdFromSharedText(sharedText);
+        if (videoId == null) {
+            return;
+        }
+        intent.removeExtra(Intent.EXTRA_TEXT);
+
+        long seq = ++sharedYouTubeSeq;
+        JSObject payload = new JSObject();
+        payload.put("videoId", videoId);
+        payload.put("videoUrl", "https://www.youtube.com/watch?v=" + videoId);
+        payload.put("shareSeq", seq);
+        if (sharedSubject != null && !sharedSubject.trim().isEmpty()) {
+            String cleanTitle = sharedSubject.replace(" - YouTube", "").trim();
+            if (cleanTitle.length() > 180) {
+                cleanTitle = cleanTitle.substring(0, 180);
+            }
+            if (!cleanTitle.isEmpty()) {
+                payload.put("title", cleanTitle);
+            }
+        }
+        pendingSharedYouTubeVideo = payload;
+
+        HeNativeBridgePlugin instance = activeInstance.get();
+        if (instance != null) {
+            Activity activity = instance.getActivity();
+            if (activity != null) {
+                activity.runOnUiThread(() -> {
+                    instance.dismissYouTubeDialogInternal("shared_video", false);
+                    instance.notifyListeners("youtubeSharedVideo", payload, true);
+                });
+            }
+        }
+    }
+
     @PluginMethod
     public void openExternalUrl(PluginCall call) {
         String url = call.getString("url", "https://www.youtube.com/");
-        boolean opened = launchExternalBrowser(url);
+        boolean opened = launchCustomTab(url);
         JSObject res = new JSObject();
         res.put("opened", opened);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openYouTubeCustomTab(PluginCall call) {
+        String url = call.getString("url", "https://www.youtube.com/");
+        boolean opened = launchCustomTab(url);
+        JSObject res = new JSObject();
+        res.put("opened", opened);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openOfficialYouTubeApp(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            JSObject res = new JSObject();
+            res.put("opened", false);
+            call.resolve(res);
+            return;
+        }
+        boolean opened = false;
+        try {
+            PackageManager pm = activity.getPackageManager();
+            Intent ytIntent = pm.getLaunchIntentForPackage("com.google.android.youtube");
+            if (ytIntent != null) {
+                ytIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(ytIntent);
+                opened = true;
+            }
+        } catch (Exception ignored) {
+            opened = false;
+        }
+        JSObject res = new JSObject();
+        res.put("opened", opened);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumePendingSharedYouTubeVideo(PluginCall call) {
+        JSObject pending = pendingSharedYouTubeVideo;
+        pendingSharedYouTubeVideo = null;
+        if (pending == null) {
+            JSObject empty = new JSObject();
+            empty.put("hasVideo", false);
+            call.resolve(empty);
+            return;
+        }
+        JSObject res = new JSObject();
+        res.put("hasVideo", true);
+        res.put("videoId", pending.getString("videoId"));
+        res.put("videoUrl", pending.getString("videoUrl"));
+        res.put("shareSeq", pending.optLong("shareSeq", 0L));
+        if (pending.has("title")) {
+            res.put("title", pending.getString("title"));
+        }
         call.resolve(res);
     }
 
@@ -541,13 +647,13 @@ public class HeNativeBridgePlugin extends Plugin {
                 topBar.addView(backBtn);
                 topBar.addView(titleView, titleParams);
 
-                Button extBtn = new Button(activity);
-                extBtn.setText("Navegador");
-                extBtn.setAllCaps(false);
-                extBtn.setTextColor(Color.parseColor("#C5CDDC"));
-                extBtn.setBackgroundColor(Color.TRANSPARENT);
-                extBtn.setOnClickListener(v -> launchExternalBrowser("https://www.youtube.com/"));
-                topBar.addView(extBtn);
+                Button tabBtn = new Button(activity);
+                tabBtn.setText("Aba integrada");
+                tabBtn.setAllCaps(false);
+                tabBtn.setTextColor(Color.parseColor("#C5CDDC"));
+                tabBtn.setBackgroundColor(Color.TRANSPARENT);
+                tabBtn.setOnClickListener(v -> launchCustomTab("https://www.youtube.com/"));
+                topBar.addView(tabBtn);
 
                 WebView wv = new WebView(activity);
                 WebSettings ws = wv.getSettings();
@@ -567,7 +673,9 @@ public class HeNativeBridgePlugin extends Plugin {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                         Uri uri = request != null ? request.getUrl() : null;
-                        if (uri == null) return false;
+                        if (uri == null || !request.isForMainFrame()) {
+                            return false;
+                        }
                         return handleYouTubeNavigationUrl(uri.toString(), view.getTitle());
                     }
 
@@ -575,7 +683,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                         super.doUpdateVisitedHistory(view, url, isReload);
                         if (url != null) {
-                            handleYouTubeNavigationUrl(url, view.getTitle());
+                            checkYouTubeVideoSelectedUrl(url, view.getTitle());
                         }
                     }
 
@@ -584,7 +692,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         super.onPageFinished(view, url);
                         CookieManager.getInstance().flush();
                         if (url != null) {
-                            handleYouTubeNavigationUrl(url, view.getTitle());
+                            checkYouTubeVideoSelectedUrl(url, view.getTitle());
                         }
                     }
                 });
@@ -631,26 +739,10 @@ public class HeNativeBridgePlugin extends Plugin {
         call.resolve(res);
     }
 
-    private boolean handleYouTubeNavigationUrl(String rawUrl, String pageTitle) {
-        if (rawUrl == null || rawUrl.isEmpty()) return false;
+    private boolean checkYouTubeVideoSelectedUrl(String rawUrl, String pageTitle) {
+        if (rawUrl == null || rawUrl.isEmpty() || youtubeVideoEmitted) return false;
         try {
             Uri uri = Uri.parse(rawUrl);
-            String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
-            String path = uri.getPath() != null ? uri.getPath() : "";
-
-            // Política OAuth do Google: abrir login em navegador oficial do sistema
-            if ("accounts.google.com".equals(host)
-                    || "accounts.youtube.com".equals(host)
-                    || "oauth2.googleapis.com".equals(host)
-                    || "myaccount.google.com".equals(host)
-                    || (host.endsWith(".youtube.com") && path.startsWith("/signin"))) {
-                launchExternalBrowser(rawUrl);
-                JSObject authPayload = new JSObject();
-                authPayload.put("url", rawUrl);
-                notifyListeners("youtubeAuthExternal", authPayload, true);
-                return true;
-            }
-
             String videoId = extractYouTubeVideoIdNative(uri);
             if (videoId != null && !youtubeVideoEmitted) {
                 youtubeVideoEmitted = true;
@@ -664,6 +756,35 @@ public class HeNativeBridgePlugin extends Plugin {
                 dismissYouTubeDialogInternal("video_selected", false);
                 return true;
             }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private boolean handleYouTubeNavigationUrl(String rawUrl, String pageTitle) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+            String path = uri.getPath() != null ? uri.getPath() : "";
+
+            // Política OAuth do Google: abrir login em Chrome Custom Tabs integrado à tarefa do H (sem spoofing)
+            if ("accounts.google.com".equals(host)
+                    || "accounts.youtube.com".equals(host)
+                    || "oauth2.googleapis.com".equals(host)
+                    || "myaccount.google.com".equals(host)
+                    || (host.endsWith(".youtube.com") && path.startsWith("/signin"))) {
+                launchCustomTab(rawUrl);
+                JSObject authPayload = new JSObject();
+                authPayload.put("url", rawUrl);
+                authPayload.put("mode", "custom_tab");
+                notifyListeners("youtubeAuthExternal", authPayload, true);
+                return true;
+            }
+
+            if (checkYouTubeVideoSelectedUrl(rawUrl, pageTitle)) {
+                return true;
+            }
 
             if (!host.endsWith("youtube.com")
                     && !host.equals("youtu.be")
@@ -673,7 +794,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     && !host.endsWith("gstatic.com")
                     && !host.endsWith("googleapis.com")
                     && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))) {
-                launchExternalBrowser(rawUrl);
+                launchCustomTab(rawUrl);
                 return true;
             }
         } catch (Exception ignored) {
@@ -681,7 +802,34 @@ public class HeNativeBridgePlugin extends Plugin {
         return false;
     }
 
-    private String extractYouTubeVideoIdNative(Uri uri) {
+    private static String extractYouTubeVideoIdFromSharedText(String sharedText) {
+        if (sharedText == null) return null;
+        String trimmed = sharedText.trim();
+        if (trimmed.isEmpty()) return null;
+        if (YT_VIDEO_ID_PATTERN.matcher(trimmed).matches()) {
+            return trimmed;
+        }
+        String[] tokens = trimmed.split("\\s+");
+        for (String token : tokens) {
+            String clean = token.replaceAll("^[(\"'<\\[]+|[.,;:!?)>\"'\\]]+$", "");
+            if (clean.isEmpty()) continue;
+            if (YT_VIDEO_ID_PATTERN.matcher(clean).matches()) {
+                return clean;
+            }
+            if (clean.startsWith("http://") || clean.startsWith("https://")) {
+                try {
+                    String id = extractYouTubeVideoIdNative(Uri.parse(clean));
+                    if (id != null) {
+                        return id;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String extractYouTubeVideoIdNative(Uri uri) {
         String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
         String path = uri.getPath() != null ? uri.getPath() : "";
         if ("youtu.be".equals(host) || "www.youtu.be".equals(host)) {
@@ -709,6 +857,30 @@ public class HeNativeBridgePlugin extends Plugin {
             }
         }
         return null;
+    }
+
+    private boolean launchCustomTab(String rawUrl) {
+        Activity activity = getActivity();
+        if (activity == null || rawUrl == null || (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://"))) {
+            return false;
+        }
+        try {
+            CustomTabColorSchemeParams darkParams = new CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(Color.parseColor("#11141B"))
+                .setNavigationBarColor(Color.parseColor("#0A0C10"))
+                .build();
+            CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
+                .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
+                .setDefaultColorSchemeParams(darkParams)
+                .setShowTitle(true)
+                .setUrlBarHidingEnabled(false)
+                .build();
+            // Mantém a aba integrada dentro da mesma tarefa do aplicativo H
+            customTabsIntent.launchUrl(activity, Uri.parse(rawUrl));
+            return true;
+        } catch (Exception ignored) {
+            return launchExternalBrowser(rawUrl);
+        }
     }
 
     private boolean launchExternalBrowser(String rawUrl) {
@@ -827,6 +999,7 @@ public class HeNativeBridgePlugin extends Plugin {
 
 MAIN_ACTIVITY_JAVA = """package br.familia.he;
 
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -842,6 +1015,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HeNativeBridgePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        HeNativeBridgePlugin.handleIncomingIntent(getIntent());
         WebView webView = bridge != null ? bridge.getWebView() : null;
         if (webView != null) {
             WebSettings settings = webView.getSettings();
@@ -854,6 +1028,13 @@ public class MainActivity extends BridgeActivity {
             webView.setScaleY(1f);
             webView.scrollTo(0, 0);
         }
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        HeNativeBridgePlugin.handleIncomingIntent(intent);
     }
 
     @Override
@@ -946,6 +1127,13 @@ def update_app_build_gradle() -> str:
         updated,
         count=1,
     )
+    if "androidx.browser:browser" not in updated:
+        updated = re.sub(
+            r"(dependencies\s*\{)",
+            r'\1\n    implementation "androidx.browser:browser:1.8.0"',
+            updated,
+            count=1,
+        )
     if updated != content:
         APP_BUILD_GRADLE_PATH.write_text(updated, encoding="utf-8")
         return f"updated to versionCode={TARGET_VERSION_CODE}, versionName={TARGET_VERSION_NAME}"
