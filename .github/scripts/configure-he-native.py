@@ -279,7 +279,9 @@ public class HeNativeBridgePlugin extends Plugin {
                     inst.youtubeFullscreenControlsVisible = false;
                 }
                 if (inPip && youtubePipActive) {
-                    applyCornerOutline(ytContainer, activity, 0.0d, false);
+                    applyCornerOutline(ytContainer, activity, 0.0d);
+                    inst.lastYtPxLeft = Integer.MIN_VALUE;
+                    inst.lastYtCornerRadiusDp = -1.0d;
                     FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -293,6 +295,8 @@ public class HeNativeBridgePlugin extends Plugin {
                     ytContainer.requestLayout();
                 } else if (!inPip && youtubePipActive) {
                     youtubePipActive = false;
+                    inst.lastYtPxLeft = Integer.MIN_VALUE;
+                    inst.lastYtCornerRadiusDp = -1.0d;
                 }
             }
             if (webView != null) {
