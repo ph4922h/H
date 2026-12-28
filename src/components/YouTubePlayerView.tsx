@@ -1,0 +1,763 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCw,
+  WifiOff,
+  X,
+  Youtube,
+} from 'lucide-react';
+import type { YouTubeRemoteCommand } from '../hooks/useYouTubeSession';
+import {
+  YOUTUBE_AUTH_EXPIRED_MESSAGE,
+  YOUTUBE_AUTH_PROMPT_TEXT,
+  YOUTUBE_DRIFT_THRESHOLD_SEC,
+  YOUTUBE_PREFERRED_QUALITY,
+  buildYouTubeThumbnailUrl,
+  formatPlaybackTime,
+  formatYouTubeQualityLabel,
+  getYouTubePhaseLabel,
+  mapYouTubeIFrameError,
+  shouldSeekForDrift,
+  type YouTubeSelectedVideo,
+  type YouTubeSignalDoc,
+  type YouTubeUiPhase,
+} from '../lib/youtubeHelpers';
+
+interface YTPlayerInstance {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  getPlaybackQuality: () => string;
+  getPlayerState?: () => number;
+  setPlaybackQuality: (suggestedQuality: string) => void;
+  destroy: () => void;
+}
+
+interface YTNamespace {
+  Player: new (
+    element: HTMLElement | string,
+    config: {
+      videoId: string;
+      playerVars?: Record<string, string | number>;
+      events?: {
+        onReady?: (event: { target: YTPlayerInstance }) => void;
+        onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
+        onPlaybackQualityChange?: (event: { data: string }) => void;
+        onError?: (event: { data: number }) => void;
+      };
+    },
+  ) => YTPlayerInstance;
+  PlayerState?: {
+    ENDED: number;
+    PLAYING: number;
+    PAUSED: number;
+    BUFFERING: number;
+    CUED: number;
+  };
+}
+
+declare global {
+  interface Window {
+    YT?: YTNamespace;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let ytApiLoadPromise: Promise<YTNamespace> | null = null;
+
+function loadOfficialYouTubeIframeApi(): Promise<YTNamespace> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Window indisponível.'));
+  }
+  if (window.YT?.Player) {
+    return Promise.resolve(window.YT);
+  }
+  if (ytApiLoadPromise) return ytApiLoadPromise;
+
+  ytApiLoadPromise = new Promise<YTNamespace>((resolve, reject) => {
+    const existingScript = document.getElementById('yt-official-iframe-api');
+    const timeout = window.setTimeout(() => {
+      ytApiLoadPromise = null;
+      reject(new Error('Tempo esgotado ao carregar a API oficial do YouTube.'));
+    }, 15_000);
+
+    const prevReady = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      window.clearTimeout(timeout);
+      prevReady?.();
+      if (window.YT?.Player) {
+        resolve(window.YT);
+      } else {
+        ytApiLoadPromise = null;
+        reject(new Error('API oficial do YouTube indisponível.'));
+      }
+    };
+
+    if (!existingScript) {
+      const script = document.createElement('script');
+      script.id = 'yt-official-iframe-api';
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.async = true;
+      script.onerror = () => {
+        window.clearTimeout(timeout);
+        ytApiLoadPromise = null;
+        reject(new Error('Falha ao baixar a API oficial do YouTube.'));
+      };
+      document.head.appendChild(script);
+    }
+  });
+
+  return ytApiLoadPromise;
+}
+
+interface YouTubeIncomingPromptProps {
+  signal: YouTubeSignalDoc;
+  onAccept: () => void;
+  onReject: () => void;
+}
+
+export function YouTubeIncomingPrompt({
+  signal,
+  onAccept,
+  onReject,
+}: YouTubeIncomingPromptProps) {
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    signal.expiresAtMs ? Math.max(0, Math.ceil((signal.expiresAtMs - Date.now()) / 1000)) : 30,
+  );
+
+  useEffect(() => {
+    const tick = () => {
+      if (!signal.expiresAtMs) return;
+      setSecondsLeft(Math.max(0, Math.ceil((signal.expiresAtMs - Date.now()) / 1000)));
+    };
+    tick();
+    const t = window.setInterval(tick, 500);
+    return () => window.clearInterval(t);
+  }, [signal.expiresAtMs]);
+
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      data-testid="youtube_incoming_auth_prompt"
+      className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-5"
+    >
+      <div className="w-full max-w-sm rounded-3xl bg-[#141A26] border border-[#5C94FF]/55 p-6 text-center space-y-4 shadow-2xl">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-red-500/15 border border-red-500/30 flex items-center justify-center">
+          <Youtube className="w-6 h-6 text-red-500" aria-hidden="true" />
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="text-lg font-semibold text-[#F2F4F8]">
+            {signal.promptText || YOUTUBE_AUTH_PROMPT_TEXT}
+          </h2>
+          {signal.videoTitle ? (
+            <p className="text-xs text-[#C5CDDC] break-words">{signal.videoTitle}</p>
+          ) : null}
+          <p className="text-xs text-[#8D98AD] font-mono tabular-nums">
+            Expira em {secondsLeft}s
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 pt-1">
+          <button
+            type="button"
+            data-testid="youtube_auth_reject_btn"
+            onClick={onReject}
+            className="min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.12] text-sm font-medium text-[#E2E6EF] cursor-pointer"
+          >
+            Não
+          </button>
+          <button
+            type="button"
+            data-testid="youtube_auth_accept_btn"
+            onClick={onAccept}
+            className="min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold cursor-pointer"
+          >
+            Sim
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface YouTubePlayerViewProps {
+  phase: YouTubeUiPhase;
+  video: YouTubeSelectedVideo | null;
+  isMinimized: boolean;
+  authSecondsLeft: number;
+  errorMessage: string | null;
+  connectionWarning: string | null;
+  hReady: boolean;
+  eReady: boolean;
+  isPlaying: boolean;
+  currentPositionSec: number;
+  actualQuality: string;
+  remoteCommand: YouTubeRemoteCommand | null;
+  onToggleMinimize: () => void;
+  onRetryAuth: () => void;
+  onEndSession: () => void;
+  onDismissOutcome: () => void;
+  onPlayerReady: () => void;
+  onLocalPlay: (posSec: number) => void;
+  onLocalPause: (posSec: number) => void;
+  onLocalSeek: (posSec: number) => void;
+  onLocalProgress: (posSec: number) => void;
+  onLocalQuality: (quality: string) => void;
+  onPlayerError: (code: string, message: string) => void;
+}
+
+export function YouTubePlayerView({
+  phase,
+  video,
+  isMinimized,
+  authSecondsLeft,
+  errorMessage,
+  connectionWarning,
+  hReady,
+  eReady,
+  isPlaying,
+  currentPositionSec,
+  actualQuality,
+  remoteCommand,
+  onToggleMinimize,
+  onRetryAuth,
+  onEndSession,
+  onDismissOutcome,
+  onPlayerReady,
+  onLocalPlay,
+  onLocalPause,
+  onLocalSeek,
+  onLocalProgress,
+  onLocalQuality,
+  onPlayerError,
+}: YouTubePlayerViewProps) {
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
+  const playerInstanceRef = useRef<YTPlayerInstance | null>(null);
+  const suppressLocalUntilRef = useRef<number>(0);
+  const lastAppliedCmdIdRef = useRef<number>(0);
+  const [durationSec, setDurationSec] = useState(0);
+  const [playerReadyLocal, setPlayerReadyLocal] = useState(false);
+
+  const onPlayerReadyRef = useRef(onPlayerReady);
+  const onLocalPlayRef = useRef(onLocalPlay);
+  const onLocalPauseRef = useRef(onLocalPause);
+  const onLocalProgressRef = useRef(onLocalProgress);
+  const onLocalQualityRef = useRef(onLocalQuality);
+  const onPlayerErrorRef = useRef(onPlayerError);
+  onPlayerReadyRef.current = onPlayerReady;
+  onLocalPlayRef.current = onLocalPlay;
+  onLocalPauseRef.current = onLocalPause;
+  onLocalProgressRef.current = onLocalProgress;
+  onLocalQualityRef.current = onLocalQuality;
+  onPlayerErrorRef.current = onPlayerError;
+
+  const shouldMountPlayer =
+    Boolean(video) &&
+    (phase === 'authorized' ||
+      phase === 'preparing' ||
+      phase === 'playing' ||
+      phase === 'paused' ||
+      phase === 'syncing' ||
+      phase === 'minimized');
+
+  // Inicializa o player oficial do YouTube SOMENTE após autorização de E
+  useEffect(() => {
+    if (!shouldMountPlayer || !video?.videoId || !playerHostRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    setPlayerReadyLocal(false);
+    setDurationSec(0);
+
+    const mountContainer = document.createElement('div');
+    mountContainer.style.width = '100%';
+    mountContainer.style.height = '100%';
+    playerHostRef.current.innerHTML = '';
+    playerHostRef.current.appendChild(mountContainer);
+
+    void loadOfficialYouTubeIframeApi()
+      .then((YT) => {
+        if (cancelled) return;
+        const player = new YT.Player(mountContainer, {
+          videoId: video.videoId,
+          playerVars: {
+            autoplay: 0,
+            controls: 1,
+            playsinline: 1,
+            rel: 0,
+            modestbranding: 1,
+            fs: 0,
+            enablejsapi: 1,
+          },
+          events: {
+            onReady: (event) => {
+              if (cancelled) return;
+              try {
+                event.target.setPlaybackQuality(YOUTUBE_PREFERRED_QUALITY);
+              } catch {
+                // O player oficial decide a qualidade final disponível
+              }
+              const dur = Number(event.target.getDuration?.() ?? 0);
+              if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
+              onLocalQualityRef.current(
+                event.target.getPlaybackQuality?.() || YOUTUBE_PREFERRED_QUALITY,
+              );
+              setPlayerReadyLocal(true);
+              onPlayerReadyRef.current();
+            },
+            onStateChange: (event) => {
+              if (cancelled) return;
+              const q = event.target.getPlaybackQuality?.();
+              if (q) onLocalQualityRef.current(q);
+              const dur = Number(event.target.getDuration?.() ?? 0);
+              if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
+
+              if (Date.now() < suppressLocalUntilRef.current) {
+                return;
+              }
+              const pos = Number(event.target.getCurrentTime?.() ?? 0);
+              const stateCode = event.data;
+              const PLAYING = YT.PlayerState?.PLAYING ?? 1;
+              const PAUSED = YT.PlayerState?.PAUSED ?? 2;
+
+              if (stateCode === PLAYING) {
+                onLocalPlayRef.current(pos);
+              } else if (stateCode === PAUSED) {
+                onLocalPauseRef.current(pos);
+              }
+            },
+            onPlaybackQualityChange: (event) => {
+              if (!cancelled && event.data) {
+                onLocalQualityRef.current(event.data);
+              }
+            },
+            onError: (event) => {
+              if (cancelled) return;
+              const info = mapYouTubeIFrameError(event.data);
+              onPlayerErrorRef.current(info.code, info.message);
+            },
+          },
+        });
+        playerInstanceRef.current = player;
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          onPlayerErrorRef.current(
+            'api_load_failed',
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível carregar o player oficial do YouTube.',
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      try {
+        playerInstanceRef.current?.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+      playerInstanceRef.current = null;
+      if (playerHostRef.current) {
+        playerHostRef.current.innerHTML = '';
+      }
+    };
+  }, [shouldMountPlayer, video?.videoId]);
+
+  // Atualiza tempo local continuamente sem disparar comandos de rede
+  useEffect(() => {
+    if (!playerReadyLocal || !shouldMountPlayer) return;
+    const timer = window.setInterval(() => {
+      const p = playerInstanceRef.current;
+      if (!p) return;
+      try {
+        const t = Number(p.getCurrentTime?.() ?? 0);
+        if (Number.isFinite(t)) onLocalProgressRef.current(t);
+        const dur = Number(p.getDuration?.() ?? 0);
+        if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
+      } catch {
+        // ignore read error
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [playerReadyLocal, shouldMountPlayer]);
+
+  // Executa comandos recebidos do E com supressão de eco (sem loop nem PLAY em heartbeat)
+  useEffect(() => {
+    if (!remoteCommand || remoteCommand.id === lastAppliedCmdIdRef.current) return;
+    lastAppliedCmdIdRef.current = remoteCommand.id;
+    if (remoteCommand.kind === 'none') return;
+
+    const p = playerInstanceRef.current;
+    if (!p) return;
+
+    suppressLocalUntilRef.current = Date.now() + 900;
+    try {
+      const playerState =
+        typeof p.getPlayerState === 'function' ? p.getPlayerState() : undefined;
+      if (remoteCommand.kind === 'stop') {
+        if (playerState !== 2 && playerState !== 0) {
+          p.pauseVideo();
+        }
+        return;
+      }
+
+      const localPos = Number(p.getCurrentTime?.() ?? 0);
+      const drifted = shouldSeekForDrift(
+        localPos,
+        remoteCommand.positionSec,
+        YOUTUBE_DRIFT_THRESHOLD_SEC,
+      );
+
+      if (remoteCommand.kind === 'seek') {
+        if (drifted) {
+          p.seekTo(remoteCommand.positionSec, true);
+        }
+        return;
+      }
+
+      if (drifted) {
+        p.seekTo(remoteCommand.positionSec, true);
+      }
+
+      if (remoteCommand.kind === 'play') {
+        // Não chama playVideo() novamente se já estiver reproduzindo (evita engolir/piscar playback)
+        if (playerState !== 1) {
+          p.setPlaybackQuality(YOUTUBE_PREFERRED_QUALITY);
+          p.playVideo();
+        }
+      } else if (remoteCommand.kind === 'pause') {
+        if (playerState !== 2) {
+          p.pauseVideo();
+        }
+      }
+    } catch {
+      // ignore player command error if destroyed
+    }
+  }, [remoteCommand]);
+
+  const handleManualPlayPause = () => {
+    const p = playerInstanceRef.current;
+    if (!p) return;
+    try {
+      const pos = Number(p.getCurrentTime?.() ?? currentPositionSec);
+      if (isPlaying) {
+        p.pauseVideo();
+        onLocalPause(pos);
+      } else {
+        p.setPlaybackQuality(YOUTUBE_PREFERRED_QUALITY);
+        p.playVideo();
+        onLocalPlay(pos);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSeekInput = (value: number) => {
+    const p = playerInstanceRef.current;
+    if (!p) return;
+    suppressLocalUntilRef.current = Date.now() + 600;
+    try {
+      p.seekTo(value, true);
+      onLocalSeek(value);
+    } catch {
+      // ignore
+    }
+  };
+
+  if (phase === 'idle' || phase === 'ended') {
+    return null;
+  }
+
+  const phaseLabel = getYouTubePhaseLabel(phase, isMinimized);
+
+  // Estados de pré-reprodução: aguardando autorização, recusado, expirado ou erro
+  if (
+    phase === 'waiting_auth' ||
+    phase === 'rejected' ||
+    phase === 'expired' ||
+    phase === 'error' ||
+    phase === 'ending'
+  ) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        data-testid="youtube_status_modal"
+        className="fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-5"
+      >
+        <div className="w-full max-w-sm rounded-3xl bg-[#11141B] border border-white/[0.1] p-6 space-y-4 text-center shadow-2xl">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#171B24] border border-white/[0.08] flex items-center justify-center">
+            {phase === 'waiting_auth' || phase === 'ending' ? (
+              <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF]" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="w-6 h-6 text-amber-300" aria-hidden="true" />
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[#7AA8FF]">
+              {phaseLabel}
+            </p>
+            {phase === 'waiting_auth' ? (
+              <>
+                <h2 className="text-base font-semibold text-[#F2F4F8]">
+                  {YOUTUBE_AUTH_PROMPT_TEXT}
+                </h2>
+                <p className="text-xs text-[#9AA5B8]">
+                  Aguardando resposta do dispositivo E ({authSecondsLeft}s restantes)
+                </p>
+                <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden mt-3">
+                  <div
+                    className="h-full bg-[#5C94FF] transition-all duration-300"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (authSecondsLeft / 30) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </>
+            ) : phase === 'expired' ? (
+              <h2
+                data-testid="youtube_expired_message"
+                className="text-sm font-semibold text-[#F2F4F8]"
+              >
+                {YOUTUBE_AUTH_EXPIRED_MESSAGE}
+              </h2>
+            ) : (
+              <h2 className="text-sm font-semibold text-[#F2F4F8] break-words">
+                {errorMessage || 'A sessão do YouTube não pôde ser concluída.'}
+              </h2>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2.5 pt-2">
+            {phase === 'expired' || phase === 'error' || phase === 'rejected' ? (
+              <button
+                type="button"
+                data-testid="youtube_retry_auth_button"
+                onClick={onRetryAuth}
+                className="w-full min-h-[48px] rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" aria-hidden="true" />
+                <span>Tentar novamente</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              data-testid="youtube_cancel_auth_button"
+              onClick={phase === 'waiting_auth' ? onEndSession : onDismissOutcome}
+              className="w-full min-h-[44px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] cursor-pointer"
+            >
+              {phase === 'waiting_auth' ? 'Cancelar solicitação' : 'Fechar'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Player oficial do YouTube (mantém o MESMO nó DOM montado ao minimizar — sem PiP nativo!)
+  return (
+    <div
+      data-testid={isMinimized ? 'youtube_player_minimized' : 'youtube_player_expanded'}
+      data-youtube-pip-disabled="true"
+      className={
+        isMinimized
+          ? 'fixed bottom-4 inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden'
+          : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
+      }
+      style={
+        !isMinimized
+          ? {
+              paddingTop: 'max(1rem, env(safe-area-inset-top))',
+              paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+            }
+          : undefined
+      }
+    >
+      {/* Cabeçalho expandido */}
+      {!isMinimized ? (
+        <header className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="youtube_minimize_button"
+            onClick={onToggleMinimize}
+            aria-label="Minimizar player dentro do H"
+            className="min-h-[48px] px-3 rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.08] text-xs font-medium text-[#E2E6EF] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Minimize2 className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+            <span>Minimizar</span>
+          </button>
+
+          <div className="min-w-0 text-center flex-1">
+            <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
+              {phaseLabel}
+            </p>
+            <p className="text-[10px] text-[#8D98AD] truncate">
+              H: {hReady ? 'pronto' : 'carregando'} · E: {eReady ? 'pronto' : 'aguardando'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            data-testid="youtube_end_button"
+            onClick={onEndSession}
+            aria-label="Encerrar reprodução nos dois dispositivos"
+            className="min-h-[48px] px-3 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+            <span>Encerrar</span>
+          </button>
+        </header>
+      ) : null}
+
+      {/* Conteúdo principal: quando minimizado, o iframe segue montado (áudio/vídeo contínuos) */}
+      <div
+        className={
+          isMinimized
+            ? 'flex items-center gap-3 p-3'
+            : 'flex-1 flex flex-col justify-center px-4 py-4 gap-4 overflow-y-auto'
+        }
+      >
+        <div
+          className={
+            isMinimized
+              ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative'
+              : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
+          }
+        >
+          <div ref={playerHostRef} className="w-full h-full" />
+          {!playerReadyLocal && video ? (
+            <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none">
+              <img
+                src={buildYouTubeThumbnailUrl(video.videoId)}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover opacity-35"
+              />
+              <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF] relative z-10" />
+            </div>
+          ) : null}
+        </div>
+
+        {isMinimized ? (
+          <>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-medium text-[#7AA8FF] truncate">
+                {phaseLabel}
+              </p>
+              <p className="text-xs font-medium text-[#F2F4F8] truncate">
+                {video?.title || `YouTube · ${video?.videoId ?? ''}`}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleManualPlayPause}
+                aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+                className="min-h-[48px] min-w-[48px] rounded-xl bg-[#171B24] border border-white/[0.1] flex items-center justify-center cursor-pointer"
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 text-[#F2F4F8]" />
+                ) : (
+                  <Play className="w-4 h-4 text-[#F2F4F8]" />
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="youtube_expand_button"
+                onClick={onToggleMinimize}
+                aria-label="Expandir player"
+                className="min-h-[48px] min-w-[48px] rounded-xl bg-[#171B24] border border-white/[0.1] flex items-center justify-center cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4 text-[var(--color-accent)]" />
+              </button>
+              <button
+                type="button"
+                onClick={onEndSession}
+                aria-label="Encerrar sessão"
+                className="min-h-[48px] min-w-[48px] rounded-xl bg-rose-500/90 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4 text-white" />
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="w-full max-w-3xl mx-auto space-y-4">
+            {connectionWarning ? (
+              <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-200">
+                <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{connectionWarning}</span>
+              </div>
+            ) : null}
+
+            <div className="rounded-2xl bg-[#11141B] border border-white/[0.08] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#9AA5B8]">
+                <span className="truncate font-medium text-[#E2E6EF]">
+                  {video?.title || `Vídeo ${video?.videoId ?? ''}`}
+                </span>
+                <span className="shrink-0 font-mono text-[#7AA8FF]">
+                  {formatYouTubeQualityLabel(actualQuality)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="font-mono tabular-nums text-[11px] text-[#9AA5B8] w-10">
+                  {formatPlaybackTime(currentPositionSec)}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, Math.floor(durationSec))}
+                  step={1}
+                  value={Math.min(
+                    Math.max(0, Math.floor(currentPositionSec)),
+                    Math.max(1, Math.floor(durationSec)),
+                  )}
+                  onChange={(event) => handleSeekInput(Number(event.target.value))}
+                  aria-label="Posição do vídeo"
+                  className="flex-1 accent-[#5C94FF] cursor-pointer"
+                />
+                <span className="font-mono tabular-nums text-[11px] text-[#9AA5B8] w-10 text-right">
+                  {formatPlaybackTime(durationSec)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  data-testid="youtube_play_pause_button"
+                  onClick={handleManualPlayPause}
+                  className="min-h-[48px] px-6 rounded-xl bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {isPlaying ? (
+                    <>
+                      <Pause className="w-4 h-4" aria-hidden="true" />
+                      <span>Pausar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4" aria-hidden="true" />
+                      <span>Reproduzir</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

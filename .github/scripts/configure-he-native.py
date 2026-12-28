@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 12
-TARGET_VERSION_NAME = "1.2.8"
+TARGET_VERSION_CODE = 13
+TARGET_VERSION_NAME = "1.3.0"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -32,8 +32,19 @@ import android.os.Build;
 import android.provider.Settings;
 import android.graphics.Color;
 import android.util.Rational;
+import android.app.Dialog;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.view.ViewCompat;
@@ -49,6 +60,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.lang.ref.WeakReference;
+import java.util.regex.Pattern;
 
 @CapacitorPlugin(
     name = "HeNativeBridge",
@@ -65,8 +77,14 @@ public class HeNativeBridgePlugin extends Plugin {
 
     private static volatile WeakReference<HeNativeBridgePlugin> activeInstance = new WeakReference<>(null);
     private static volatile boolean screenSharePipEnabled = false;
+    private static volatile boolean youtubeSessionActive = false;
     private static volatile int pipAspectWidth = 9;
     private static volatile int pipAspectHeight = 16;
+    private Dialog youtubeDialog = null;
+    private WebView youtubeWebView = null;
+    private boolean youtubeVideoEmitted = false;
+
+    private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 
     @Override
     public void load() {
@@ -75,7 +93,11 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     public static boolean isScreenSharePipEnabled() {
-        return screenSharePipEnabled;
+        return screenSharePipEnabled && !youtubeSessionActive;
+    }
+
+    public static boolean isYouTubeSessionActive() {
+        return youtubeSessionActive;
     }
 
     public static void clearScreenSharePipState() {
@@ -370,7 +392,7 @@ public class HeNativeBridgePlugin extends Plugin {
         if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             activity.runOnUiThread(() -> {
                 try {
-                    activity.setPictureInPictureParams(buildPipParams(screenSharePipEnabled));
+                    activity.setPictureInPictureParams(buildPipParams(screenSharePipEnabled && !youtubeSessionActive));
                 } catch (Exception ignored) {
                 }
             });
@@ -378,17 +400,17 @@ public class HeNativeBridgePlugin extends Plugin {
 
         JSObject res = new JSObject();
         res.put("supported", isPipSupported());
-        res.put("screenSharePipActive", screenSharePipEnabled);
+        res.put("screenSharePipActive", screenSharePipEnabled && !youtubeSessionActive);
         call.resolve(res);
     }
 
     @PluginMethod
     public void enterPictureInPicture(PluginCall call) {
         Activity activity = getActivity();
-        if (activity == null || !isPipSupported()) {
+        if (activity == null || !isPipSupported() || youtubeSessionActive) {
             JSObject res = new JSObject();
             res.put("entered", false);
-            res.put("supported", false);
+            res.put("supported", isPipSupported());
             res.put("isInPictureInPicture", false);
             call.resolve(res);
             return;
@@ -435,8 +457,314 @@ public class HeNativeBridgePlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("supported", isPipSupported());
         res.put("isInPictureInPicture", inPip);
-        res.put("screenSharePipActive", screenSharePipEnabled);
+        res.put("screenSharePipActive", screenSharePipEnabled && !youtubeSessionActive);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setYouTubeSessionActive(PluginCall call) {
+        Boolean activeVal = call.getBoolean("active", false);
+        youtubeSessionActive = Boolean.TRUE.equals(activeVal);
+        Activity activity = getActivity();
+        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.setPictureInPictureParams(buildPipParams(screenSharePipEnabled && !youtubeSessionActive));
+                } catch (Exception ignored) {
+                }
+            });
+        }
+        JSObject res = new JSObject();
+        res.put("youtubeSessionActive", youtubeSessionActive);
+        res.put("screenSharePipActive", screenSharePipEnabled && !youtubeSessionActive);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String url = call.getString("url", "https://www.youtube.com/");
+        boolean opened = launchExternalBrowser(url);
+        JSObject res = new JSObject();
+        res.put("opened", opened);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openYouTubeBrowser(PluginCall call) {
+        String startUrl = call.getString("url", "https://www.youtube.com/");
+        Activity activity = getActivity();
+        if (activity == null) {
+            JSObject res = new JSObject();
+            res.put("opened", false);
+            call.resolve(res);
+            return;
+        }
+        youtubeSessionActive = true;
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activity.setPictureInPictureParams(buildPipParams(false));
+                }
+                dismissYouTubeDialogInternal("reopen", false);
+                youtubeVideoEmitted = false;
+
+                Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                LinearLayout root = new LinearLayout(activity);
+                root.setOrientation(LinearLayout.VERTICAL);
+                root.setBackgroundColor(Color.parseColor("#0A0C10"));
+
+                LinearLayout topBar = new LinearLayout(activity);
+                topBar.setOrientation(LinearLayout.HORIZONTAL);
+                topBar.setGravity(Gravity.CENTER_VERTICAL);
+                topBar.setBackgroundColor(Color.parseColor("#11141B"));
+                int padH = (int) (12 * activity.getResources().getDisplayMetrics().density);
+                int padV = (int) (8 * activity.getResources().getDisplayMetrics().density);
+                topBar.setPadding(padH, padV, padH, padV);
+
+                Button backBtn = new Button(activity);
+                backBtn.setText("Voltar ao H");
+                backBtn.setAllCaps(false);
+                backBtn.setTextColor(Color.parseColor("#5C94FF"));
+                backBtn.setBackgroundColor(Color.TRANSPARENT);
+                backBtn.setOnClickListener(v -> dismissYouTubeDialogInternal("user_back", true));
+
+                TextView titleView = new TextView(activity);
+                titleView.setText("YouTube");
+                titleView.setTextColor(Color.parseColor("#F2F4F8"));
+                titleView.setGravity(Gravity.CENTER);
+                titleView.setTextSize(15f);
+                LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+                );
+                topBar.addView(backBtn);
+                topBar.addView(titleView, titleParams);
+
+                Button extBtn = new Button(activity);
+                extBtn.setText("Navegador");
+                extBtn.setAllCaps(false);
+                extBtn.setTextColor(Color.parseColor("#C5CDDC"));
+                extBtn.setBackgroundColor(Color.TRANSPARENT);
+                extBtn.setOnClickListener(v -> launchExternalBrowser("https://www.youtube.com/"));
+                topBar.addView(extBtn);
+
+                WebView wv = new WebView(activity);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(true);
+                ws.setUseWideViewPort(true);
+                ws.setLoadWithOverviewMode(true);
+                ws.setSupportMultipleWindows(false);
+                // Mantém o User-Agent oficial do Android WebView (sem spoofing)
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.setAcceptThirdPartyCookies(wv, true);
+
+                wv.setWebChromeClient(new WebChromeClient());
+                wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        Uri uri = request != null ? request.getUrl() : null;
+                        if (uri == null) return false;
+                        return handleYouTubeNavigationUrl(uri.toString(), view.getTitle());
+                    }
+
+                    @Override
+                    public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                        super.doUpdateVisitedHistory(view, url, isReload);
+                        if (url != null) {
+                            handleYouTubeNavigationUrl(url, view.getTitle());
+                        }
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        super.onPageFinished(view, url);
+                        CookieManager.getInstance().flush();
+                        if (url != null) {
+                            handleYouTubeNavigationUrl(url, view.getTitle());
+                        }
+                    }
+                });
+
+                root.addView(topBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ));
+                root.addView(wv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ));
+
+                dialog.setContentView(root);
+                dialog.setOnCancelListener(d -> dismissYouTubeDialogInternal("user_back", true));
+                dialog.setOnDismissListener(d -> destroyYouTubeWebView());
+
+                youtubeDialog = dialog;
+                youtubeWebView = wv;
+                dialog.show();
+                wv.loadUrl(startUrl != null && !startUrl.isEmpty() ? startUrl : "https://www.youtube.com/");
+
+                JSObject res = new JSObject();
+                res.put("opened", true);
+                call.resolve(res);
+            } catch (Exception e) {
+                dismissYouTubeDialogInternal("error", false);
+                JSObject res = new JSObject();
+                res.put("opened", false);
+                call.resolve(res);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void closeYouTubeBrowser(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> dismissYouTubeDialogInternal("programmatic", false));
+        }
+        JSObject res = new JSObject();
+        res.put("closed", true);
+        call.resolve(res);
+    }
+
+    private boolean handleYouTubeNavigationUrl(String rawUrl, String pageTitle) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+            String path = uri.getPath() != null ? uri.getPath() : "";
+
+            // Política OAuth do Google: abrir login em navegador oficial do sistema
+            if ("accounts.google.com".equals(host)
+                    || "accounts.youtube.com".equals(host)
+                    || "oauth2.googleapis.com".equals(host)
+                    || "myaccount.google.com".equals(host)
+                    || (host.endsWith(".youtube.com") && path.startsWith("/signin"))) {
+                launchExternalBrowser(rawUrl);
+                JSObject authPayload = new JSObject();
+                authPayload.put("url", rawUrl);
+                notifyListeners("youtubeAuthExternal", authPayload, true);
+                return true;
+            }
+
+            String videoId = extractYouTubeVideoIdNative(uri);
+            if (videoId != null && !youtubeVideoEmitted) {
+                youtubeVideoEmitted = true;
+                JSObject payload = new JSObject();
+                payload.put("videoId", videoId);
+                payload.put("videoUrl", "https://www.youtube.com/watch?v=" + videoId);
+                if (pageTitle != null && !pageTitle.trim().isEmpty()) {
+                    payload.put("title", pageTitle.replace(" - YouTube", "").trim());
+                }
+                notifyListeners("youtubeVideoSelected", payload, true);
+                dismissYouTubeDialogInternal("video_selected", false);
+                return true;
+            }
+
+            if (!host.endsWith("youtube.com")
+                    && !host.equals("youtu.be")
+                    && !host.endsWith("googlevideo.com")
+                    && !host.endsWith("ytimg.com")
+                    && !host.endsWith("ggpht.com")
+                    && !host.endsWith("gstatic.com")
+                    && !host.endsWith("googleapis.com")
+                    && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))) {
+                launchExternalBrowser(rawUrl);
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private String extractYouTubeVideoIdNative(Uri uri) {
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+        String path = uri.getPath() != null ? uri.getPath() : "";
+        if ("youtu.be".equals(host) || "www.youtu.be".equals(host)) {
+            String[] parts = path.split("/");
+            for (String p : parts) {
+                if (!p.isEmpty() && YT_VIDEO_ID_PATTERN.matcher(p).matches()) {
+                    return p;
+                }
+            }
+            return null;
+        }
+        if (host.endsWith("youtube.com")) {
+            String v = uri.getQueryParameter("v");
+            if (v != null && YT_VIDEO_ID_PATTERN.matcher(v).matches()) {
+                return v;
+            }
+            String[] parts = path.split("/");
+            for (int i = 0; i < parts.length - 1; i++) {
+                if ("shorts".equals(parts[i]) || "embed".equals(parts[i]) || "live".equals(parts[i]) || "v".equals(parts[i])) {
+                    String candidate = parts[i + 1];
+                    if (YT_VIDEO_ID_PATTERN.matcher(candidate).matches()) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean launchExternalBrowser(String rawUrl) {
+        Activity activity = getActivity();
+        if (activity == null || rawUrl == null || (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://"))) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void dismissYouTubeDialogInternal(String reason, boolean emitClosed) {
+        Dialog d = youtubeDialog;
+        youtubeDialog = null;
+        if (d != null && d.isShowing()) {
+            try {
+                d.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
+        destroyYouTubeWebView();
+        if (emitClosed) {
+            JSObject payload = new JSObject();
+            payload.put("reason", reason);
+            notifyListeners("youtubeBrowserClosed", payload, true);
+        }
+    }
+
+    private void destroyYouTubeWebView() {
+        WebView wv = youtubeWebView;
+        youtubeWebView = null;
+        if (wv != null) {
+            try {
+                wv.stopLoading();
+                wv.loadUrl("about:blank");
+                if (wv.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) wv.getParent()).removeView(wv);
+                }
+                wv.removeAllViews();
+                wv.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        dismissYouTubeDialogInternal("destroy", false);
+        youtubeSessionActive = false;
+        super.handleOnDestroy();
     }
 
     private boolean isPipSupported() {

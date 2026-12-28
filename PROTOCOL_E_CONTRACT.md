@@ -273,3 +273,74 @@ O app H já exibe o ícone de status (ao lado esquerdo do Wi-Fi) e bloqueia func
 - **`TelemetryReporter.kt` / `RoomRepository.kt`:** incluir `deviceLocked`, `screenOn` e `lockStateUpdatedAt` nos updates de `state/telemetry`.
 - **`HeWebRtcManager.kt`:** opcionalmente enviar `{ type: "device_lock_state", locked, screenOn, updatedAtMs }` no `RTCDataChannel` `"controls"` sempre que houver mudança imediata de estado durante uma chamada.
 - **`firestore.rules`:** adicionar `deviceLocked`, `screenOn` e `lockStateUpdatedAt` à lista permitida em `isValidTelemetry(...)` com validação de tipos (`bool`, `bool`, `timestamp`).
+
+---
+
+## 11. Sistema de YouTube Sincronizado (`rooms/{roomCode}/signals/youtube`)
+
+Canal dedicado no Firestore reutilizando a mesma sala e autenticação de H ↔ E (sem criar servidor externo nem contornar políticas do YouTube/Google).
+
+### Schema (`firestore.rules` — `isValidYoutubeSignal`)
+```json
+{
+  "type": "youtube_sync",
+  "status": "waiting_auth | authorized | preparing | playing | paused | syncing | minimized | ending | ended | rejected | expired | error",
+  "fromUid": "<H_UID>",
+  "toUid": "<E_UID>",
+  "originUid": "<UID_DE_QUEM_GEROU_A_ACAO>",
+  "requestId": "yt_req_...",
+  "sessionId": "yt_ses_... | null",
+  "actionSeq": 1,
+  "videoId": "dQw4w9WgXcQ",
+  "videoUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "videoTitle": "Título opcional (<= 200 chars)",
+  "promptText": "Quer assistir a um vídeo?",
+  "positionSec": 0,
+  "playbackRate": 1,
+  "preferredQuality": "hd1080",
+  "hReady": false,
+  "eReady": false,
+  "hPlaying": false,
+  "ePlaying": false,
+  "errorCode": null,
+  "errorMessage": null,
+  "expiresAtMs": 1700000030000,
+  "refTimeMs": 1700000000000,
+  "updatedAt": "<serverTimestamp>"
+}
+```
+
+### Fluxo obrigatório no app E (`br.familia.e`)
+1. Escutar `rooms/{roomCode}/signals/youtube` com `addSnapshotListener`.
+2. **Ignorar** eventos com `originUid == currentUser.uid`, `requestId` antigo ou `actionSeq` menor que o último aplicado (evita loops e duplicação).
+3. Quando `status == "waiting_auth"` e `toUid == currentUser.uid` (e `Date.now() < expiresAtMs`):
+   - Exibir diálogo/notificação visível com **"Quer assistir a um vídeo?"** e botões **Sim** / **Não**.
+   - **Prazo máximo:** 30 segundos (`expiresAtMs`). Perda de conexão **nunca** deve ser tratada como aceitação.
+   - Se **Sim** → gravar `status = "authorized"`, `originUid = E_UID`, `refTimeMs = now` via transação Firestore incrementando `actionSeq`.
+   - Se **Não** → gravar `status = "rejected"`, `originUid = E_UID`, `refTimeMs = now` via transação Firestore incrementando `actionSeq`.
+4. Quando `status == "authorized"` / `"preparing"` (com `sessionId != null`):
+   - Abrir o player oficial do YouTube (IFrame Player API) no display de vídeo/miniplayer personalizado independente do E com `videoId`, preferindo `hd1080` quando disponível.
+   - Todas as escritas devem usar **transação Firestore** (`runTransaction`) lendo o documento atual, garantindo `effectiveSeq = max(existing.actionSeq, incoming.actionSeq) + 1`, preservando `hReady`/`eReady` já verdadeiros durante a mesma sessão (`existing || incoming`) e retornando `effectiveSeq` ao controlador local.
+   - Em `onReady`, compensar a posição inicial (`positionSec + (now - refTimeMs)/1000 * playbackRate` se o outro dispositivo já estiver reproduzindo) antes de gravar `eReady = true`.
+   - Aplicar timeout controlado em `preparing` (15s no H) caso o handshake não seja concluído.
+5. **Sincronização bidirecional e heartbeat:**
+   - Heartbeats periódicos (5s) usam `status = "syncing"` (e **nunca** devem disparar novo comando `PLAY` nem reativar reprodução pausada localmente).
+   - Comandos `status = "playing"` recebidos enquanto o player local já está reproduzindo devem ser tratados como heartbeat (somente `seek` se `|local - expected| > 1.5s`, sem chamar `playVideo()` novamente).
+   - Respeitar pausas locais recentes contra heartbeats/PLAY atrasados.
+   - Reprodução/pausa/posição: aplicar `expectedPos = positionSec + (isPlaying ? (now - refTimeMs)/1000 * playbackRate : 0)` se a diferença for `> 1.5s`.
+   - Sempre marcar `originUid = E_UID` e usar o `effectiveSeq` retornado pela transação (suprimir eco ao aplicar comandos recebidos de H).
+6. **Minimização independente:** o botão **Minimizar** em H altera apenas a interface local de H (PiP nativo do Android desabilitado em H durante YouTube). O miniplayer personalizado do E permanece independente.
+7. **Encerramento bidirecional:** se o usuário fechar no E, gravar `status = "ending"` e depois `status = "ended"` de forma sequencial via transação (uma escrita atrasada de `"ending"` nunca pode sobrescrever `"ended"`). Se receber `"ending"`/`"ended"` de H, parar reprodução e fechar o display imediatamente.
+8. **Deploy obrigatório:** publicar o `firestore.rules` atualizado deste repositório no projeto Firebase `burnished-thinker-n4flp` antes de testar entre os dois celulares.
+9. **Invariante de schema:** manter estritamente os **24 campos** e os **13 estados** definidos em `isValidYoutubeSignal` (`firestore.rules`).
+10. **Política explícita de esgotamento de `actionSeq` (`MAX_ACTION_SEQ = 100_000_000`):**
+    - `baseSeq = max(existing.actionSeq, incoming.actionSeq)`.
+    - Se `incoming.actionSeq < 0` ou `incoming.actionSeq > MAX_ACTION_SEQ` → falhar explicitamente (`action_seq_exhausted`), **sem** escrever no Firestore.
+    - Se `existing == null` → `effectiveSeq = max(1, incoming.actionSeq)`.
+    - Se `baseSeq < MAX_ACTION_SEQ` → `effectiveSeq = baseSeq + 1` (estritamente monotônico).
+    - Se `baseSeq >= MAX_ACTION_SEQ`:
+      - Se `!sameRequest && incoming.status == "waiting_auth" && incoming.actionSeq < MAX_ACTION_SEQ` → reinício explícito da nova sessão com `effectiveSeq = 1` (`resetForNewSession = true`).
+      - Caso contrário → **falha explícita (`action_seq_exhausted`)**: abortar a escrita na transação, nunca gravar `100_000_001`, nunca fazer clamp silencioso para `100_000_000` (evita colisão e perda de monotonicidade), e transitar a UI para erro orientando encerrar e iniciar uma nova sessão.
+
+
+

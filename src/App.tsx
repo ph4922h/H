@@ -19,6 +19,7 @@ import {
   Monitor,
   Settings,
   Unlink,
+  Youtube,
 } from 'lucide-react';
 import { DeviceLockStatusIcon } from './components/DeviceLockStatusIcon';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -33,7 +34,13 @@ import {
   SimpleModal,
   type ActiveModalType,
 } from './components/SimpleActionModals';
+import { YouTubeBrowserView } from './components/YouTubeBrowserView';
+import {
+  YouTubeIncomingPrompt,
+  YouTubePlayerView,
+} from './components/YouTubePlayerView';
 import { useHeRtcSession } from './hooks/useHeRtcSession';
+import { useYouTubeSession } from './hooks/useYouTubeSession';
 import {
   FOREGROUND_LOCK_CHECK_INTERVAL_MS,
   canRequestRemoteMediaFromE,
@@ -58,6 +65,7 @@ import {
   isNativeAndroid,
   openNativeAppSettings,
   setNativeScreenSharePipState,
+  setNativeYouTubeSessionActive,
 } from './lib/heNativeBridge';
 import {
   dismissNotificationPrompt,
@@ -117,9 +125,10 @@ export default function App() {
     typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
   );
 
-  // Picture-in-Picture nativo oficial (somente durante transmissão de tela)
+  // Picture-in-Picture nativo oficial (somente durante transmissão de tela ou câmera, NUNCA no YouTube)
   const [pipSupported, setPipSupported] = useState(false);
   const [isInPip, setIsInPip] = useState(false);
+  const [youtubeActive, setYoutubeActive] = useState(false);
 
   // Orientação contextual para permissões Android
   const [permissionGuidance, setPermissionGuidance] =
@@ -534,6 +543,23 @@ export default function App() {
     }, []),
   });
 
+  const handleYouTubePipLock = useCallback((active: boolean) => {
+    setYoutubeActive(active);
+    void setNativeYouTubeSessionActive(active);
+    if (active) {
+      void setNativeScreenSharePipState({ active: false });
+    }
+  }, []);
+
+  const yt = useYouTubeSession({
+    roomCode,
+    userUid: user?.uid ?? null,
+    peerUid,
+    isPaired,
+    isLocalOnline,
+    onForceDisableNativePip: handleYouTubePipLock,
+  });
+
   screenLifecycleCallbacksRef.current.onAppLeft = rtc.handleAppLeftDuringScreenShare;
   screenLifecycleCallbacksRef.current.onAppReturned =
     rtc.handleAppReturnedDuringScreenShare;
@@ -629,7 +655,12 @@ export default function App() {
   }, []);
 
   // Mantém o estado nativo de auto-PiP sincronizado com transmissão de tela OU câmera ativa
+  // (estritamente bloqueado enquanto o YouTube estiver aberto ou em sessão)
   useEffect(() => {
+    if (youtubeActive) {
+      void setNativeScreenSharePipState({ active: false });
+      return;
+    }
     const screenPipEligible =
       rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out';
     const cameraPipEligible =
@@ -648,13 +679,14 @@ export default function App() {
     rtc.cameraRecoveryState,
     rtc.screenRecoveryState,
     rtc.screenViewOpen,
+    youtubeActive,
   ]);
 
   const handleVideoDimensionsChange = useCallback(
     (width: number, height: number) => {
       if (width <= 0 || height <= 0) return;
       screenVideoAspectRef.current = { width, height };
-      if (rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out') {
+      if (!youtubeActive && rtc.screenViewOpen && rtc.screenRecoveryState !== 'timed_out') {
         void setNativeScreenSharePipState({
           active: true,
           aspectWidth: width,
@@ -662,14 +694,14 @@ export default function App() {
         });
       }
     },
-    [rtc.screenRecoveryState, rtc.screenViewOpen],
+    [rtc.screenRecoveryState, rtc.screenViewOpen, youtubeActive],
   );
 
   const handleCameraVideoDimensionsChange = useCallback(
     (width: number, height: number) => {
       if (width <= 0 || height <= 0) return;
       cameraVideoAspectRef.current = { width, height };
-      if (isCameraViewOpen && rtc.cameraRecoveryState !== 'timed_out') {
+      if (!youtubeActive && isCameraViewOpen && rtc.cameraRecoveryState !== 'timed_out') {
         void setNativeScreenSharePipState({
           active: true,
           aspectWidth: width,
@@ -677,7 +709,7 @@ export default function App() {
         });
       }
     },
-    [isCameraViewOpen, rtc.cameraRecoveryState],
+    [isCameraViewOpen, rtc.cameraRecoveryState, youtubeActive],
   );
 
   const showLocationFeedback = useCallback((message: string) => {
@@ -1432,6 +1464,35 @@ export default function App() {
                 </button>
               </main>
 
+              {/* Botão exclusivo do YouTube integrado com sincronização H/E */}
+              <button
+                type="button"
+                data-testid="open_youtube_button"
+                onClick={() => {
+                  if (yt.isSessionOverlayVisible && yt.isMinimized) {
+                    yt.toggleMinimize();
+                  } else {
+                    yt.openBrowser();
+                  }
+                }}
+                aria-label="Abrir YouTube integrado"
+                className={`w-full min-h-[56px] rounded-2xl border px-4 flex items-center justify-center gap-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  yt.isSessionOverlayVisible
+                    ? 'bg-red-500/12 border-red-500/45 text-[#F2F4F8]'
+                    : 'bg-[#11141B] hover:bg-[#171B24] border-white/[0.08] text-[#E2E6EF]'
+                }`}
+              >
+                <Youtube
+                  className="w-5 h-5 text-red-500 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  {yt.isSessionOverlayVisible && yt.isMinimized
+                    ? 'Voltar ao YouTube'
+                    : 'YouTube'}
+                </span>
+              </button>
+
               {/* Área de login Google → código de pareamento e status honesto */}
               <section className="pt-1 space-y-3">
                 {!authReady ? (
@@ -1858,6 +1919,51 @@ export default function App() {
           </div>
         </div>
       ) : null}
+
+      {/* Central do YouTube (WebView nativa no APK; fallback oficial no navegador) */}
+      {yt.browserOpen ? (
+        <YouTubeBrowserView
+          isPaired={isPaired}
+          onSelectVideo={yt.requestVideoAuthorization}
+          onClose={yt.closeBrowser}
+        />
+      ) : null}
+
+      {/* Prompt de autorização recebido ("Quer assistir a um vídeo?") */}
+      {yt.incomingAuthSignal ? (
+        <YouTubeIncomingPrompt
+          signal={yt.incomingAuthSignal}
+          onAccept={() => void yt.respondIncomingAuth(true)}
+          onReject={() => void yt.respondIncomingAuth(false)}
+        />
+      ) : null}
+
+      {/* Player oficial sincronizado do YouTube (com Minimizar interno e SEM PiP nativo) */}
+      <YouTubePlayerView
+        phase={yt.phase}
+        video={yt.selectedVideo}
+        isMinimized={yt.isMinimized}
+        authSecondsLeft={yt.authSecondsLeft}
+        errorMessage={yt.errorMessage}
+        connectionWarning={yt.connectionWarning}
+        hReady={yt.hReady}
+        eReady={yt.eReady}
+        isPlaying={yt.isPlaying}
+        currentPositionSec={yt.currentPositionSec}
+        actualQuality={yt.actualQuality}
+        remoteCommand={yt.remoteCommand}
+        onToggleMinimize={yt.toggleMinimize}
+        onRetryAuth={() => void yt.retryAuthorization()}
+        onEndSession={() => void yt.endSession()}
+        onDismissOutcome={yt.dismissOutcome}
+        onPlayerReady={() => void yt.reportPlayerReady()}
+        onLocalPlay={(pos) => void yt.reportLocalPlay(pos)}
+        onLocalPause={(pos) => void yt.reportLocalPause(pos)}
+        onLocalSeek={(pos) => void yt.reportLocalSeek(pos)}
+        onLocalProgress={yt.reportLocalProgress}
+        onLocalQuality={yt.reportLocalQuality}
+        onPlayerError={(code, message) => void yt.reportPlayerError(code, message)}
+      />
 
       <OfflineBanner />
     </ErrorBoundary>

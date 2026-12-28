@@ -131,6 +131,92 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidYoutubeSignal(data) {
+      return data.keys().hasAll([
+        'type',
+        'status',
+        'fromUid',
+        'toUid',
+        'originUid',
+        'requestId',
+        'actionSeq',
+        'positionSec',
+        'playbackRate',
+        'preferredQuality',
+        'hReady',
+        'eReady',
+        'hPlaying',
+        'ePlaying',
+        'refTimeMs',
+        'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'type',
+          'status',
+          'fromUid',
+          'toUid',
+          'originUid',
+          'requestId',
+          'sessionId',
+          'actionSeq',
+          'videoId',
+          'videoUrl',
+          'videoTitle',
+          'promptText',
+          'positionSec',
+          'playbackRate',
+          'preferredQuality',
+          'hReady',
+          'eReady',
+          'hPlaying',
+          'ePlaying',
+          'errorCode',
+          'errorMessage',
+          'expiresAtMs',
+          'refTimeMs',
+          'updatedAt'
+        ])
+        && data.type == 'youtube_sync'
+        && data.status in [
+          'idle',
+          'waiting_auth',
+          'authorized',
+          'preparing',
+          'playing',
+          'paused',
+          'syncing',
+          'minimized',
+          'ending',
+          'ended',
+          'rejected',
+          'expired',
+          'error'
+        ]
+        && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && data.fromUid != data.toUid
+        && data.originUid is string && data.originUid == request.auth.uid && data.originUid.size() <= 128
+        && data.requestId is string && data.requestId.size() >= 1 && data.requestId.size() <= 128
+        && (!('sessionId' in data) || data.sessionId == null || (data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128))
+        && data.actionSeq is number && data.actionSeq >= 0 && data.actionSeq <= 100000000
+        && (!('videoId' in data) || data.videoId == null || (data.videoId is string && data.videoId.size() <= 32))
+        && (!('videoUrl' in data) || data.videoUrl == null || (data.videoUrl is string && data.videoUrl.size() <= 256))
+        && (!('videoTitle' in data) || data.videoTitle == null || (data.videoTitle is string && data.videoTitle.size() <= 200))
+        && (!('promptText' in data) || data.promptText == null || (data.promptText is string && data.promptText.size() <= 200))
+        && data.positionSec is number && data.positionSec >= 0 && data.positionSec <= 864000
+        && data.playbackRate is number && data.playbackRate >= 0.25 && data.playbackRate <= 2
+        && data.preferredQuality is string && data.preferredQuality.size() >= 1 && data.preferredQuality.size() <= 32
+        && data.hReady is bool
+        && data.eReady is bool
+        && data.hPlaying is bool
+        && data.ePlaying is bool
+        && (!('errorCode' in data) || data.errorCode == null || (data.errorCode is string && data.errorCode.size() <= 64))
+        && (!('errorMessage' in data) || data.errorMessage == null || (data.errorMessage is string && data.errorMessage.size() <= 300))
+        && (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is number && data.expiresAtMs >= 0))
+        && data.refTimeMs is number && data.refTimeMs >= 0
+        && data.updatedAt == request.time;
+    }
+
     function isValidMessageChunk(data) {
       return data.keys().hasAll(['fromUid', 'messageId', 'index', 'total', 'text', 'createdAt'])
         && data.keys().hasOnly(['fromUid', 'messageId', 'index', 'total', 'text', 'createdAt'])
@@ -228,19 +314,25 @@ service cloud.firestore {
         allow delete: if isVerified() && isRoomCode(roomId) && stateId == 'telemetry' && isRoomMember(roomId);
       }
 
-      // Sinalização WebRTC e mensagens na tela entre H e E
+      // Sinalização WebRTC, mensagens na tela e sessão YouTube sincronizada entre H e E
       match /signals/{signalId} {
-        allow get: if isRoomCode(roomId) && signalId in ['call', 'screen', 'message'] && isRoomMember(roomId);
+        allow get: if isRoomCode(roomId) && signalId in ['call', 'screen', 'message', 'youtube'] && isRoomMember(roomId);
         allow list: if false;
-        allow create: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message']
-          && isValidSignal(incoming())
-          && incoming().fromUid == request.auth.uid
-          && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid);
-        allow update: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message']
-          && isValidSignal(incoming())
-          && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'messageId', 'chunkCount', 'offerSdp', 'answerSdp', 'updatedAt']);
-        allow delete: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message'] && isRoomMember(roomId);
+        allow create: if isVerified() && isRoomCode(roomId) && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid) && (
+          (signalId in ['call', 'screen', 'message']
+            && isValidSignal(incoming())
+            && incoming().fromUid == request.auth.uid)
+          || (signalId == 'youtube'
+            && isValidYoutubeSignal(incoming()))
+        );
+        allow update: if isVerified() && isRoomCode(roomId) && areSignalParticipantsInRoom(roomId, incoming().fromUid, incoming().toUid) && (
+          (signalId in ['call', 'screen', 'message']
+            && isValidSignal(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'status', 'fromUid', 'toUid', 'messageText', 'messageId', 'chunkCount', 'offerSdp', 'answerSdp', 'updatedAt']))
+          || (signalId == 'youtube'
+            && isValidYoutubeSignal(incoming()))
+        );
+        allow delete: if isVerified() && isRoomCode(roomId) && signalId in ['call', 'screen', 'message', 'youtube'] && isRoomMember(roomId);
 
         match /candidates/{candidateId} {
           allow list: if isRoomCode(roomId) && signalId in ['call', 'screen'] && isRoomMember(roomId);

@@ -64,6 +64,14 @@ export interface HeNativeBridgePlugin {
     aspectHeight?: number;
   }): Promise<HeEnterPipResult>;
   getPipState(): Promise<HePipStateResult>;
+  setYouTubeSessionActive(options: {
+    active: boolean;
+  }): Promise<{ youtubeSessionActive: boolean; screenSharePipActive: boolean }>;
+  openYouTubeBrowser(options?: {
+    url?: string;
+  }): Promise<{ opened: boolean }>;
+  closeYouTubeBrowser(): Promise<{ closed: boolean }>;
+  openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
   addListener(
     eventName: 'pipModeChanged',
     listenerFunc: (event: { isInPictureInPicture: boolean }) => void,
@@ -75,6 +83,18 @@ export interface HeNativeBridgePlugin {
   addListener(
     eventName: 'appPaused',
     listenerFunc: (event: { isInPictureInPicture: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'youtubeVideoSelected',
+    listenerFunc: (event: { videoId: string; videoUrl: string; title?: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'youtubeBrowserClosed',
+    listenerFunc: (event: { reason: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'youtubeAuthExternal',
+    listenerFunc: (event: { url: string }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -212,6 +232,83 @@ export async function addNativePauseListener(
   try {
     return await NativePlugin.addListener('appPaused', (event) => {
       listener(Boolean(event?.isInPictureInPicture));
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function setNativeYouTubeSessionActive(active: boolean): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await NativePlugin.setYouTubeSessionActive({ active });
+  } catch {
+    // ignore
+  }
+}
+
+export async function openNativeYouTubeBrowser(url: string): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.openYouTubeBrowser({ url });
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function closeNativeYouTubeBrowser(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await NativePlugin.closeYouTubeBrowser();
+  } catch {
+    // ignore
+  }
+}
+
+export async function openExternalBrowserUrl(url: string): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.openExternalUrl({ url });
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function addNativeYouTubeVideoListener(
+  listener: (payload: { videoId: string; videoUrl: string; title?: string }) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('youtubeVideoSelected', (event) => {
+      if (event?.videoId) listener(event);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function addNativeYouTubeClosedListener(
+  listener: (payload: { reason: string }) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('youtubeBrowserClosed', (event) => {
+      listener({ reason: event?.reason ?? 'closed' });
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function addNativeYouTubeAuthListener(
+  listener: (payload: { url: string }) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('youtubeAuthExternal', (event) => {
+      listener({ url: event?.url ?? '' });
     });
   } catch {
     return null;
