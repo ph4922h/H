@@ -78,11 +78,39 @@ function readHeaderSafeTopOffset(): number {
   const topBtn = document.querySelector<HTMLElement>('[data-pip-top-anchor="true"]');
   if (topBtn) {
     const rect = topBtn.getBoundingClientRect();
+    if (rect.top > 0) {
+      return Math.round(rect.top);
+    }
     if (rect.bottom > 0) {
       return Math.round(rect.bottom + 12);
     }
   }
   return 96;
+}
+
+function readAnchorLeftTopPosition(params: {
+  itemWidth: number;
+  itemHeight: number;
+  boundsWidth: number;
+  boundsHeight: number;
+  paddingPx?: number;
+}): LocalVisorPosition | null {
+  if (typeof window === 'undefined') return null;
+  const anchor = document.querySelector<HTMLElement>('[data-pip-top-anchor="true"]');
+  if (!anchor) return null;
+  const rect = anchor.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0 || rect.left <= 0) return null;
+  const padding = params.paddingPx ?? LOCAL_VISOR_EDGE_PADDING_PX;
+  return clampLocalVisorPosition({
+    x: Math.round(rect.left - params.itemWidth - padding),
+    y: Math.round(rect.top),
+    itemWidth: params.itemWidth,
+    itemHeight: params.itemHeight,
+    boundsWidth: params.boundsWidth,
+    boundsHeight: params.boundsHeight,
+    paddingPx: padding,
+    minTopPx: padding,
+  });
 }
 
 function captureVideoFrameDataUrl(video: HTMLVideoElement | null): string | null {
@@ -135,6 +163,13 @@ export function LocalCameraPipVisor({
   const [position, setPosition] = useState<LocalVisorPosition>(() => {
     const initialBounds = readSafeViewportBounds();
     const initialSize = computeLocalVisorSize(initialBounds.width, initialBounds.height);
+    const anchored = readAnchorLeftTopPosition({
+      itemWidth: initialSize.width,
+      itemHeight: initialSize.height,
+      boundsWidth: initialBounds.width,
+      boundsHeight: initialBounds.height,
+    });
+    if (anchored) return anchored;
     return computeInitialLocalVisorPosition({
       boundsWidth: initialBounds.width,
       boundsHeight: initialBounds.height,
@@ -218,6 +253,13 @@ export function LocalCameraPipVisor({
       setBounds(nextBounds);
       setPosition((prev) => {
         if (!hasUserMovedRef.current) {
+          const anchored = readAnchorLeftTopPosition({
+            itemWidth: nextSize.width,
+            itemHeight: nextSize.height,
+            boundsWidth: nextBounds.width,
+            boundsHeight: nextBounds.height,
+          });
+          if (anchored) return anchored;
           return computeInitialLocalVisorPosition({
             boundsWidth: nextBounds.width,
             boundsHeight: nextBounds.height,
@@ -239,10 +281,12 @@ export function LocalCameraPipVisor({
     };
 
     syncBounds();
+    const rafId = window.requestAnimationFrame(syncBounds);
     window.addEventListener('resize', syncBounds);
     window.addEventListener('orientationchange', syncBounds);
     window.visualViewport?.addEventListener('resize', syncBounds);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncBounds);
       window.removeEventListener('orientationchange', syncBounds);
       window.visualViewport?.removeEventListener('resize', syncBounds);

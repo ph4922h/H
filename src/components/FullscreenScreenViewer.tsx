@@ -619,11 +619,7 @@ export function FullscreenScreenViewer({
                       ? 'Ativar câmera no App E'
                       : 'Desativar câmera no App E'
                   }
-                  className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
-                    localCameraMuted
-                      ? 'bg-rose-950/75 hover:bg-rose-900/85 border-rose-400/50 text-rose-300'
-                      : 'bg-black/65 hover:bg-black/85 border-white/20 text-[var(--color-accent)]'
-                  } ${
+                  className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-[var(--color-accent)] flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
                     controlsVisible || showBlackScreen
                       ? 'opacity-100 pointer-events-auto'
                       : 'opacity-0 pointer-events-none'

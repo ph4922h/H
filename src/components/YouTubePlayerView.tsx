@@ -1235,7 +1235,7 @@ export function YouTubePlayerView({
               isInPip || isFullscreenLandscape
                 ? 'w-full h-full bg-black relative'
                 : isMinimized
-                  ? 'h-full aspect-video rounded-l-[15px] overflow-hidden bg-black shrink-0 relative pointer-events-none select-none'
+                  ? 'h-full aspect-video rounded-[15px] overflow-hidden bg-black shrink-0 relative pointer-events-none select-none'
                   : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
             }
           >
@@ -1280,7 +1280,7 @@ export function YouTubePlayerView({
               </button>
             </>
           ) : isMinimized ? (
-            <div className="min-w-0 flex-1 flex items-center justify-end pr-2">
+            <div className="min-w-0 flex-1 flex items-center justify-center px-2">
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
