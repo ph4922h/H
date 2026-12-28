@@ -928,25 +928,34 @@ export function useYouTubeSession({
     endingInFlightRef.current = true;
     const activeReqId = requestIdRef.current;
     const activeSesId = sessionIdRef.current;
-    setPhase('ending');
-
-    if (activeReqId && roomCode && userUid && peerUid) {
-      await pushSignal('ending', {
-        requestId: activeReqId,
-        sessionId: activeSesId,
-        hPlaying: false,
-        ePlaying: false,
-        expiresAtMs: null,
-      });
-      await pushSignal('ended', {
-        requestId: activeReqId,
-        sessionId: activeSesId,
-        hPlaying: false,
-        ePlaying: false,
-        expiresAtMs: null,
-      });
-    }
+    const activeVideo = selectedVideoRef.current;
     resetLocalState('idle');
+    try {
+      if (activeReqId && roomCode && userUid && peerUid) {
+        await pushSignal('ending', {
+          requestId: activeReqId,
+          sessionId: activeSesId,
+          videoId: activeVideo?.videoId ?? null,
+          videoUrl: activeVideo?.videoUrl ?? null,
+          videoTitle: activeVideo?.title ?? null,
+          hPlaying: false,
+          ePlaying: false,
+          expiresAtMs: null,
+        });
+        await pushSignal('ended', {
+          requestId: activeReqId,
+          sessionId: activeSesId,
+          videoId: activeVideo?.videoId ?? null,
+          videoUrl: activeVideo?.videoUrl ?? null,
+          videoTitle: activeVideo?.title ?? null,
+          hPlaying: false,
+          ePlaying: false,
+          expiresAtMs: null,
+        });
+      }
+    } finally {
+      endingInFlightRef.current = false;
+    }
   }, [peerUid, pushSignal, resetLocalState, roomCode, userUid]);
 
   // Respostas caso este dispositivo receba pedido de autorização (lado E)

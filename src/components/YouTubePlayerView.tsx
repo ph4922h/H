@@ -378,7 +378,7 @@ export function YouTubePlayerView({
         viewportWidth,
         viewportHeight,
         visible: false,
-        cornerRadiusDp: isMinimized ? 8 : 16,
+        cornerRadiusDp: isMinimized ? 15 : 16,
         isMinimized,
         isFullscreen: isFullscreenLandscape,
       };
@@ -388,6 +388,7 @@ export function YouTubePlayerView({
     const cy = rect.top + rect.height / 2;
     let occluded = false;
     if (
+      !isMinimized &&
       rect.width > 4 &&
       rect.height > 4 &&
       cx >= 0 &&
@@ -420,7 +421,7 @@ export function YouTubePlayerView({
       viewportWidth,
       viewportHeight,
       visible,
-      cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 8 : 16,
+      cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 15 : 16,
       isMinimized,
       isFullscreen: isFullscreenLandscape,
     };
@@ -925,15 +926,19 @@ export function YouTubePlayerView({
     return null;
   }
 
+  // Ao encerrar (X ou Encerrar), não exibe nenhum pop-up
+  if (phase === 'ending') {
+    return null;
+  }
+
   // Estados de pré-reprodução: aguardando confirmação, recusado, expirado ou erro
   if (
     phase === 'waiting_auth' ||
     phase === 'rejected' ||
     phase === 'expired' ||
-    phase === 'error' ||
-    phase === 'ending'
+    phase === 'error'
   ) {
-    if (suppressStatusModal && phase !== 'ending') {
+    if (suppressStatusModal) {
       return null;
     }
 
@@ -1116,7 +1121,7 @@ export function YouTubePlayerView({
           : isFullscreenLandscape
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
             : isMinimized
-              ? 'fixed inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden select-none'
+              ? 'fixed inset-x-4 z-[64] h-[76px] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden select-none'
               : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
       }
       style={
@@ -1207,7 +1212,7 @@ export function YouTubePlayerView({
           isInPip || isFullscreenLandscape
             ? 'w-full h-full relative bg-black'
             : isMinimized
-              ? 'flex flex-col'
+              ? 'h-full'
               : 'flex-1 flex flex-col justify-center px-4 py-4 gap-4 overflow-y-auto no-scrollbar'
         }
       >
@@ -1216,7 +1221,7 @@ export function YouTubePlayerView({
             isInPip || isFullscreenLandscape
               ? 'w-full h-full relative'
               : isMinimized
-                ? 'flex items-center gap-3 p-3'
+                ? 'h-full flex items-stretch'
                 : 'w-full flex flex-col gap-4'
           }
         >
@@ -1227,7 +1232,7 @@ export function YouTubePlayerView({
               isInPip || isFullscreenLandscape
                 ? 'w-full h-full bg-black relative'
                 : isMinimized
-                  ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative pointer-events-none select-none'
+                  ? 'h-full aspect-video rounded-l-[15px] overflow-hidden bg-black shrink-0 relative pointer-events-none select-none'
                   : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
             }
           >
@@ -1272,13 +1277,13 @@ export function YouTubePlayerView({
               </button>
             </>
           ) : isMinimized ? (
-            <>
+            <div className="min-w-0 flex-1 flex items-center gap-2 pl-2.5 pr-2">
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-[#F2F4F8] truncate">
                   {video?.title || `YouTube · ${video?.videoId ?? ''}`}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleManualPlayPause}
@@ -1309,7 +1314,7 @@ export function YouTubePlayerView({
                   <X className="w-4 h-4 text-white" />
                 </button>
               </div>
-            </>
+            </div>
           ) : (
             <div data-pip-hide="true" className="w-full max-w-3xl mx-auto space-y-3">
               {connectionWarning ? (
@@ -1319,22 +1324,8 @@ export function YouTubePlayerView({
                 </div>
               ) : null}
 
-              {/* Controles abaixo do vídeo: Reproduzir/Pausar, Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}
+              {/* Controles abaixo do vídeo: Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}
               <div className="flex items-center justify-center gap-4 pt-1">
-                <button
-                  type="button"
-                  data-testid="youtube_play_pause_button"
-                  onClick={handleManualPlayPause}
-                  aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
-                  title={isPlaying ? 'Pausar' : 'Reproduzir'}
-                  className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.1] inline-flex items-center justify-center cursor-pointer"
-                >
-                  {isPlaying ? (
-                    <Pause className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                  ) : (
-                    <Play className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                  )}
-                </button>
                 <button
                   type="button"
                   data-testid="youtube_fullscreen_expand_button"

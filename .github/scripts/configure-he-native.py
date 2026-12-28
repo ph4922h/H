@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 17
-TARGET_VERSION_NAME = "1.3.4"
+TARGET_VERSION_CODE = 18
+TARGET_VERSION_NAME = "1.3.5"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -38,6 +38,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -877,6 +879,22 @@ public class HeNativeBridgePlugin extends Plugin {
     private static void injectYouTubeShortsBlocker(WebView wv) {
         if (wv == null) return;
         String js = "(function(){"
+            + "window.__heYtPauseAllMedia=function(){"
+            + "var els=document.querySelectorAll('video,audio');"
+            + "for(var i=0;i<els.length;i++){try{els[i].pause();els[i].muted=true;}catch(e){}}"
+            + "};"
+            + "window.__heYtSetOverlayActive=function(active){"
+            + "window.__heYtOverlayActive=!!active;"
+            + "if(active){window.__heYtPauseAllMedia();}"
+            + "else{var els=document.querySelectorAll('video,audio');for(var i=0;i<els.length;i++){try{els[i].muted=false;}catch(e){}}}"
+            + "};"
+            + "if(!window.__heYtMediaGuarded){window.__heYtMediaGuarded=true;"
+            + "var origPlay=HTMLMediaElement.prototype.play;"
+            + "HTMLMediaElement.prototype.play=function(){"
+            + "if(window.__heYtOverlayActive){try{this.pause();this.muted=true;}catch(e){}return Promise.resolve();}"
+            + "return origPlay.apply(this,arguments);"
+            + "};"
+            + "}"
             + "if(window.__heShortsBlocked){if(window.__heApplyShortsBlock)window.__heApplyShortsBlock();return;}"
             + "window.__heShortsBlocked=true;"
             + "var isShortsHref=function(h){if(!h)return false;try{var u=new URL(h,location.href);var p=(u.pathname||'').toLowerCase();return p==='/shorts'||p.indexOf('/shorts/')===0;}catch(e){return (''+h).toLowerCase().indexOf('/shorts')!==-1;}};"
@@ -900,26 +918,39 @@ public class HeNativeBridgePlugin extends Plugin {
             + "el.style.pointerEvents='none';el.style.opacity='0.3';el.setAttribute('aria-disabled','true');el.setAttribute('data-he-shorts-disabled','true');"
             + "}}};"
             + "window.__heApplyShortsBlock=disableItems;"
-            + "var extractVideoUrl=function(h){if(!h)return null;try{var u=new URL(h,location.href);var host=(u.hostname||'').toLowerCase();var path=(u.pathname||'').toLowerCase();if(host!=='youtube.com'&&!host.endsWith('.youtube.com')&&host!=='youtu.be'&&host!=='www.youtu.be')return null;if(path==='/shorts'||path.indexOf('/shorts/')===0)return null;if(host==='youtu.be'||host==='www.youtu.be'){var id=(u.pathname.charAt(0)==='/'?u.pathname.slice(1):u.pathname).split('/')[0];if(id&&id.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(id);}if(path==='/watch'&&u.searchParams.get('v'))return 'https://www.youtube.com/watch?v='+encodeURIComponent(u.searchParams.get('v'));if(path.indexOf('/live/')===0){var lid=path.replace('/live/','').split('/')[0];if(lid&&lid.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(lid);}return null;}catch(e){return null;}};"
-            + "var pickVideoTitle=function(el){if(!el)return '';var lbl=el.getAttribute&&(el.getAttribute('aria-label')||el.getAttribute('title'));if(lbl&&lbl.trim())return lbl.trim().slice(0,140);var hd=el.querySelector&&el.querySelector('h1,h2,h3,h4,.media-item-headline,.yt-core-attributed-string');if(hd&&hd.textContent&&hd.textContent.trim())return hd.textContent.trim().slice(0,140);var card=el.closest&&el.closest('ytm-video-with-context-renderer,ytm-compact-video-renderer,ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytd-compact-video-renderer');if(card){var chd=card.querySelector('h1,h2,h3,h4,.media-item-headline');if(chd&&chd.textContent&&chd.textContent.trim())return chd.textContent.trim().slice(0,140);}return '';};"
-            + "var notifyVideo=function(vUrl,title){try{if(window.HeYouTubeBrowserBridge&&typeof window.HeYouTubeBrowserBridge.onVideoSelected==='function'){window.HeYouTubeBrowserBridge.onVideoSelected(vUrl,title||'');return true;}}catch(e){}return false;};"
+            + "var extractVideoUrl=function(h){if(!h)return null;try{var u=new URL(h,location.href);var host=(u.hostname||'').toLowerCase();var path=(u.pathname||'').toLowerCase();if(host!=='youtube.com'&&!host.endsWith('.youtube.com')&&host!=='youtu.be'&&host!=='www.youtu.be')return null;if(path==='/shorts'||path.indexOf('/shorts/')===0)return null;if(host==='youtu.be'||host==='www.youtu.be'){var id=(u.pathname.charAt(0)==='/'?u.pathname.slice(1):u.pathname).split('/')[0];if(id&&id.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(id);}if(path==='/watch'&&u.searchParams.get('v'))return 'https://www.youtube.com/watch?v='+encodeURIComponent(u.searchParams.get('v'));if(path.indexOf('/live/')===0){var lid=path.replace('/live/','').split('/')[0];if(lid&&lid.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(lid);}if(path==='/playlist'&&u.searchParams.get('list'))return 'https://www.youtube.com/playlist?list='+encodeURIComponent(u.searchParams.get('list'));return null;}catch(e){return null;}};"
+            + "var isPlaylistOnlyUrl=function(u){return !!u&&u.indexOf('/playlist?list=')!==-1&&u.indexOf('v=')===-1;};"
+            + "var pickVideoTitle=function(el){if(!el)return '';var lbl=el.getAttribute&&(el.getAttribute('aria-label')||el.getAttribute('title'));if(lbl&&lbl.trim())return lbl.trim().slice(0,140);var hd=el.querySelector&&el.querySelector('h1,h2,h3,h4,.media-item-headline,.yt-core-attributed-string');if(hd&&hd.textContent&&hd.textContent.trim())return hd.textContent.trim().slice(0,140);var card=el.closest&&el.closest('ytm-video-with-context-renderer,ytm-compact-video-renderer,ytm-playlist-renderer,ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytd-compact-video-renderer,ytd-playlist-renderer');if(card){var chd=card.querySelector('h1,h2,h3,h4,.media-item-headline');if(chd&&chd.textContent&&chd.textContent.trim())return chd.textContent.trim().slice(0,140);}return '';};"
+            + "var notifyVideo=function(vUrl,title){if(!vUrl)return false;try{window.__heYtSetOverlayActive(true);}catch(e){}if(isPlaylistOnlyUrl(vUrl))return true;try{if(window.HeYouTubeBrowserBridge&&typeof window.HeYouTubeBrowserBridge.onVideoSelected==='function'){window.HeYouTubeBrowserBridge.onVideoSelected(vUrl,title||'');return true;}}catch(e){}return false;};"
+            + "var collectPathNodes=function(e){var out=[];if(e.composedPath){try{var cp=e.composedPath();for(var i=0;i<cp.length;i++){if(cp[i]&&cp[i].getAttribute)out.push(cp[i]);}}catch(err){}}var t=e.target;while(t&&t!==document){if(t.getAttribute&&out.indexOf(t)===-1)out.push(t);t=t.parentNode||t.host;}return out;};"
+            + "var downX=0,downY=0,moved=false;"
+            + "var findHrefInNodes=function(nodes){for(var i=0;i<nodes.length;i++){var n=nodes[i];var h=n.getAttribute&&n.getAttribute('href');if(h)return {node:n,href:h};if(n.querySelector){var inner=n.querySelector('a[href*=\"/watch\"],a[href*=\"/playlist\"],a[href*=\"/live/\"]');if(inner&&inner.getAttribute('href')&&(n.tagName||'').indexOf('RENDERER')!==-1){return {node:inner,href:inner.getAttribute('href')};}}}return null;};"
             + "var blockEv=function(e){"
-            + "var t=e.target;while(t&&t!==document){"
-            + "if(t.getAttribute&&t.getAttribute('data-he-shorts-disabled')==='true'){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();return false;}"
-            + "var href=t.getAttribute&&t.getAttribute('href');"
-            + "if(isShortsHref(href)){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();return false;}"
-            + "if(e.type==='click'){"
-            + "var vUrl=extractVideoUrl(href);"
-            + "if(vUrl){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();notifyVideo(vUrl,pickVideoTitle(t));return false;}"
+            + "if(e.type==='touchstart'||e.type==='pointerdown'||e.type==='mousedown'){var pt=e.touches&&e.touches[0]?e.touches[0]:e;downX=pt.clientX||0;downY=pt.clientY||0;moved=false;}"
+            + "if(e.type==='touchmove'||e.type==='pointermove'){var mp=e.touches&&e.touches[0]?e.touches[0]:e;if(Math.abs((mp.clientX||0)-downX)>14||Math.abs((mp.clientY||0)-downY)>14)moved=true;return;}"
+            + "var nodes=collectPathNodes(e);"
+            + "for(var i=0;i<nodes.length;i++){var nd=nodes[i];if(nd.getAttribute&&nd.getAttribute('data-he-shorts-disabled')==='true'){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();return false;}var sh=nd.getAttribute&&nd.getAttribute('href');if(isShortsHref(sh)){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();return false;}}"
+            + "if(window.__heYtOverlayActive&&(e.type==='click'||e.type==='touchend'||e.type==='pointerup'||e.type==='mouseup')){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();return false;}"
+            + "if(e.type==='click'||e.type==='auxclick'||((e.type==='touchend'||e.type==='pointerup'||e.type==='mouseup')&&!moved)){"
+            + "var found=findHrefInNodes(nodes);"
+            + "if(found){var vUrl=extractVideoUrl(found.href);if(vUrl){e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();if(!window.__heYtOverlayActive){notifyVideo(vUrl,pickVideoTitle(found.node));}return false;}}"
             + "}"
-            + "t=t.parentNode;}"
             + "};"
-            + "document.addEventListener('click',blockEv,true);"
-            + "document.addEventListener('pointerdown',blockEv,true);"
-            + "document.addEventListener('touchstart',blockEv,true);"
+            + "window.addEventListener('click',blockEv,true);"
+            + "window.addEventListener('auxclick',blockEv,true);"
+            + "window.addEventListener('touchstart',blockEv,true);"
+            + "window.addEventListener('touchmove',blockEv,true);"
+            + "window.addEventListener('touchend',blockEv,true);"
+            + "window.addEventListener('pointerdown',blockEv,true);"
+            + "window.addEventListener('pointermove',blockEv,true);"
+            + "window.addEventListener('pointerup',blockEv,true);"
+            + "window.addEventListener('mousedown',blockEv,true);"
+            + "window.addEventListener('mouseup',blockEv,true);"
             + "if(!window.__heYtHistoryGuarded){window.__heYtHistoryGuarded=true;"
             + "var origPush=history.pushState;history.pushState=function(state,title,url){var vUrl=url?extractVideoUrl(''+url):null;if(vUrl&&notifyVideo(vUrl,title||document.title||''))return;return origPush.apply(this,arguments);};"
             + "var origReplace=history.replaceState;history.replaceState=function(state,title,url){var vUrl=url?extractVideoUrl(''+url):null;if(vUrl&&notifyVideo(vUrl,title||document.title||''))return;return origReplace.apply(this,arguments);};"
+            + "document.addEventListener('yt-navigate-start',function(ev){try{var dest=ev&&ev.detail&&ev.detail.url?''+ev.detail.url:'';var vUrl=extractVideoUrl(dest);if(vUrl){ev.preventDefault();ev.stopPropagation();notifyVideo(vUrl,document.title||'');}}catch(e){}},true);"
+            + "if(window.navigation&&window.navigation.addEventListener){try{window.navigation.addEventListener('navigate',function(ev){try{var dest=ev&&ev.destination&&ev.destination.url?''+ev.destination.url:'';var vUrl=extractVideoUrl(dest);if(vUrl){ev.preventDefault();notifyVideo(vUrl,document.title||'');}}catch(e){}});}catch(e){}}"
             + "}"
             + "disableItems();"
             + "var pending=false;"
@@ -1343,11 +1374,23 @@ public class HeNativeBridgePlugin extends Plugin {
             youtubeAuthOverlayVisible = false;
             youtubeVideoEmitted = false;
             youtubeNavigatedForVideo = false;
+            if (youtubeWebView != null) {
+                try {
+                    youtubeWebView.evaluateJavascript("window.__heYtSetOverlayActive && window.__heYtSetOverlayActive(false);", null);
+                } catch (Exception ignored) {
+                }
+            }
             return;
         }
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
         youtubeAuthOverlayVisible = true;
+        if (youtubeWebView != null) {
+            try {
+                youtubeWebView.evaluateJavascript("window.__heYtSetOverlayActive && window.__heYtSetOverlayActive(true);", null);
+            } catch (Exception ignored) {
+            }
+        }
         if ("waiting_auth".equals(state)) {
             cancelYouTubeAuthAnimator();
             if (youtubeAuthRetryBtn != null) youtubeAuthRetryBtn.setVisibility(View.GONE);
@@ -1693,7 +1736,7 @@ public class HeNativeBridgePlugin extends Plugin {
         }
     }
 
-    private void showFullscreenOverlayControls(boolean autoHideIfPlaying) {
+    private void showFullscreenOverlayControls(boolean autoHideAfterIntro) {
         ImageButton btn = youtubeFullscreenOverlayBtn;
         if (btn == null || !youtubeFullscreenActive || youtubePipActive) {
             hideFullscreenOverlayControls();
@@ -1704,6 +1747,10 @@ public class HeNativeBridgePlugin extends Plugin {
         btn.setVisibility(View.VISIBLE);
         btn.bringToFront();
         btn.animate().alpha(1f).setDuration(150L).start();
+        if (autoHideAfterIntro) {
+            youtubeHideOverlayRunnable = () -> hideFullscreenOverlayControls();
+            youtubeOverlayHandler.postDelayed(youtubeHideOverlayRunnable, 1500L);
+        }
     }
 
     private void hideFullscreenOverlayControls() {
@@ -1724,8 +1771,8 @@ public class HeNativeBridgePlugin extends Plugin {
         youtubeFullscreenActive = active;
         Window window = activity.getWindow();
         if (active) {
-            // Botão voltar inicia oculto em tela cheia; aparece com 1 toque e some com outro
-            hideFullscreenOverlayControls();
+            // Ao expandir, mostra imediatamente e some após 1,5s; depois alterna com 1 toque na tela
+            showFullscreenOverlayControls(true);
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             if (window != null) {
                 WindowInsetsControllerCompat ctrl = new WindowInsetsControllerCompat(window, window.getDecorView());
@@ -2130,6 +2177,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "              rel: 0,");
         appendHtmlLine(sb, "              modestbranding: 1,");
         appendHtmlLine(sb, "              iv_load_policy: 3,");
+        appendHtmlLine(sb, "              cc_load_policy: 0,");
         appendHtmlLine(sb, "              disablekb: 1,");
         appendHtmlLine(sb, "              fs: 0,");
         appendHtmlLine(sb, "              origin: embedOrigin,");
@@ -2286,7 +2334,8 @@ public class HeNativeBridgePlugin extends Plugin {
                     }
                 };
                 container.setBackgroundColor(Color.BLACK);
-                applyCornerOutline(container, activity, cornerRadiusDp);
+                boolean initialMinimized = Boolean.TRUE.equals(call.getBoolean("isMinimized", false));
+                applyCornerOutline(container, activity, cornerRadiusDp, initialMinimized);
 
                 WebView wv = new WebView(activity);
                 wv.setBackgroundColor(Color.BLACK);
@@ -2446,20 +2495,51 @@ public class HeNativeBridgePlugin extends Plugin {
                 fsBtnLp.topMargin = (int) (36 * playerDensity);
                 container.addView(fsBackBtn, fsBtnLp);
 
-                // Barra de controle vermelha nativa (substitui chrome do YouTube sem Share / Mais vídeos / Logo)
+                // Barra de progresso clássica do YouTube com tempo (M:SS / M:SS), sem Share / Mais vídeos / Logo
+                final Paint scrimPaint = new Paint();
                 final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 trackPaint.setColor(Color.parseColor("#66FFFFFF"));
                 final Paint progPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 progPaint.setColor(Color.parseColor("#FF0033"));
                 final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 thumbPaint.setColor(Color.parseColor("#FF0033"));
+                final Paint timePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                timePaint.setColor(Color.WHITE);
+                timePaint.setTextSize(12f * playerDensity);
+                timePaint.setTypeface(Typeface.DEFAULT_BOLD);
+                final Paint durPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                durPaint.setColor(Color.parseColor("#CCFFFFFF"));
+                durPaint.setTextSize(12f * playerDensity);
+                durPaint.setTypeface(Typeface.DEFAULT);
                 final View seekBar = new View(activity) {
+                    private int lastScrimH = -1;
+
+                    private String formatTime(double totalSec) {
+                        int s = Math.max(0, (int) Math.floor(totalSec));
+                        int h = s / 3600;
+                        int m = (s % 3600) / 60;
+                        int sec = s % 60;
+                        if (h > 0) {
+                            return String.format(Locale.US, "%d:%02d:%02d", h, m, sec);
+                        }
+                        return String.format(Locale.US, "%d:%02d", m, sec);
+                    }
+
                     @Override
                     protected void onDraw(Canvas canvas) {
                         super.onDraw(canvas);
                         int w = getWidth();
                         int h = getHeight();
                         if (w <= 0 || h <= 0) return;
+                        if (h != lastScrimH) {
+                            lastScrimH = h;
+                            scrimPaint.setShader(new LinearGradient(
+                                0f, 0f, 0f, h,
+                                Color.TRANSPARENT, Color.parseColor("#99000000"),
+                                Shader.TileMode.CLAMP
+                            ));
+                        }
+                        canvas.drawRect(0f, 0f, w, h, scrimPaint);
                         float padH = 12f * playerDensity;
                         float usableW = Math.max(1f, w - padH * 2f);
                         float barH = 3f * playerDensity;
@@ -2468,6 +2548,12 @@ public class HeNativeBridgePlugin extends Plugin {
                         double pos = youtubeSeekDragging ? youtubeSeekDragSec : youtubePlayerPositionSec;
                         float frac = (dur > 0.0d) ? (float) Math.max(0.0d, Math.min(1.0d, pos / dur)) : 0f;
                         float endX = padH + usableW * frac;
+                        String posLabel = formatTime(pos);
+                        String sepLabel = " / " + formatTime(dur);
+                        float textY = cy - (11f * playerDensity);
+                        canvas.drawText(posLabel, padH, textY, timePaint);
+                        float posW = timePaint.measureText(posLabel);
+                        canvas.drawText(sepLabel, padH + posW, textY, durPaint);
                         canvas.drawRoundRect(padH, cy - barH / 2f, w - padH, cy + barH / 2f, barH / 2f, barH / 2f, trackPaint);
                         canvas.drawRoundRect(padH, cy - barH / 2f, Math.max(padH, endX), cy + barH / 2f, barH / 2f, barH / 2f, progPaint);
                         float r = (youtubeSeekDragging ? 8f : 6f) * playerDensity;
@@ -2517,7 +2603,7 @@ public class HeNativeBridgePlugin extends Plugin {
                 };
                 FrameLayout.LayoutParams seekLp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    (int) (32 * playerDensity)
+                    (int) (46 * playerDensity)
                 );
                 seekLp.gravity = Gravity.BOTTOM | Gravity.FILL_HORIZONTAL;
                 container.addView(seekBar, seekLp);
@@ -2549,7 +2635,8 @@ public class HeNativeBridgePlugin extends Plugin {
                     viewportWidth,
                     viewportHeight,
                     visible,
-                    cornerRadiusDp
+                    cornerRadiusDp,
+                    initialMinimized
                 );
 
                 // Método oficial recomendado pelo Android WebView e YouTube para HTML local
@@ -2617,7 +2704,8 @@ public class HeNativeBridgePlugin extends Plugin {
                 viewportWidth,
                 viewportHeight,
                 visible,
-                cornerRadiusDp
+                cornerRadiusDp,
+                nextMinimized
             );
             JSObject res = new JSObject();
             res.put("updated", true);
@@ -2762,13 +2850,14 @@ public class HeNativeBridgePlugin extends Plugin {
         call.resolve(res);
     }
 
-    private static void applyCornerOutline(FrameLayout container, Activity activity, double cornerRadiusDp) {
+    private static void applyCornerOutline(FrameLayout container, Activity activity, double cornerRadiusDp, boolean leftOnly) {
         if (cornerRadiusDp > 0.0d) {
             final float radiusPx = (float) (cornerRadiusDp * activity.getResources().getDisplayMetrics().density);
+            final int rightExtend = leftOnly ? (int) Math.ceil(radiusPx) : 0;
             container.setOutlineProvider(new ViewOutlineProvider() {
                 @Override
                 public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+                    outline.setRoundRect(0, 0, view.getWidth() + rightExtend, view.getHeight(), radiusPx);
                 }
             });
             container.setClipToOutline(true);
@@ -2790,8 +2879,9 @@ public class HeNativeBridgePlugin extends Plugin {
             double viewportWidth,
             double viewportHeight,
             boolean visible,
-            double cornerRadiusDp) {
-        applyCornerOutline(container, activity, cornerRadiusDp);
+            double cornerRadiusDp,
+            boolean leftRoundedOnly) {
+        applyCornerOutline(container, activity, cornerRadiusDp, leftRoundedOnly);
         if (!visible || width <= 1.0d || height <= 1.0d) {
             container.setVisibility(View.GONE);
             return;

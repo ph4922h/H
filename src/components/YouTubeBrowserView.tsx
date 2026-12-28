@@ -141,7 +141,7 @@ export function YouTubeBrowserView({
       });
     } else if (phase === 'expired' || phase === 'rejected' || phase === 'error') {
       void updateNativeYouTubeAuthOverlay({ state: phase });
-    } else if (phase === 'idle' || phase === 'ended') {
+    } else if (phase === 'idle' || phase === 'ending' || phase === 'ended') {
       void updateNativeYouTubeAuthOverlay({ state: 'hidden' });
     }
   }, [authExpiresAtMs, nativeAndroid, phase]);
