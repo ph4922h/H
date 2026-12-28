@@ -291,7 +291,7 @@ export function YouTubePlayerView({
   onPlayerReady,
   onLocalPlay,
   onLocalPause,
-  onLocalSeek: _onLocalSeek,
+  onLocalSeek,
   onLocalProgress,
   onLocalQuality,
   onPlayerError,
@@ -309,6 +309,12 @@ export function YouTubePlayerView({
   const [debugInfo, setDebugInfo] = useState<YouTubeEmbedDebugInfo | null>(null);
   const [showDiagPanel, setShowDiagPanel] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
+  const [miniBottomPx, setMiniBottomPx] = useState(16);
+  const miniDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startBottomPx: number;
+  } | null>(null);
   const fullscreenHistoryPushedRef = useRef(false);
   const miniplayerNoticeTimerRef = useRef<number | null>(null);
 
@@ -317,6 +323,7 @@ export function YouTubePlayerView({
   const onPlayerReadyRef = useRef(onPlayerReady);
   const onLocalPlayRef = useRef(onLocalPlay);
   const onLocalPauseRef = useRef(onLocalPause);
+  const onLocalSeekRef = useRef(onLocalSeek);
   const onLocalProgressRef = useRef(onLocalProgress);
   const onLocalQualityRef = useRef(onLocalQuality);
   const onPlayerErrorRef = useRef(onPlayerError);
@@ -326,6 +333,7 @@ export function YouTubePlayerView({
   onPlayerReadyRef.current = onPlayerReady;
   onLocalPlayRef.current = onLocalPlay;
   onLocalPauseRef.current = onLocalPause;
+  onLocalSeekRef.current = onLocalSeek;
   onLocalProgressRef.current = onLocalProgress;
   onLocalQualityRef.current = onLocalQuality;
   onPlayerErrorRef.current = onPlayerError;
@@ -535,6 +543,14 @@ export function YouTubePlayerView({
             if (ev.quality) onLocalQualityRef.current(ev.quality);
             return;
           }
+          if (ev.event === 'seek') {
+            const pos = Number(ev.positionSec ?? nativePosRef.current);
+            if (Number.isFinite(pos)) {
+              nativePosRef.current = pos;
+              onLocalSeekRef.current(pos);
+            }
+            return;
+          }
           if (ev.event === 'progress') {
             const pos = Number(ev.positionSec ?? 0);
             if (Number.isFinite(pos)) {
@@ -655,10 +671,12 @@ export function YouTubePlayerView({
           videoId: video.videoId,
           playerVars: {
             autoplay: 0,
-            controls: 1,
+            controls: 0,
             playsinline: 1,
             rel: 0,
             modestbranding: 1,
+            iv_load_policy: 3,
+            disablekb: 1,
             fs: 0,
             enablejsapi: 1,
             origin: window.location.origin,
@@ -781,6 +799,14 @@ export function YouTubePlayerView({
       window.clearTimeout(t1);
     };
   }, [useNativePlayer, shouldMountPlayer, isMinimized, isFullscreenLandscape, isInPip, phase, connectionWarning]);
+
+  useEffect(() => {
+    if (!useNativePlayer || !shouldMountPlayer || !nativeMountedRef.current || !isMinimized) return;
+    const raf = window.requestAnimationFrame(() => {
+      void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [useNativePlayer, shouldMountPlayer, isMinimized, miniBottomPx]);
 
   // Atualiza tempo local continuamente sem disparar comandos de rede (fallback web)
   useEffect(() => {
@@ -1090,17 +1116,61 @@ export function YouTubePlayerView({
           : isFullscreenLandscape
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
             : isMinimized
-              ? 'fixed bottom-4 inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden'
+              ? 'fixed inset-x-4 z-[64] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden select-none'
               : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
       }
       style={
-        !isMinimized && !isFullscreenLandscape && !isInPip
+        isMinimized
           ? {
-              paddingTop: 'max(1rem, env(safe-area-inset-top))',
-              paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+              bottom: `calc(${miniBottomPx}px + env(safe-area-inset-bottom))`,
+              touchAction: 'none',
             }
-          : undefined
+          : !isFullscreenLandscape && !isInPip
+            ? {
+                paddingTop: 'max(1rem, env(safe-area-inset-top))',
+                paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+              }
+            : undefined
       }
+      onPointerDown={(e) => {
+        if (!isMinimized) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button')) return;
+        miniDragRef.current = {
+          pointerId: e.pointerId,
+          startY: e.clientY,
+          startBottomPx: miniBottomPx,
+        };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore if capture is unavailable
+        }
+      }}
+      onPointerMove={(e) => {
+        if (!isMinimized || !miniDragRef.current || miniDragRef.current.pointerId !== e.pointerId) {
+          return;
+        }
+        const deltaY = miniDragRef.current.startY - e.clientY;
+        const maxBottom = Math.max(16, window.innerHeight - 136);
+        const nextBottom = Math.max(16, Math.min(maxBottom, miniDragRef.current.startBottomPx + deltaY));
+        setMiniBottomPx(nextBottom);
+      }}
+      onPointerUp={(e) => {
+        if (miniDragRef.current?.pointerId === e.pointerId) {
+          miniDragRef.current = null;
+          try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+        }
+      }}
+      onPointerCancel={(e) => {
+        if (miniDragRef.current?.pointerId === e.pointerId) {
+          miniDragRef.current = null;
+        }
+      }}
     >
       {/* Cabeçalho expandido: apenas ícone casa transparente e "Encerrar" vermelho sem fundo */}
       {!isMinimized && !isFullscreenLandscape && !isInPip ? (
@@ -1157,7 +1227,7 @@ export function YouTubePlayerView({
               isInPip || isFullscreenLandscape
                 ? 'w-full h-full bg-black relative'
                 : isMinimized
-                  ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative'
+                  ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative pointer-events-none select-none'
                   : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
             }
           >
@@ -1182,7 +1252,7 @@ export function YouTubePlayerView({
                 onClick={handleToggleFullscreenLandscape}
                 aria-label="Voltar à tela normal"
                 title="Voltar à tela normal"
-                className="fixed top-4 left-4 z-[75] min-h-[48px] min-w-[48px] bg-black/50 hover:bg-black/70 rounded-full px-3 text-white/95 hover:text-white flex items-center gap-1.5 justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                className="fixed top-9 left-4 z-[75] min-h-[48px] min-w-[48px] bg-transparent hover:opacity-80 text-white/95 hover:text-white flex items-center gap-1.5 justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
               >
                 <ArrowLeft className="w-6 h-6" aria-hidden="true" />
                 <Minimize2 className="w-5 h-5" aria-hidden="true" />
@@ -1249,8 +1319,22 @@ export function YouTubePlayerView({
                 </div>
               ) : null}
 
-              {/* Controles abaixo do vídeo: Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}
+              {/* Controles abaixo do vídeo: Reproduzir/Pausar, Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}
               <div className="flex items-center justify-center gap-4 pt-1">
+                <button
+                  type="button"
+                  data-testid="youtube_play_pause_button"
+                  onClick={handleManualPlayPause}
+                  aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+                  title={isPlaying ? 'Pausar' : 'Reproduzir'}
+                  className="min-h-[48px] min-w-[48px] rounded-xl bg-[#141821] hover:bg-[#1A202C] border border-white/[0.1] inline-flex items-center justify-center cursor-pointer"
+                >
+                  {isPlaying ? (
+                    <Pause className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                  ) : (
+                    <Play className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                  )}
+                </button>
                 <button
                   type="button"
                   data-testid="youtube_fullscreen_expand_button"
