@@ -959,7 +959,11 @@ test('auditoria 13: cabeçalho fosco do YouTube, bloqueio completo de Shorts, co
 
   const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
   assert.match(nativePy, /createBackArrowDrawable/);
-  assert.match(nativePy, /RenderEffect\.createBlurEffect/);
+  assert.match(nativePy, /LinearLayout topBar = new LinearLayout\(activity\)/);
+  assert.match(nativePy, /GradientDrawable\.Orientation\.TOP_BOTTOM/);
+  assert.match(nativePy, /window\.setLayout\(ViewGroup\.LayoutParams\.MATCH_PARENT, ViewGroup\.LayoutParams\.MATCH_PARENT\)/);
+  assert.doesNotMatch(nativePy, /glassLayer\.setRenderEffect/);
+  assert.doesNotMatch(nativePy, /topBar\.addView\(glassLayer/);
   assert.match(nativePy, /WindowCompat\.setDecorFitsSystemWindows\(window, false\)/);
   assert.match(nativePy, /WindowInsetsCompat\.Type\.systemBars\(\)/);
   assert.match(nativePy, /injectYouTubeShortsBlocker/);

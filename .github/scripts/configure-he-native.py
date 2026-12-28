@@ -38,8 +38,6 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RenderEffect;
-import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.Log;
@@ -835,27 +833,17 @@ public class HeNativeBridgePlugin extends Plugin {
                 root.setOrientation(LinearLayout.VERTICAL);
                 root.setBackgroundColor(Color.parseColor("#0A0C10"));
 
-                // Cabeçalho discreto em vidro fosco (blur <= 15%) contendo somente a seta de voltar
-                FrameLayout topBar = new FrameLayout(activity);
-                View glassLayer = new View(activity);
-                GradientDrawable glassBg = new GradientDrawable();
-                glassBg.setColor(Color.parseColor("#B810141E"));
-                glassBg.setStroke(Math.max(1, (int) (density * 0.75f)), Color.parseColor("#18FFFFFF"));
-                glassLayer.setBackground(glassBg);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    // Blur sutil e limitado (<= 15%) somente na camada de fundo do cabeçalho
-                    glassLayer.setRenderEffect(RenderEffect.createBlurEffect(4.5f * density, 4.5f * density, Shader.TileMode.CLAMP));
-                }
-                topBar.addView(glassLayer, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                ));
-
-                LinearLayout topControls = new LinearLayout(activity);
-                topControls.setOrientation(LinearLayout.HORIZONTAL);
-                topControls.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                // Cabeçalho discreto com aparência de vidro fosco (WRAP_CONTENT para nunca esmagar a WebView)
+                LinearLayout topBar = new LinearLayout(activity);
+                topBar.setOrientation(LinearLayout.HORIZONTAL);
+                topBar.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                GradientDrawable glassBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{ Color.parseColor("#CC141A26"), Color.parseColor("#B810141E") }
+                );
+                topBar.setBackground(glassBg);
                 int initialTopPad = resolveStatusBarFallbackPx(activity) + baseExtraTop;
-                topControls.setPadding(padH, initialTopPad, padH, padBottom);
+                topBar.setPadding(padH, initialTopPad, padH, padBottom);
 
                 ImageButton backBtn = new ImageButton(activity);
                 backBtn.setContentDescription("Voltar");
@@ -863,29 +851,30 @@ public class HeNativeBridgePlugin extends Plugin {
                 backBtn.setPadding(arrowPad, arrowPad, arrowPad, arrowPad);
                 backBtn.setImageDrawable(createBackArrowDrawable(density, Color.parseColor("#5C94FF")));
                 GradientDrawable backBg = new GradientDrawable();
-                backBg.setColor(Color.parseColor("#14FFFFFF"));
+                backBg.setColor(Color.parseColor("#18FFFFFF"));
                 backBg.setCornerRadius(12f * density);
-                backBg.setStroke(Math.max(1, (int) (density * 0.75f)), Color.parseColor("#1AFFFFFF"));
+                backBg.setStroke(Math.max(1, (int) (density * 0.75f)), Color.parseColor("#1FFFFFFF"));
                 backBtn.setBackground(backBg);
                 backBtn.setOnClickListener(v -> dismissYouTubeDialogInternal("user_back", true));
-                topControls.addView(backBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
+                topBar.addView(backBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
 
-                topBar.addView(topControls, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ));
+                View topDivider = new View(activity);
+                topDivider.setBackgroundColor(Color.parseColor("#1FFFFFFF"));
+                int dividerHeightPx = Math.max(1, (int) (density * 0.75f));
 
                 // Ajusta a seta para respeitar área segura / barra de status e recorte da tela
                 ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
                     Insets bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout());
                     int topInset = bars.top > 0 ? bars.top : resolveStatusBarFallbackPx(activity);
-                    topControls.setPadding(padH, topInset + baseExtraTop, padH, padBottom);
+                    topBar.setPadding(padH, topInset + baseExtraTop, padH, padBottom);
                     Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
                     v.setPadding(bars.left, 0, bars.right, nav.bottom);
                     return insets;
                 });
 
                 WebView wv = new WebView(activity);
+                wv.setVisibility(View.VISIBLE);
+                wv.setBackgroundColor(Color.parseColor("#0A0C10"));
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
@@ -943,6 +932,10 @@ public class HeNativeBridgePlugin extends Plugin {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ));
+                root.addView(topDivider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dividerHeightPx
+                ));
                 root.addView(wv, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     0,
@@ -956,6 +949,9 @@ public class HeNativeBridgePlugin extends Plugin {
                 youtubeDialog = dialog;
                 youtubeWebView = wv;
                 dialog.show();
+                if (window != null) {
+                    window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                }
                 ViewCompat.requestApplyInsets(root);
                 String safeStartUrl = (startUrl != null && !startUrl.isEmpty()) ? startUrl : "https://www.youtube.com/";
                 try {
