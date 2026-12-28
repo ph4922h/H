@@ -35,6 +35,7 @@ import {
   type ActiveModalType,
 } from './components/SimpleActionModals';
 import { YouTubeBrowserView } from './components/YouTubeBrowserView';
+import { YouTubeCatalogView } from './components/YouTubeCatalogView';
 import {
   YouTubeIncomingPrompt,
   YouTubePlayerView,
@@ -136,6 +137,7 @@ export default function App() {
   const [pipSupported, setPipSupported] = useState(false);
   const [isInPip, setIsInPip] = useState(false);
   const [youtubeActive, setYoutubeActive] = useState(false);
+  const [ytWebFallbackOpen, setYtWebFallbackOpen] = useState(false);
 
   // Orientação contextual para permissões Android
   const [permissionGuidance, setPermissionGuidance] =
@@ -2021,13 +2023,34 @@ export default function App() {
         </div>
       ) : null}
 
-      {/* Central do YouTube (WebView nativa no APK; fallback oficial no navegador) */}
+      {/* Catálogo oficial da conta YouTube (Data API v3) com fallback para WebView nativa */}
       {yt.browserOpen ? (
-        <YouTubeBrowserView
-          isPaired={isPaired}
-          onSelectVideo={yt.requestVideoAuthorization}
-          onClose={yt.closeBrowser}
-        />
+        ytWebFallbackOpen ? (
+          <YouTubeBrowserView
+            isPaired={isPaired}
+            onSelectVideo={(video) => {
+              setYtWebFallbackOpen(false);
+              void yt.requestVideoAuthorization(video);
+            }}
+            onClose={() => {
+              setYtWebFallbackOpen(false);
+              yt.closeBrowser();
+            }}
+          />
+        ) : (
+          <YouTubeCatalogView
+            isPaired={isPaired}
+            onSelectVideo={(video) => {
+              setYtWebFallbackOpen(false);
+              void yt.requestVideoAuthorization(video);
+            }}
+            onOpenWebFallback={() => setYtWebFallbackOpen(true)}
+            onClose={() => {
+              setYtWebFallbackOpen(false);
+              yt.closeBrowser();
+            }}
+          />
+        )
       ) : null}
 
       {/* Prompt de autorização recebido ("Quer assistir a um vídeo?") */}
