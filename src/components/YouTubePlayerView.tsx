@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -1127,9 +1128,10 @@ export function YouTubePlayerView({
                 onClick={handleToggleFullscreenLandscape}
                 aria-label="Voltar à tela normal"
                 title="Voltar à tela normal"
-                className="fixed bottom-4 left-4 z-[75] min-h-[48px] min-w-[48px] bg-transparent text-white/95 hover:text-white flex items-center justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                className="fixed top-4 left-4 z-[75] min-h-[48px] min-w-[48px] bg-black/50 hover:bg-black/70 rounded-full px-3 text-white/95 hover:text-white flex items-center gap-1.5 justify-center cursor-pointer drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
               >
-                <Minimize2 className="w-7 h-7" aria-hidden="true" />
+                <ArrowLeft className="w-6 h-6" aria-hidden="true" />
+                <Minimize2 className="w-5 h-5" aria-hidden="true" />
               </button>
               <button
                 type="button"

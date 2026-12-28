@@ -176,7 +176,7 @@ test('compensação temporal, limiar de seek e prevenção de loops/eco/resposta
     10,
   );
   assert.equal(shouldSeekForDrift(10, 11.2), false);
-  assert.equal(shouldSeekForDrift(10, 12.0), true);
+  assert.equal(shouldSeekForDrift(10, 16.0), true);
 
   // Ignora eco próprio
   const selfEval = evaluateIncomingYouTubeSignal({
@@ -952,7 +952,7 @@ test('auditoria 13: tela intermediária removida, cabeçalho #0F0F0F com seta tr
   assert.match(player, /data-testid="youtube_fullscreen_expand_button"/);
   assert.match(player, /data-testid="youtube_floating_miniplayer_button"/);
   assert.match(player, /'youtube_player_fullscreen'/);
-  assert.match(player, /data-testid="youtube_fullscreen_exit_button"[\s\S]*?bottom-4 left-4/);
+  assert.match(player, /data-testid="youtube_fullscreen_exit_button"[\s\S]*?top-4 left-4/);
   assert.match(player, /data-testid="youtube_fullscreen_pause_button"[\s\S]*?bottom-4 right-4/);
   assert.match(player, /enterNativeYouTubePictureInPicture/);
   assert.match(player, /<PictureInPicture2/);

@@ -4,9 +4,9 @@ export const YOUTUBE_AUTH_TIMEOUT_MS = 30_000;
 export const YOUTUBE_AUTH_EXPIRED_MESSAGE =
   'Não foi possível obter confirmação de E.';
 export const YOUTUBE_SYNC_INTERVAL_MS = 5_000;
-export const YOUTUBE_DRIFT_THRESHOLD_SEC = 1.5;
+export const YOUTUBE_DRIFT_THRESHOLD_SEC = 5.0;
 export const YOUTUBE_PREFERRED_QUALITY = 'hd1080';
-export const YOUTUBE_READY_TIMEOUT_MS = 15_000;
+export const YOUTUBE_READY_TIMEOUT_MS = 30_000;
 export const YOUTUBE_SHORTS_BLOCKED_MESSAGE =
   'Shorts não estão disponíveis para reprodução conjunta. Escolha um vídeo normal do YouTube.';
 export const MAX_ACTION_SEQ = 100_000_000;

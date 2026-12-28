@@ -463,6 +463,13 @@ export function useYouTubeSession({
         latestIncomingSignalRef.current = signal;
         if (!signal) return;
 
+        // Ignora sinais antigos de erro ou encerramento ao iniciar o app sem sessão ativa
+        if (phaseRef.current === 'idle' && !requestIdRef.current) {
+          if (['error', 'rejected', 'expired', 'ending', 'ended'].includes(signal.status)) {
+            return;
+          }
+        }
+
         const evaluation = evaluateIncomingYouTubeSignal({
           signal,
           myUid: userUid,
