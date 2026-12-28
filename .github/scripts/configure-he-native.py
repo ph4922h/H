@@ -107,6 +107,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -149,6 +150,7 @@ public class HeNativeBridgePlugin extends Plugin {
     private boolean youtubeVideoEmitted = false;
     private FrameLayout youtubePlayerContainer = null;
     private WebView youtubePlayerWebView = null;
+    private View youtubeCornerMaskView = null;
     private ImageButton youtubeFullscreenOverlayBtn = null;
     private View youtubeSeekBarView = null;
     private int lastYtPxLeft = Integer.MIN_VALUE;
@@ -156,7 +158,9 @@ public class HeNativeBridgePlugin extends Plugin {
     private int lastYtPxWidth = Integer.MIN_VALUE;
     private int lastYtPxHeight = Integer.MIN_VALUE;
     private boolean lastYtVisible = false;
+    private boolean lastYtMinimized = false;
     private double lastYtCornerRadiusDp = -1.0d;
+    private final AtomicInteger ytLayoutRepaintSeq = new AtomicInteger(0);
     private final Handler youtubeOverlayHandler = new Handler(Looper.getMainLooper());
     private Runnable youtubeHideOverlayRunnable = null;
     private Runnable youtubeProgressTickRunnable = null;
@@ -279,9 +283,13 @@ public class HeNativeBridgePlugin extends Plugin {
                     inst.youtubeFullscreenControlsVisible = false;
                 }
                 if (inPip && youtubePipActive) {
+                    if (inst.youtubeCornerMaskView != null) {
+                        inst.youtubeCornerMaskView.setVisibility(View.GONE);
+                    }
                     applyCornerOutline(ytContainer, activity, 0.0d);
                     inst.lastYtPxLeft = Integer.MIN_VALUE;
                     inst.lastYtCornerRadiusDp = -1.0d;
+                    inst.lastYtMinimized = false;
                     FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -297,6 +305,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     youtubePipActive = false;
                     inst.lastYtPxLeft = Integer.MIN_VALUE;
                     inst.lastYtCornerRadiusDp = -1.0d;
+                    inst.lastYtMinimized = !inst.youtubePlayerMinimized;
                 }
             }
             if (webView != null) {
@@ -1847,6 +1856,9 @@ public class HeNativeBridgePlugin extends Plugin {
                         youtubeSeekBarView.invalidate();
                     }
                 }
+                if (youtubePlayerMinimized && youtubePlayerContainer != null && youtubePlayerContainer.getVisibility() == View.VISIBLE) {
+                    youtubePlayerWebView.postInvalidateOnAnimation();
+                }
                 youtubeOverlayHandler.postDelayed(this, 180L);
             }
         };
@@ -1856,7 +1868,18 @@ public class HeNativeBridgePlugin extends Plugin {
 
     private void updateSeekBarVisibility() {
         if (youtubePlayerMinimized || youtubePipActive) {
-            hideFullscreenOverlayControls();
+            cancelFullscreenHideRunnable();
+            youtubeFullscreenControlsVisible = false;
+            if (youtubeSeekBarView != null) {
+                youtubeSeekBarView.animate().cancel();
+                youtubeSeekBarView.setAlpha(0f);
+                youtubeSeekBarView.setVisibility(View.GONE);
+            }
+            if (youtubeFullscreenOverlayBtn != null) {
+                youtubeFullscreenOverlayBtn.animate().cancel();
+                youtubeFullscreenOverlayBtn.setAlpha(0f);
+                youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
+            }
             return;
         }
         View sb = youtubeSeekBarView;
@@ -2246,10 +2269,12 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "    html, body, #player-slot, #player-slot iframe { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; border: 0; display: block; scrollbar-width: none !important; -ms-overflow-style: none !important; }");
         appendHtmlLine(sb, "    ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }");
         appendHtmlLine(sb, "    *:not(input):not(textarea) { -webkit-tap-highlight-color: transparent !important; -webkit-touch-callout: none !important; -webkit-user-select: none !important; user-select: none !important; }");
+        appendHtmlLine(sb, "    #he-compositor-keepalive { position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; background: rgba(0, 0, 0, 0.01); transform: translateZ(0); }");
         appendHtmlLine(sb, "  </style>");
         appendHtmlLine(sb, "</head>");
         appendHtmlLine(sb, "<body>");
         appendHtmlLine(sb, "  <div id=\\"player-slot\\" data-youtube-pip-disabled=\\"true\\"></div>");
+        appendHtmlLine(sb, "  <div id=\\"he-compositor-keepalive\\" aria-hidden=\\"true\\"></div>");
         appendHtmlLine(sb, "  <script>");
         appendHtmlLine(sb, "    (function() {");
         appendHtmlLine(sb, "      var player = null;");
@@ -2507,7 +2532,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         return super.dispatchTouchEvent(ev);
                     }
                 };
-                container.setBackgroundColor(Color.BLACK);
+                container.setBackground(null);
                 applyCornerOutline(container, activity, cornerRadiusDp);
 
                 WebView wv = new WebView(activity);
@@ -2639,6 +2664,32 @@ public class HeNativeBridgePlugin extends Plugin {
 
                 wv.addJavascriptInterface(new YouTubePlayerJsBridge(wv, instanceSeq), YOUTUBE_JS_BRIDGE_NAME);
                 container.addView(wv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+
+                final float maskRadiusPx = 8f * activity.getResources().getDisplayMetrics().density;
+                final Paint cornerMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                cornerMaskPaint.setColor(Color.parseColor("#11141B"));
+                cornerMaskPaint.setStyle(Paint.Style.FILL);
+                final Path cornerMaskPath = new Path();
+                final View cornerMaskView = new View(activity) {
+                    @Override
+                    protected void onDraw(Canvas canvas) {
+                        super.onDraw(canvas);
+                        int w = getWidth();
+                        int h = getHeight();
+                        if (w <= 0 || h <= 0) return;
+                        float r = Math.min(maskRadiusPx, Math.min(w, h) / 2f);
+                        cornerMaskPath.reset();
+                        cornerMaskPath.setFillType(Path.FillType.EVEN_ODD);
+                        cornerMaskPath.addRect(0f, 0f, (float) w, (float) h, Path.Direction.CW);
+                        cornerMaskPath.addRoundRect(0f, 0f, (float) w, (float) h, r, r, Path.Direction.CW);
+                        canvas.drawPath(cornerMaskPath, cornerMaskPaint);
+                    }
+                };
+                cornerMaskView.setVisibility(View.GONE);
+                container.addView(cornerMaskView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ));
@@ -2789,6 +2840,7 @@ public class HeNativeBridgePlugin extends Plugin {
 
                 youtubePlayerContainer = container;
                 youtubePlayerWebView = wv;
+                youtubeCornerMaskView = cornerMaskView;
                 youtubeFullscreenOverlayBtn = fsBackBtn;
                 youtubeSeekBarView = seekBar;
                 youtubePlayerPositionSec = 0.0d;
@@ -2807,7 +2859,9 @@ public class HeNativeBridgePlugin extends Plugin {
                 lastYtPxWidth = Integer.MIN_VALUE;
                 lastYtPxHeight = Integer.MIN_VALUE;
                 lastYtVisible = false;
+                lastYtMinimized = !youtubePlayerMinimized;
                 lastYtCornerRadiusDp = -1.0d;
+                ytLayoutRepaintSeq.incrementAndGet();
                 applyYouTubePlayerContainerLayout(
                     activity,
                     capWebView,
@@ -3101,6 +3155,7 @@ public class HeNativeBridgePlugin extends Plugin {
         int pxWidth = Math.max(1, (int) Math.round(width * scaleX));
         int pxHeight = Math.max(1, (int) Math.round(height * scaleY));
 
+        boolean minChanged = (youtubePlayerMinimized != lastYtMinimized);
         boolean radiusChanged = Math.abs(cornerRadiusDp - lastYtCornerRadiusDp) > 0.01d;
         boolean boundsChanged = !lastYtVisible
             || container.getVisibility() != View.VISIBLE
@@ -3108,21 +3163,39 @@ public class HeNativeBridgePlugin extends Plugin {
             || pxTop != lastYtPxTop
             || pxWidth != lastYtPxWidth
             || pxHeight != lastYtPxHeight;
+        boolean sizeOrVisChanged = !lastYtVisible
+            || container.getVisibility() != View.VISIBLE
+            || pxWidth != lastYtPxWidth
+            || pxHeight != lastYtPxHeight;
 
-        if (!radiusChanged && !boundsChanged) {
+        if (!radiusChanged && !boundsChanged && !minChanged) {
+            if (youtubePlayerMinimized && youtubePlayerWebView != null) {
+                youtubePlayerWebView.postInvalidateOnAnimation();
+                container.postInvalidateOnAnimation();
+            }
             return;
         }
 
-        if (radiusChanged) {
-            applyCornerOutline(container, activity, cornerRadiusDp);
+        if (radiusChanged || minChanged) {
+            if (youtubePlayerMinimized && cornerRadiusDp > 0.0d && !youtubePipActive) {
+                // No mini-player, evita setClipToOutline(true) sobre WebView (causa tela preta quando parado) e usa mascara de canto solida #11141B
+                applyCornerOutline(container, activity, 0.0d);
+                if (youtubeCornerMaskView != null) {
+                    youtubeCornerMaskView.setVisibility(View.VISIBLE);
+                    youtubeCornerMaskView.bringToFront();
+                    youtubeCornerMaskView.invalidate();
+                }
+            } else {
+                if (youtubeCornerMaskView != null) {
+                    youtubeCornerMaskView.setVisibility(View.GONE);
+                }
+                applyCornerOutline(container, activity, cornerRadiusDp);
+            }
             lastYtCornerRadiusDp = cornerRadiusDp;
+            lastYtMinimized = youtubePlayerMinimized;
         }
 
         if (boundsChanged) {
-            boolean sizeOrVisChanged = !lastYtVisible
-                || container.getVisibility() != View.VISIBLE
-                || pxWidth != lastYtPxWidth
-                || pxHeight != lastYtPxHeight;
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pxWidth, pxHeight);
             lp.gravity = Gravity.TOP | Gravity.START;
             lp.leftMargin = pxLeft;
@@ -3130,17 +3203,41 @@ public class HeNativeBridgePlugin extends Plugin {
             container.setLayoutParams(lp);
             container.setVisibility(View.VISIBLE);
             container.bringToFront();
+            if (youtubeCornerMaskView != null && youtubeCornerMaskView.getVisibility() == View.VISIBLE) {
+                youtubeCornerMaskView.bringToFront();
+            }
             container.requestLayout();
             lastYtPxLeft = pxLeft;
             lastYtPxTop = pxTop;
             lastYtPxWidth = pxWidth;
             lastYtPxHeight = pxHeight;
             lastYtVisible = true;
-            if (sizeOrVisChanged && youtubePlayerWebView != null) {
-                youtubePlayerWebView.onResume();
-                youtubePlayerWebView.requestLayout();
-                youtubePlayerWebView.invalidate();
-            }
+        }
+
+        if ((sizeOrVisChanged || minChanged || radiusChanged) && youtubePlayerWebView != null) {
+            final int repaintSeq = ytLayoutRepaintSeq.incrementAndGet();
+            final String repaintJs = "(function(){try{window.dispatchEvent(new Event('resize'));var f=document.querySelector('#player-slot iframe');if(f){f.style.width='99.9%';void f.offsetHeight;f.style.width='100%';}}catch(e){}})();";
+            final Runnable repaintTask = () -> {
+                if (ytLayoutRepaintSeq.get() != repaintSeq || container.getVisibility() != View.VISIBLE) {
+                    return;
+                }
+                WebView yw = youtubePlayerWebView;
+                if (yw == null) return;
+                yw.setVisibility(View.VISIBLE);
+                yw.onResume();
+                yw.requestLayout();
+                yw.invalidate();
+                container.invalidate();
+                if (youtubeCornerMaskView != null && youtubeCornerMaskView.getVisibility() == View.VISIBLE) {
+                    youtubeCornerMaskView.bringToFront();
+                    youtubeCornerMaskView.invalidate();
+                }
+                yw.evaluateJavascript(repaintJs, null);
+            };
+            repaintTask.run();
+            container.postDelayed(repaintTask, 80L);
+            container.postDelayed(repaintTask, 220L);
+            container.postDelayed(repaintTask, 450L);
         }
     }
 
@@ -3157,10 +3254,13 @@ public class HeNativeBridgePlugin extends Plugin {
         lastYtPxWidth = Integer.MIN_VALUE;
         lastYtPxHeight = Integer.MIN_VALUE;
         lastYtVisible = false;
+        lastYtMinimized = false;
         lastYtCornerRadiusDp = -1.0d;
+        ytLayoutRepaintSeq.incrementAndGet();
         cancelFullscreenHideRunnable();
         stopYouTubeProgressTicker();
         youtubeFullscreenControlsVisible = false;
+        youtubeCornerMaskView = null;
         youtubeFullscreenOverlayBtn = null;
         youtubeSeekBarView = null;
         Activity destroyAct = getActivity();

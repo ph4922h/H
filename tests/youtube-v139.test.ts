@@ -39,11 +39,13 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(nativePy, /wv\.setLongClickable\(false\)/);
   assert.match(nativePy, /wv\.setOnLongClickListener\(v -> true\)/);
 
-  // 5. Minimized visor reverted to 74f6305 clean layout & bounds cache, non-clickable visor preserved
-  assert.doesNotMatch(nativePy, /ytLayoutNudgeSeq/);
+  // 5. Minimized visor: no setClipToOutline black-box on WebView, compositor keepalive, delayed post-resize repaint, non-clickable visor preserved
   assert.doesNotMatch(nativePy, /performMarginNudge/);
-  assert.doesNotMatch(nativePy, /99\.9%/);
-  assert.match(nativePy, /if \(!radiusChanged && !boundsChanged\) \{\s*return;/);
+  assert.match(nativePy, /#he-compositor-keepalive/);
+  assert.match(nativePy, /youtubeCornerMaskView/);
+  assert.match(nativePy, /container\.setBackground\(null\)/);
+  assert.match(nativePy, /ytLayoutRepaintSeq/);
+  assert.match(nativePy, /if \(!radiusChanged && !boundsChanged && !minChanged\)/);
   assert.match(nativePy, /if \(youtubePlayerMinimized\) \{\s*return false;/);
   assert.match(playerView, /w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative pointer-events-none select-none/);
   assert.match(playerView, /flex items-center gap-3 p-3/);
