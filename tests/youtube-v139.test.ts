@@ -12,8 +12,8 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   const sessionHook = read('src/hooks/useYouTubeSession.ts');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 22/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.9"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 23/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.0"/);
 
   // 1. Fullscreen controls auto-hide increased to 4 seconds
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -68,4 +68,13 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(nativePy, /yt-navigate-finish/);
   assert.match(nativePy, /YTM-MEDIA-ITEM/);
   assert.doesNotMatch(nativePy, /if\(window\.__heShortsBlocked\)\{if\(window\.__heApplyShortsBlock\)window\.__heApplyShortsBlock\(\);return;\}/);
+
+  // 8. Regressão: sem TDZ de handleManualPlayPause e sem tela ErrorBoundary
+  const declIdx = playerView.indexOf('const handleManualPlayPause =');
+  const listenerIdx = playerView.indexOf('addNativePauseListener(');
+  assert.ok(declIdx > 0 && listenerIdx > declIdx, 'addNativePauseListener deve ficar após handleManualPlayPause');
+  assert.match(playerView, /handleManualPlayPauseRef\.current = handleManualPlayPause/);
+  const appSrc = read('src/App.tsx');
+  assert.doesNotMatch(appSrc, /ErrorBoundary/);
+  assert.equal(fs.existsSync(new URL('../src/components/ErrorBoundary.tsx', import.meta.url)), false);
 });

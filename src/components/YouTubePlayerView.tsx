@@ -331,6 +331,9 @@ export function YouTubePlayerView({
   const onToggleMinimizeRef = useRef(onToggleMinimize);
   const isMinimizedRef = useRef(isMinimized);
   const isFullscreenLandscapeRef = useRef(isFullscreenLandscape);
+  const isInPipRef = useRef(isInPip);
+  const isPlayingRef = useRef(isPlaying);
+  const handleManualPlayPauseRef = useRef<() => void>(() => {});
   onPlayerReadyRef.current = onPlayerReady;
   onLocalPlayRef.current = onLocalPlay;
   onLocalPauseRef.current = onLocalPause;
@@ -341,6 +344,8 @@ export function YouTubePlayerView({
   onToggleMinimizeRef.current = onToggleMinimize;
   isMinimizedRef.current = isMinimized;
   isFullscreenLandscapeRef.current = isFullscreenLandscape;
+  isInPipRef.current = isInPip;
+  isPlayingRef.current = isPlaying;
 
   const shouldMountPlayer =
     Boolean(video) &&
@@ -776,27 +781,6 @@ export function YouTubePlayerView({
     };
   }, [shouldMountPlayer, video?.videoId, useNativePlayer]);
 
-  // Pausa imediatamente áudio e vídeo ao sair do aplicativo sem PiP
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void addNativePauseListener((inPip) => {
-      if (!inPip && !isInPip) {
-        if (isPlaying) {
-          void handleManualPlayPause();
-        }
-      }
-    }).then((handle) => {
-      if (handle) {
-        unlisten = () => {
-          void handle.remove();
-        };
-      }
-    });
-    return () => {
-      if (unlisten) unlisten();
-    };
-  }, [isInPip, isPlaying, handleManualPlayPause]);
-
   // Atualiza snapshot de diagnóstico quando a sessão entra em erro no Android
   useEffect(() => {
     if (!useNativePlayer) return;
@@ -960,6 +944,32 @@ export function YouTubePlayerView({
       // ignore
     }
   };
+
+  handleManualPlayPauseRef.current = handleManualPlayPause;
+
+  // Pausa imediatamente áudio e vídeo ao sair do aplicativo sem PiP
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void addNativePauseListener((inPip) => {
+      if (!inPip && !isInPipRef.current && isPlayingRef.current) {
+        handleManualPlayPauseRef.current();
+      }
+    }).then((handle) => {
+      if (!handle) return;
+      if (cancelled) {
+        void handle.remove();
+        return;
+      }
+      unlisten = () => {
+        void handle.remove();
+      };
+    });
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   if (phase === 'idle' || phase === 'ended') {
     return null;

@@ -22,7 +22,6 @@ import {
   Youtube,
 } from 'lucide-react';
 import { DeviceLockStatusIcon } from './components/DeviceLockStatusIcon';
-import { ErrorBoundary } from './components/ErrorBoundary';
 import { FullscreenScreenViewer } from './components/FullscreenScreenViewer';
 import { LocationScreen } from './components/LocationScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
@@ -1186,7 +1185,7 @@ export default function App() {
     callSignal.toUid === user?.uid;
 
   return (
-    <ErrorBoundary>
+    <>
       <div
         data-pip-hide="true"
         style={
@@ -2084,6 +2083,6 @@ export default function App() {
       />
 
       <OfflineBanner />
-    </ErrorBoundary>
+    </>
   );
 }
