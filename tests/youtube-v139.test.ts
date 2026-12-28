@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+function read(rel: string): string {
+  return fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+}
+
+test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, timeout safety, tap highlight removal, 74f6305 mini visor, touch reinit', () => {
+  const nativePy = read('.github/scripts/configure-he-native.py');
+  const playerView = read('src/components/YouTubePlayerView.tsx');
+  const sessionHook = read('src/hooks/useYouTubeSession.ts');
+
+  // Version bump
+  assert.match(nativePy, /TARGET_VERSION_CODE = 22/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.9"/);
+
+  // 1. Fullscreen controls auto-hide without needing a tap
+  assert.match(nativePy, /showPlayerControls\(1500L\);/);
+  assert.match(nativePy, /btn\.animate\(\)\.cancel\(\);/);
+  assert.match(nativePy, /seekBar\.animate\(\)\.cancel\(\);/);
+  assert.match(nativePy, /playing: isPl/);
+
+  // 2. Biblioteca folders (/playlist) never blocked or trapped in overlay
+  assert.match(nativePy, /isYouTubeWatchOnlyUrl/);
+  assert.doesNotMatch(nativePy, /isYouTubeWatchOrPlaylistUrl/);
+  assert.match(nativePy, /isPlaylistHref/);
+  assert.doesNotMatch(nativePy, /'https:\/\/www\.youtube\.com\/playlist\?list='/);
+
+  // 3. Timeout during active video keeps video & app open
+  assert.doesNotMatch(sessionHook, /errorCode: 'preparing_timeout'/);
+  assert.match(sessionHook, /if \(phaseRef\.current !== 'waiting_auth' && phaseRef\.current !== 'idle'\)/);
+  assert.match(sessionHook, /if \(isTimeoutErr && hasActiveVideo\)/);
+  assert.match(sessionHook, /if \(hasActiveVideo && \(isTimeoutErr \|\| normalizedCode === 'api_load_failed'\)\)/);
+
+  // 4. Duplicate gray hold/release highlight removed
+  assert.match(nativePy, /he-no-tap-highlight/);
+  assert.match(nativePy, /-webkit-tap-highlight-color:transparent!important/);
+  assert.match(nativePy, /wv\.setLongClickable\(false\)/);
+  assert.match(nativePy, /wv\.setOnLongClickListener\(v -> true\)/);
+
+  // 5. Minimized visor reverted to 74f6305 clean layout & bounds cache, non-clickable visor preserved
+  assert.doesNotMatch(nativePy, /ytLayoutNudgeSeq/);
+  assert.doesNotMatch(nativePy, /performMarginNudge/);
+  assert.doesNotMatch(nativePy, /99\.9%/);
+  assert.match(nativePy, /if \(!radiusChanged && !boundsChanged\) \{\s*return;/);
+  assert.match(nativePy, /if \(youtubePlayerMinimized\) \{\s*return false;/);
+  assert.match(playerView, /w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative pointer-events-none select-none/);
+  assert.match(playerView, /flex items-center gap-3 p-3/);
+
+  // 7. Touch identification always re-initialized across SPA & page events
+  assert.match(nativePy, /window\.__heYtReinitTouch/);
+  assert.match(nativePy, /yt-navigate-finish/);
+  assert.match(nativePy, /YTM-MEDIA-ITEM/);
+  assert.doesNotMatch(nativePy, /if\(window\.__heShortsBlocked\)\{if\(window\.__heApplyShortsBlock\)window\.__heApplyShortsBlock\(\);return;\}/);
+});

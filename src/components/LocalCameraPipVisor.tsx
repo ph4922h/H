@@ -27,8 +27,15 @@ interface LocalCameraPipVisorProps {
  * Ícone de reativação do visor local baseado exclusivamente no contorno
  * de pessoa com câmera anexado como referência, pintado com o azul do H.
  */
-export function PersonCameraOutlineIcon({ className = 'w-6 h-6' }: { className?: string }) {
+export function PersonCameraOutlineIcon({
+  className = 'w-6 h-6',
+  slashed = false,
+}: {
+  className?: string;
+  slashed?: boolean;
+}) {
   const maskId = useId();
+  const slashMaskId = useId();
   return (
     <svg
       viewBox="0 0 28 28"
@@ -43,20 +50,41 @@ export function PersonCameraOutlineIcon({ className = 'w-6 h-6' }: { className?:
             d="M12.2 15.2H14.5L15.4 13.4H21.2L22.1 15.2H24.4A3.1 3.1 0 0 1 27.5 18.3V23.4A3.1 3.1 0 0 1 24.4 26.5H12.2A3.1 3.1 0 0 1 9.1 23.4V18.3A3.1 3.1 0 0 1 12.2 15.2Z"
             fill="black"
           />
+          {slashed ? (
+            <line x1="3.5" y1="3.5" x2="24.5" y2="24.5" stroke="black" strokeWidth="4.2" strokeLinecap="round" />
+          ) : null}
+        </mask>
+        <mask id={slashMaskId}>
+          <rect x="0" y="0" width="28" height="28" fill="white" />
+          {slashed ? (
+            <line x1="3.5" y1="3.5" x2="24.5" y2="24.5" stroke="black" strokeWidth="4.2" strokeLinecap="round" />
+          ) : null}
         </mask>
       </defs>
 
-      {/* Pessoa (somente contorno) com recorte limpo onde a câmera sobrepõe */}
+      {/* Pessoa (somente contorno) com recorte limpo onde a câmera e o risco sobrepõem */}
       <g mask={`url(#${maskId})`} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="11.2" cy="7.2" r="4.5" />
         <path d="M2.8 22.8C2.8 17.5 6.5 14.3 11.2 14.3C14.7 14.3 17.7 16.0 19.0 19.0" />
       </g>
 
       {/* Câmera sobreposta no canto inferior direito */}
-      <g stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <g mask={`url(#${slashMaskId})`} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
         <path d="M13.0 16.4H15.2L16.0 14.6H20.6L21.4 16.4H23.6A1.9 1.9 0 0 1 25.5 18.3V22.8A1.9 1.9 0 0 1 23.6 24.7H13.0A1.9 1.9 0 0 1 11.1 22.8V18.3A1.9 1.9 0 0 1 13.0 16.4Z" />
         <circle cx="18.3" cy="20.5" r="2.2" />
       </g>
+
+      {slashed ? (
+        <line
+          x1="3.5"
+          y1="3.5"
+          x2="24.5"
+          y2="24.5"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+      ) : null}
     </svg>
   );
 }

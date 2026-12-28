@@ -439,18 +439,11 @@ export function useYouTubeSession({
           timeoutMs: YOUTUBE_READY_TIMEOUT_MS,
         })
       ) {
-        const msg =
-          'Tempo esgotado aguardando o player do dispositivo E ficar pronto.';
+        // Timeout no lado H nunca fecha o vídeo nem encerra o app: apenas avisa e mantém o player ativo
         preparingStartedAtMsRef.current = null;
-        setErrorMessage(msg);
-        setPhase('error');
-        void pushSignal('error', {
-          errorCode: 'preparing_timeout',
-          errorMessage: msg,
-          hPlaying: false,
-          ePlaying: false,
-          expiresAtMs: null,
-        });
+        setConnectionWarning(
+          'Aguardando resposta do dispositivo E — o vídeo permanece aberto.',
+        );
       }
     }, 500);
     return () => window.clearInterval(timer);
@@ -522,8 +515,11 @@ export function useYouTubeSession({
           return;
         }
 
-        // 2. Expiração reportada
+        // 2. Expiração reportada (nunca fecha um vídeo que já foi autorizado/iniciado)
         if (signal.status === 'expired') {
+          if (phaseRef.current !== 'waiting_auth' && phaseRef.current !== 'idle') {
+            return;
+          }
           expiresAtMsRef.current = null;
           setAuthExpiresAtMs(null);
           setErrorMessage(YOUTUBE_AUTH_EXPIRED_MESSAGE);
@@ -551,10 +547,29 @@ export function useYouTubeSession({
           return;
         }
 
-        // 4. Erro reportado pelo E
+        // 4. Erro reportado pelo E (se for Timeout durante o vídeo, não fecha o vídeo no H)
         if (signal.status === 'error') {
+          const errCode = (signal.errorCode || '').toLowerCase();
+          const errMsg = signal.errorMessage || '';
+          const isTimeoutErr =
+            errCode.includes('timeout') ||
+            /timeout|tempo esgotado/i.test(errMsg);
+          const hasActiveVideo =
+            Boolean(selectedVideoRef.current) &&
+            (startedPlaybackOnceRef.current ||
+              phaseRef.current === 'authorized' ||
+              phaseRef.current === 'preparing' ||
+              phaseRef.current === 'playing' ||
+              phaseRef.current === 'paused' ||
+              phaseRef.current === 'syncing');
+          if (isTimeoutErr && hasActiveVideo) {
+            setConnectionWarning(
+              errMsg || 'Tempo limite de conexão atingido — o vídeo permanece aberto.',
+            );
+            return;
+          }
           setErrorMessage(
-            signal.errorMessage || 'Ocorreu um erro de reprodução no dispositivo E.',
+            errMsg || 'Ocorreu um erro de reprodução no dispositivo E.',
           );
           setPhase('error');
           return;
@@ -869,6 +884,24 @@ export function useYouTubeSession({
 
   const reportPlayerError = useCallback(
     async (code: string, message: string) => {
+      const normalizedCode = (code || '').toLowerCase();
+      const isTimeoutErr =
+        normalizedCode.includes('timeout') ||
+        /timeout|tempo esgotado/i.test(message || '');
+      const hasActiveVideo =
+        Boolean(selectedVideoRef.current) &&
+        (startedPlaybackOnceRef.current ||
+          phaseRef.current === 'authorized' ||
+          phaseRef.current === 'preparing' ||
+          phaseRef.current === 'playing' ||
+          phaseRef.current === 'paused' ||
+          phaseRef.current === 'syncing');
+      if (hasActiveVideo && (isTimeoutErr || normalizedCode === 'api_load_failed')) {
+        setConnectionWarning(
+          message || 'Tempo limite durante o vídeo — o player permanece aberto.',
+        );
+        return;
+      }
       setErrorMessage(message);
       setPhase('error');
       await pushSignal('error', {

@@ -632,15 +632,19 @@ export function FullscreenScreenViewer({
                   )}
                 </button>
               ) : null}
-              {localVisorDisabled && localStream ? (
+              {localStream ? (
                 <button
                   type="button"
                   data-testid="local_camera_visor_reactivate"
-                  aria-label="Mostrar visor da minha câmera"
-                  title="Mostrar minha câmera"
+                  aria-label={
+                    localVisorDisabled
+                      ? 'Mostrar visor da minha câmera'
+                      : 'Ocultar visor da minha câmera'
+                  }
+                  title={localVisorDisabled ? 'Mostrar minha câmera' : 'Ocultar minha câmera'}
                   onClick={(event) => {
                     event.stopPropagation();
-                    setLocalVisorDisabled(false);
+                    setLocalVisorDisabled((prev) => !prev);
                   }}
                   className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-[var(--color-accent)] flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
                     controlsVisible || showBlackScreen
@@ -648,7 +652,10 @@ export function FullscreenScreenViewer({
                       : 'opacity-0 pointer-events-none'
                   }`}
                 >
-                  <PersonCameraOutlineIcon className="w-6 h-6 text-[var(--color-accent)]" />
+                  <PersonCameraOutlineIcon
+                    className="w-6 h-6 text-[var(--color-accent)]"
+                    slashed={localVisorDisabled}
+                  />
                 </button>
               ) : null}
             </div>

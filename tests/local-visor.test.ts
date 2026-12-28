@@ -169,4 +169,21 @@ describe('local camera visor geometry and interactions', () => {
     assert.match(viewerSrc, /isScreenShare\s*&&\s*onToggleMic\s*\?[\s\S]{0,100}screen_share_mic_toggle/);
     assert.match(viewerSrc, /showCameraControls\s*&&\s*onToggleMic\s*\?[\s\S]{0,100}video_call_mic_toggle/);
   });
+  it('keeps local camera visor toggle button always visible during video calls with slash when disabled', () => {
+    const viewerSrc = fs.readFileSync(
+      new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.doesNotMatch(viewerSrc, /\{localVisorDisabled && localStream \?/);
+    assert.match(viewerSrc, /local_camera_visor_reactivate/);
+    assert.match(viewerSrc, /setLocalVisorDisabled\(\(prev\) => !prev\)/);
+    assert.match(viewerSrc, /slashed=\{localVisorDisabled\}/);
+
+    const visorSrc = fs.readFileSync(
+      new URL('../src/components/LocalCameraPipVisor.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(visorSrc, /slashed\?: boolean/);
+    assert.match(visorSrc, /x1="3\.5"\s*y1="3\.5"\s*x2="24\.5"\s*y2="24\.5"/);
+  });
 });
