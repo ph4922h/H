@@ -12,8 +12,8 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   const sessionHook = read('src/hooks/useYouTubeSession.ts');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 23/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.0"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 24/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.1"/);
 
   // 1. Fullscreen controls auto-hide increased to 4 seconds
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -77,4 +77,14 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   const appSrc = read('src/App.tsx');
   assert.doesNotMatch(appSrc, /ErrorBoundary/);
   assert.equal(fs.existsSync(new URL('../src/components/ErrorBoundary.tsx', import.meta.url)), false);
+
+  // 9. Playlist propagation, auto-next queue fix, and clean square thumbnails
+  assert.match(nativePy, /extractYouTubeListIdNative/);
+  assert.match(nativePy, /extractYouTubeListIndexNative/);
+  assert.match(nativePy, /if \(!listId && videoId\) \{ pConfig\.videoId = videoId; \}/);
+  assert.match(nativePy, /he-clean-thumbs/);
+  assert.match(nativePy, /object-fit:contain!important/);
+  assert.match(playerView, /if \(!video\.listId && video\.videoId\)/);
+  assert.match(playerView, /object-contain bg-transparent/);
+  assert.match(sessionHook, /extractYouTubeListId\(signal\.videoUrl\)/);
 });

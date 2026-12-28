@@ -142,7 +142,13 @@ export interface HeNativeBridgePlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'youtubeVideoSelected',
-    listenerFunc: (event: { videoId: string; videoUrl: string; title?: string }) => void,
+    listenerFunc: (event: {
+      videoId: string;
+      videoUrl: string;
+      title?: string;
+      listId?: string;
+      listIndex?: number;
+    }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'youtubeSharedVideo',
@@ -178,10 +184,14 @@ export interface HeNativeBridgePlugin {
         | 'error'
         | 'diag'
         | 'fullscreen_exit'
-        | 'back_minimize';
+        | 'back_minimize'
+        | 'video_changed'
+        | 'ended';
       positionSec?: number;
       durationSec?: number;
       quality?: string;
+      videoId?: string;
+      title?: string;
       code?: number;
       message?: string;
     }) => void,
@@ -411,12 +421,18 @@ export async function openExternalBrowserUrl(url: string): Promise<boolean> {
 }
 
 export async function addNativeYouTubeVideoListener(
-  listener: (payload: { videoId: string; videoUrl: string; title?: string }) => void,
+  listener: (payload: {
+    videoId: string;
+    videoUrl: string;
+    title?: string;
+    listId?: string;
+    listIndex?: number;
+  }) => void,
 ): Promise<PluginListenerHandle | null> {
   if (!isNativeAndroid()) return null;
   try {
     return await NativePlugin.addListener('youtubeVideoSelected', (event) => {
-      if (event?.videoId) listener(event);
+      if (event?.videoId || event?.listId) listener(event);
     });
   } catch {
     return null;
@@ -567,10 +583,14 @@ export interface YouTubeNativePlayerEventPayload {
     | 'error'
     | 'diag'
     | 'fullscreen_exit'
-    | 'back_minimize';
+    | 'back_minimize'
+    | 'video_changed'
+    | 'ended';
   positionSec?: number;
   durationSec?: number;
   quality?: string;
+  videoId?: string;
+  title?: string;
   code?: number;
   message?: string;
 }
@@ -580,6 +600,7 @@ export async function mountNativeYouTubePlayer(
     videoId: string;
     preferredQuality?: string;
     listId?: string | null;
+    listIndex?: number | null;
   },
 ): Promise<{
   mounted: boolean;

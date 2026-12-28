@@ -78,6 +78,7 @@ export interface YouTubeSelectedVideo {
   videoUrl: string;
   title: string | null;
   listId?: string | null;
+  listIndex?: number | null;
 }
 
 const VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
@@ -192,12 +193,24 @@ export function extractYouTubeVideoId(rawInput: string): string | null {
   return null;
 }
 
-export function buildOfficialYouTubeWatchUrl(videoId: string): string {
+export function buildOfficialYouTubeWatchUrl(
+  videoId: string,
+  listId?: string | null,
+  listIndex?: number | null,
+): string {
   const clean = videoId.trim();
   if (!VIDEO_ID_REGEX.test(clean)) {
     throw new Error('ID de vídeo do YouTube inválido.');
   }
-  return `https://www.youtube.com/watch?v=${clean}`;
+  let url = `https://www.youtube.com/watch?v=${clean}`;
+  const cleanList = listId?.trim() ?? '';
+  if (cleanList && /^[A-Za-z0-9_-]{2,64}$/.test(cleanList)) {
+    url += `&list=${encodeURIComponent(cleanList)}`;
+    if (typeof listIndex === 'number' && Number.isInteger(listIndex) && listIndex >= 1 && listIndex <= 10000) {
+      url += `&index=${listIndex}`;
+    }
+  }
+  return url;
 }
 
 export function buildYouTubeThumbnailUrl(videoId: string): string {
@@ -216,29 +229,69 @@ export function extractYouTubeListId(rawInput: string): string | null {
     parsed = new URL(input);
   } catch {
     try {
-      parsed = new URL("https://" + input);
+      parsed = new URL('https://' + input);
     } catch {
       return null;
     }
   }
-  const listParam = parsed.searchParams.get('list');
-  return listParam && /^[A-Za-z0-9_-]{10,64}$/.test(listParam) ? listParam : null;
+  const listParam = parsed.searchParams.get('list')?.trim() ?? '';
+  return listParam && /^[A-Za-z0-9_-]{2,64}$/.test(listParam) ? listParam : null;
+}
+
+export function extractYouTubeListIndex(rawInput: string): number | null {
+  const input = rawInput.trim();
+  if (!input) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    try {
+      parsed = new URL('https://' + input);
+    } catch {
+      return null;
+    }
+  }
+  const idxRaw = parsed.searchParams.get('index')?.trim() ?? '';
+  if (!/^\d{1,5}$/.test(idxRaw)) return null;
+  const idx = Number.parseInt(idxRaw, 10);
+  return Number.isInteger(idx) && idx >= 1 && idx <= 10000 ? idx : null;
 }
 
 export function buildSelectedVideoFromUrlOrId(
   rawInput: string,
   title?: string | null,
+  listIdOverride?: string | null,
+  listIndexOverride?: number | null,
 ): YouTubeSelectedVideo | null {
   const videoId = extractYouTubeVideoId(rawInput);
-  const listId = extractYouTubeListId(rawInput);
+  const cleanOverrideList = listIdOverride?.trim() ?? '';
+  const validOverrideList =
+    cleanOverrideList && /^[A-Za-z0-9_-]{2,64}$/.test(cleanOverrideList)
+      ? cleanOverrideList
+      : null;
+  const listId = validOverrideList || extractYouTubeListId(rawInput);
+  const validOverrideIdx =
+    typeof listIndexOverride === 'number' &&
+    Number.isInteger(listIndexOverride) &&
+    listIndexOverride >= 1 &&
+    listIndexOverride <= 10000
+      ? listIndexOverride
+      : null;
+  const listIndex = validOverrideIdx ?? extractYouTubeListIndex(rawInput);
   if (!videoId && !listId) return null;
   const effectiveVideoId = videoId || '';
   const cleanedTitle = title?.trim() ? title.trim().slice(0, 180) : null;
+  const resolvedUrl = effectiveVideoId
+    ? buildOfficialYouTubeWatchUrl(effectiveVideoId, listId, listIndex)
+    : listId
+      ? `https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`
+      : rawInput.trim();
   return {
     videoId: effectiveVideoId,
-    videoUrl: effectiveVideoId ? buildOfficialYouTubeWatchUrl(effectiveVideoId) : rawInput.trim(),
+    videoUrl: resolvedUrl,
     title: cleanedTitle,
     listId: listId || undefined,
+    listIndex: listIndex ?? undefined,
   };
 }
 

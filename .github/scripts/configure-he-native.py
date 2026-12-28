@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 23
-TARGET_VERSION_NAME = "1.4.0"
+TARGET_VERSION_CODE = 24
+TARGET_VERSION_NAME = "1.4.1"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -212,7 +212,7 @@ public class HeNativeBridgePlugin extends Plugin {
     )));
 
     private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
-    private static final Pattern YT_LIST_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{10,64}$");
+    private static final Pattern YT_LIST_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{2,64}$");
 
     @Override
     public void load() {
@@ -987,6 +987,10 @@ public class HeNativeBridgePlugin extends Plugin {
             + "var st=document.createElement('style');st.id='he-no-scrollbar';"
             + "st.textContent='html,body,*{scrollbar-width:none!important;-ms-overflow-style:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;background:transparent!important;}';"
             + "(document.head||document.documentElement).appendChild(st);}"
+            + "if(!document.getElementById('he-clean-thumbs')){"
+            + "var stT=document.createElement('style');stT.id='he-clean-thumbs';"
+            + "stT.textContent='ytm-thumbnail-cover,.video-thumbnail-container-large,.video-thumbnail-container-compact,.video-thumbnail-container-vertical,.media-item-thumbnail-container,ytd-thumbnail,#thumbnail,.yt-thumbnail-view-model__image,.video-thumbnail-bg,.cover,.ytm-thumbnail-overlay-bottom-group~div{background:transparent!important;background-color:transparent!important;border:0!important;box-shadow:none!important;}.video-thumbnail-bg{display:none!important;}ytm-thumbnail-cover img,.video-thumbnail-container-large img,.video-thumbnail-container-compact img,.video-thumbnail-container-vertical img,.media-item-thumbnail-container img,.video-thumbnail-img,ytd-thumbnail img,.yt-thumbnail-view-model__image img{object-fit:contain!important;background:transparent!important;background-color:transparent!important;}';"
+            + "(document.head||document.documentElement).appendChild(stT);}"
             + "if(!document.getElementById('he-no-tap-highlight')){"
             + "var st2=document.createElement('style');st2.id='he-no-tap-highlight';"
             + "st2.textContent='*:not(input):not(textarea){-webkit-tap-highlight-color:transparent!important;-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important;}input,textarea{-webkit-user-select:text!important;user-select:text!important;}';"
@@ -1001,7 +1005,7 @@ public class HeNativeBridgePlugin extends Plugin {
             + "el.style.pointerEvents='none';el.style.opacity='0.3';el.setAttribute('aria-disabled','true');el.setAttribute('data-he-shorts-disabled','true');"
             + "}}};"
             + "window.__heApplyShortsBlock=disableItems;"
-            + "var extractVideoUrl=function(h){if(!h)return null;try{var u=new URL(h,location.href);var host=(u.hostname||'').toLowerCase();var path=(u.pathname||'').toLowerCase();if(host!=='youtube.com'&&!host.endsWith('.youtube.com')&&host!=='youtu.be'&&host!=='www.youtu.be')return null;if(path==='/shorts'||path.indexOf('/shorts/')===0)return null;var listId=u.searchParams.get('list');var listParam=(listId&&listId.length>=6)?'&list='+encodeURIComponent(listId):'';if(host==='youtu.be'||host==='www.youtu.be'){var id=(u.pathname.charAt(0)==='/'?u.pathname.slice(1):u.pathname).split('/')[0];if(id&&id.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(id)+listParam;}if(path==='/watch'&&u.searchParams.get('v'))return 'https://www.youtube.com/watch?v='+encodeURIComponent(u.searchParams.get('v'))+listParam;if(path==='/playlist'&&listId){var vId=u.searchParams.get('v');if(vId)return 'https://www.youtube.com/watch?v='+encodeURIComponent(vId)+listParam;return 'https://www.youtube.com/watch?list='+encodeURIComponent(listId);}if(path.indexOf('/live/')===0){var lid=path.replace('/live/','').split('/')[0];if(lid&&lid.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(lid);}return null;}catch(e){return null;}};"
+            + "var extractVideoUrl=function(h){if(!h)return null;try{var u=new URL(h,location.href);var host=(u.hostname||'').toLowerCase();var path=(u.pathname||'').toLowerCase();if(host!=='youtube.com'&&!host.endsWith('.youtube.com')&&host!=='youtu.be'&&host!=='www.youtu.be')return null;if(path==='/shorts'||path.indexOf('/shorts/')===0)return null;var listId=u.searchParams.get('list');if(!listId){try{var curU=new URL(location.href);var curP=(curU.pathname||'').toLowerCase();if(curP==='/playlist'||curP.indexOf('/playlist/')===0||curP==='/watch'){listId=curU.searchParams.get('list');}}catch(ce){}}var idxP=u.searchParams.get('index');var listParam=(listId&&listId.length>=2)?'&list='+encodeURIComponent(listId)+((idxP&&/^[0-9]{1,5}$/.test(idxP))?'&index='+idxP:''):'';if(host==='youtu.be'||host==='www.youtu.be'){var id=(u.pathname.charAt(0)==='/'?u.pathname.slice(1):u.pathname).split('/')[0];if(id&&id.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(id)+listParam;}if(path==='/watch'&&u.searchParams.get('v'))return 'https://www.youtube.com/watch?v='+encodeURIComponent(u.searchParams.get('v'))+listParam;if(path==='/playlist'&&listId){var vId=u.searchParams.get('v');if(vId)return 'https://www.youtube.com/watch?v='+encodeURIComponent(vId)+listParam;return 'https://www.youtube.com/watch?list='+encodeURIComponent(listId);}if(path.indexOf('/live/')===0){var lid=path.replace('/live/','').split('/')[0];if(lid&&lid.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(lid);}return null;}catch(e){return null;}};"
             + "var isPlaylistHref=function(h){if(!h)return false;try{var u=new URL(h,location.href);var path=(u.pathname||'').toLowerCase();return (path==='/playlist'||path.indexOf('/playlist/')===0)&&!u.searchParams.get('v');}catch(e){return false;}};"
             + "var pickVideoTitle=function(el){if(!el)return '';var lbl=el.getAttribute&&(el.getAttribute('aria-label')||el.getAttribute('title'));if(lbl&&lbl.trim())return lbl.trim().slice(0,140);var hd=el.querySelector&&el.querySelector('h1,h2,h3,h4,.media-item-headline,.yt-core-attributed-string');if(hd&&hd.textContent&&hd.textContent.trim())return hd.textContent.trim().slice(0,140);var card=el.closest&&el.closest('ytm-video-with-context-renderer,ytm-compact-video-renderer,ytm-media-item,yt-lockup-view-model,ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytd-compact-video-renderer');if(card){var chd=card.querySelector('h1,h2,h3,h4,.media-item-headline');if(chd&&chd.textContent&&chd.textContent.trim())return chd.textContent.trim().slice(0,140);}return '';};"
             + "var notifyVideo=function(vUrl,title){if(!vUrl||isPlaylistHref(vUrl))return false;try{window.__heYtSetOverlayActive(true);}catch(e){}try{if(window.HeYouTubeBrowserBridge&&typeof window.HeYouTubeBrowserBridge.onVideoSelected==='function'){window.HeYouTubeBrowserBridge.onVideoSelected(vUrl,title||'');return true;}}catch(e){}try{window.__heYtSetOverlayActive(false);}catch(e){}return false;};"
@@ -1592,9 +1596,24 @@ public class HeNativeBridgePlugin extends Plugin {
                     }
                 }
                 applyYouTubeAuthOverlayState("waiting_auth", 30000L, 30000L);
+                String listId = extractYouTubeListIdNative(uri);
+                int listIndex = extractYouTubeListIndexNative(uri);
+                String resolvedVideoUrl = "https://www.youtube.com/watch?v=" + videoId;
+                if (listId != null) {
+                    resolvedVideoUrl = resolvedVideoUrl + "&list=" + Uri.encode(listId);
+                    if (listIndex >= 1) {
+                        resolvedVideoUrl = resolvedVideoUrl + "&index=" + listIndex;
+                    }
+                }
                 JSObject payload = new JSObject();
                 payload.put("videoId", videoId);
-                payload.put("videoUrl", "https://www.youtube.com/watch?v=" + videoId);
+                payload.put("videoUrl", resolvedVideoUrl);
+                if (listId != null) {
+                    payload.put("listId", listId);
+                    if (listIndex >= 1) {
+                        payload.put("listIndex", listIndex);
+                    }
+                }
                 if (pageTitle != null && !pageTitle.trim().isEmpty()) {
                     payload.put("title", pageTitle.replace(" - YouTube", "").trim());
                 }
@@ -1738,6 +1757,30 @@ public class HeNativeBridgePlugin extends Plugin {
             }
         }
         return null;
+    }
+
+    private static String extractYouTubeListIdNative(Uri uri) {
+        if (uri == null) return null;
+        try {
+            String rawList = uri.getQueryParameter("list");
+            if (rawList == null) return null;
+            String clean = rawList.trim();
+            return YT_LIST_ID_PATTERN.matcher(clean).matches() ? clean : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static int extractYouTubeListIndexNative(Uri uri) {
+        if (uri == null) return -1;
+        try {
+            String rawIdx = uri.getQueryParameter("index");
+            if (rawIdx == null) return -1;
+            int idx = Integer.parseInt(rawIdx.trim());
+            return (idx >= 1 && idx <= 10000) ? idx : -1;
+        } catch (Exception ignored) {
+            return -1;
+        }
     }
 
     private boolean launchCustomTab(String rawUrl) {
@@ -2245,6 +2288,16 @@ public class HeNativeBridgePlugin extends Plugin {
             String packageName,
             String bridgeName,
             String listId) {
+        return buildYouTubeOfficialIframeHtml(videoId, preferredQuality, packageName, bridgeName, listId, -1);
+    }
+
+    public static String buildYouTubeOfficialIframeHtml(
+            String videoId,
+            String preferredQuality,
+            String packageName,
+            String bridgeName,
+            String listId,
+            int listIndexZeroBased) {
         String safeVideoId = videoId != null ? videoId.trim() : "";
         if (!YT_VIDEO_ID_PATTERN.matcher(safeVideoId).matches()) {
             safeVideoId = "";
@@ -2296,6 +2349,9 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "      var progressTimer = null;");
         appendHtmlLine(sb, "      var videoId = '" + safeVideoId + "';");
         appendHtmlLine(sb, "      var listId = '" + safeListId + "';");
+        appendHtmlLine(sb, "      var listIndexZeroBased = " + (listIndexZeroBased >= 0 ? listIndexZeroBased : -1) + ";");
+        appendHtmlLine(sb, "      var playlistPositioned = false;");
+        appendHtmlLine(sb, "      var lastTrackId = videoId;");
         appendHtmlLine(sb, "      var preferredQuality = '" + safeQuality + "';");
         appendHtmlLine(sb, "      var embedOrigin = '" + embedOrigin + "';");
         appendHtmlLine(sb, "      var embedReferrer = '" + embedReferrer + "';");
@@ -2395,6 +2451,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "          if (listId) {");
         appendHtmlLine(sb, "            pVars.listType = 'playlist';");
         appendHtmlLine(sb, "            pVars.list = listId;");
+        appendHtmlLine(sb, "            if (listIndexZeroBased >= 0) { pVars.index = listIndexZeroBased; }");
         appendHtmlLine(sb, "          }");
         appendHtmlLine(sb, "          var pConfig = {");
         appendHtmlLine(sb, "            width: '100%',");
@@ -2404,6 +2461,18 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "              onReady: function(ev) {");
         appendHtmlLine(sb, "                hardenIframe(ev.target);");
         appendHtmlLine(sb, "                collectDiag('onReady');");
+        appendHtmlLine(sb, "                try {");
+        appendHtmlLine(sb, "                  if (listId && videoId && listIndexZeroBased < 0 && !playlistPositioned) {");
+        appendHtmlLine(sb, "                    var pl = ev.target.getPlaylist && ev.target.getPlaylist();");
+        appendHtmlLine(sb, "                    if (pl && pl.length) {");
+        appendHtmlLine(sb, "                      var foundIdx = pl.indexOf(videoId);");
+        appendHtmlLine(sb, "                      if (foundIdx > 0 && ev.target.cuePlaylist) {");
+        appendHtmlLine(sb, "                        playlistPositioned = true;");
+        appendHtmlLine(sb, "                        ev.target.cuePlaylist({ listType: 'playlist', list: listId, index: foundIdx });");
+        appendHtmlLine(sb, "                      }");
+        appendHtmlLine(sb, "                    }");
+        appendHtmlLine(sb, "                  }");
+        appendHtmlLine(sb, "                } catch (e) {}");
         appendHtmlLine(sb, "                try { ev.target.setPlaybackQuality(preferredQuality); } catch (e) {}");
         appendHtmlLine(sb, "                var q = '';");
         appendHtmlLine(sb, "                try { q = ev.target.getPlaybackQuality() || preferredQuality; } catch (e) { q = preferredQuality; }");
@@ -2425,11 +2494,24 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                if (Date.now() < suppressUntilMs) return;");
         appendHtmlLine(sb, "                var pos = 0; try { pos = Number(ev.target.getCurrentTime() || 0); } catch (e) {}");
         appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
-        appendHtmlLine(sb, "                if (ev.data === 1) { emit({ event: 'play', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
+        appendHtmlLine(sb, "                if (ev.data === 1) {");
+        appendHtmlLine(sb, "                  try { var vd = ev.target.getVideoData && ev.target.getVideoData(); if (vd && vd.video_id && vd.video_id !== lastTrackId) { lastTrackId = vd.video_id; emit({ event: 'video_changed', videoId: vd.video_id, title: vd.title || '' }); } } catch (e) {}");
+        appendHtmlLine(sb, "                  emit({ event: 'play', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 });");
+        appendHtmlLine(sb, "                }");
         appendHtmlLine(sb, "                else if (ev.data === 2) { emit({ event: 'pause', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
         appendHtmlLine(sb, "                else if (ev.data === 0) {");
-        appendHtmlLine(sb, "                  try { if (player && typeof player.nextVideo === 'function') { player.nextVideo(); } } catch (e) {}");
-        appendHtmlLine(sb, "                  emit({ event: 'ended', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 });");
+        appendHtmlLine(sb, "                  var advanced = false;");
+        appendHtmlLine(sb, "                  if (listId && player && typeof player.nextVideo === 'function') {");
+        appendHtmlLine(sb, "                    try {");
+        appendHtmlLine(sb, "                      var plArr = player.getPlaylist ? player.getPlaylist() : null;");
+        appendHtmlLine(sb, "                      var plIdx = player.getPlaylistIndex ? player.getPlaylistIndex() : -1;");
+        appendHtmlLine(sb, "                      if (!plArr || !plArr.length || plIdx < 0 || plIdx + 1 < plArr.length) {");
+        appendHtmlLine(sb, "                        player.nextVideo();");
+        appendHtmlLine(sb, "                        advanced = true;");
+        appendHtmlLine(sb, "                      }");
+        appendHtmlLine(sb, "                    } catch (e) { try { player.nextVideo(); advanced = true; } catch (e2) {} }");
+        appendHtmlLine(sb, "                  }");
+        appendHtmlLine(sb, "                  if (!advanced) { emit({ event: 'ended', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
         appendHtmlLine(sb, "                }");
         appendHtmlLine(sb, "              },");
         appendHtmlLine(sb, "              onPlaybackQualityChange: function(ev) { if (ev && ev.data) emit({ event: 'quality', quality: ev.data }); },");
@@ -2439,7 +2521,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "              }");
         appendHtmlLine(sb, "            }");
         appendHtmlLine(sb, "          };");
-        appendHtmlLine(sb, "          if (videoId) { pConfig.videoId = videoId; }");
+        appendHtmlLine(sb, "          if (!listId && videoId) { pConfig.videoId = videoId; }");
         appendHtmlLine(sb, "          player = new YT.Player('player-slot', pConfig);");
         appendHtmlLine(sb, "          hardenIframe(player);");
         appendHtmlLine(sb, "          collectDiag('created');");
@@ -2494,12 +2576,16 @@ public class HeNativeBridgePlugin extends Plugin {
         final String origin = buildYouTubePlayerOrigin(packageName);
         final String referer = buildYouTubePlayerReferer(packageName);
         final String playerPageUrl = buildYouTubePlayerPageUrl(packageName);
+        Integer rawListIdxObj = call.getInt("listIndex", -1);
+        int rawListIdx = rawListIdxObj != null ? rawListIdxObj : -1;
+        int listIndexZeroBased = rawListIdx >= 1 ? rawListIdx - 1 : -1;
         final String htmlContent = buildYouTubeOfficialIframeHtml(
             safeVideoId,
             preferredQuality,
             packageName,
             YOUTUBE_JS_BRIDGE_NAME,
-            safeListId
+            safeListId,
+            listIndexZeroBased
         );
 
         activity.runOnUiThread(() -> {

@@ -94,7 +94,7 @@ interface YTNamespace {
   Player: new (
     element: HTMLElement | string,
     config: {
-      videoId: string;
+      videoId?: string;
       playerVars?: Record<string, string | number>;
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
@@ -305,7 +305,12 @@ export function YouTubePlayerView({
   const nativePosRef = useRef<number>(0);
   const nativeMountedRef = useRef<boolean>(false);
   const [playerReadyLocal, setPlayerReadyLocal] = useState(false);
+  const [activeTrackId, setActiveTrackId] = useState<string>(video?.videoId ?? '');
   const [isFullscreenLandscape, setIsFullscreenLandscape] = useState(false);
+
+  useEffect(() => {
+    setActiveTrackId(video?.videoId ?? '');
+  }, [video?.videoId, video?.listId]);
   const [miniplayerNotice, setMiniplayerNotice] = useState<string | null>(null);
   const [debugInfo, setDebugInfo] = useState<YouTubeEmbedDebugInfo | null>(null);
   const [showDiagPanel, setShowDiagPanel] = useState(false);
@@ -596,6 +601,15 @@ export function YouTubePlayerView({
             }
             return;
           }
+          if (ev.event === 'video_changed') {
+            if (ev.videoId && typeof ev.videoId === 'string') {
+              setActiveTrackId(ev.videoId);
+            }
+            return;
+          }
+          if (ev.event === 'ended') {
+            return;
+          }
           if (ev.event === 'diag') {
             return;
           }
@@ -623,7 +637,8 @@ export function YouTubePlayerView({
         const initialLayout = measureNativeHostLayout();
         const mountRes = await mountNativeYouTubePlayer({
           videoId: video.videoId,
-          listId: video.listId,
+          listId: video.listId ?? null,
+          listIndex: typeof video.listIndex === 'number' ? video.listIndex : null,
           preferredQuality: YOUTUBE_PREFERRED_QUALITY,
           ...initialLayout,
         });
@@ -692,9 +707,21 @@ export function YouTubePlayerView({
         if (video.listId) {
           playerVars.listType = 'playlist';
           playerVars.list = video.listId;
+          if (typeof video.listIndex === 'number' && video.listIndex >= 1) {
+            playerVars.index = video.listIndex - 1;
+          }
         }
-        const player = new YT.Player(mountContainer, {
-          videoId: video.videoId,
+        let playlistPositioned = false;
+        const playerConfig: {
+          videoId?: string;
+          playerVars: Record<string, string | number>;
+          events: {
+            onReady: (event: { target: YTPlayerInstance }) => void;
+            onStateChange: (event: { target: YTPlayerInstance; data: number }) => void;
+            onPlaybackQualityChange: (event: { data: string }) => void;
+            onError: (event: { data: number }) => void;
+          };
+        } = {
           playerVars,
           events: {
             onReady: (event) => {
@@ -705,6 +732,20 @@ export function YouTubePlayerView({
                   iframeEl.setAttribute('referrerpolicy', YOUTUBE_REFERRER_POLICY);
                   iframeEl.referrerPolicy = YOUTUBE_REFERRER_POLICY;
                   iframeEl.setAttribute('data-youtube-pip-disabled', 'true');
+                }
+                if (video.listId && video.videoId && !video.listIndex && !playlistPositioned) {
+                  const rawTarget = event.target as unknown as {
+                    getPlaylist?: () => string[];
+                    cuePlaylist?: (cfg: { listType: string; list: string; index: number }) => void;
+                  };
+                  const list = rawTarget.getPlaylist?.();
+                  if (Array.isArray(list)) {
+                    const idx = list.indexOf(video.videoId);
+                    if (idx > 0 && rawTarget.cuePlaylist) {
+                      playlistPositioned = true;
+                      rawTarget.cuePlaylist({ listType: 'playlist', list: video.listId, index: idx });
+                    }
+                  }
                 }
                 event.target.setPlaybackQuality(YOUTUBE_PREFERRED_QUALITY);
               } catch {
@@ -731,14 +772,24 @@ export function YouTubePlayerView({
               const ENDED = YT.PlayerState?.ENDED ?? 0;
 
               if (stateCode === PLAYING) {
+                try {
+                  const vData = (event.target as unknown as { getVideoData?: () => { video_id?: string } }).getVideoData?.();
+                  if (vData?.video_id) {
+                    setActiveTrackId(vData.video_id);
+                  }
+                } catch {
+                  // ignore
+                }
                 onLocalPlayRef.current(pos);
               } else if (stateCode === PAUSED) {
                 onLocalPauseRef.current(pos);
               } else if (stateCode === ENDED) {
-                try {
-                  (event.target as any)?.nextVideo?.();
-                } catch {
-                  // ignore
+                if (video.listId) {
+                  try {
+                    (event.target as unknown as { nextVideo?: () => void }).nextVideo?.();
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             },
@@ -753,7 +804,11 @@ export function YouTubePlayerView({
               onPlayerErrorRef.current(info.code, info.message);
             },
           },
-        });
+        };
+        if (!video.listId && video.videoId) {
+          playerConfig.videoId = video.videoId;
+        }
+        const player = new YT.Player(mountContainer, playerConfig);
         playerInstanceRef.current = player;
       })
       .catch((err) => {
@@ -779,7 +834,7 @@ export function YouTubePlayerView({
         playerHostRef.current.innerHTML = '';
       }
     };
-  }, [shouldMountPlayer, video?.videoId, useNativePlayer]);
+  }, [shouldMountPlayer, video?.videoId, video?.listId, video?.listIndex, useNativePlayer]);
 
   // Atualiza snapshot de diagnóstico quando a sessão entra em erro no Android
   useEffect(() => {
@@ -1288,9 +1343,9 @@ export function YouTubePlayerView({
             <div ref={playerHostRef} className="w-full h-full" />
             {isMinimized && video ? (
               <img
-                src={buildYouTubeThumbnailUrl(video.videoId)}
+                src={buildYouTubeThumbnailUrl(activeTrackId || video.videoId)}
                 alt=""
-                className="absolute inset-0 w-full h-full object-cover"
+                className="absolute inset-0 w-full h-full object-contain bg-transparent"
               />
             ) : null}
             {!isMinimized && !playerReadyLocal && video ? (

@@ -78,6 +78,8 @@ export function YouTubeBrowserView({
         const selected = buildSelectedVideoFromUrlOrId(
           candidateUrl,
           payload.title ?? null,
+          payload.listId ?? null,
+          typeof payload.listIndex === 'number' ? payload.listIndex : null,
         );
         if (selected) {
           onSelectVideoRef.current(selected);
