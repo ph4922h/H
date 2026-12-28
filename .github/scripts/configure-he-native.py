@@ -32,12 +32,14 @@ import android.os.Build;
 import android.provider.Settings;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.util.Log;
 import android.util.Rational;
 import android.app.Dialog;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -67,19 +69,21 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
-import java.io.ByteArrayInputStream;
 import java.io.UnsupportedEncodingException;
 import java.lang.ref.WeakReference;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(
@@ -92,8 +96,13 @@ import org.json.JSONObject;
 )
 public class HeNativeBridgePlugin extends Plugin {
 
+    private static final String TAG_YT_DIAG = "HeYouTubeDiag";
     private static final String NOTIF_CHANNEL_ID = "he_e_notifications";
     private static final String NOTIF_CHANNEL_NAME = "Notificações do aparelho";
+    private static final int MAX_DIAG_CONSOLE_ITEMS = 12;
+    private static final int MAX_DIAG_HTTP_ERROR_ITEMS = 8;
+    private static final int MAX_DIAG_WEB_ERROR_ITEMS = 6;
+    private static final int MAX_DIAG_REFERER_ITEMS = 8;
 
     private static volatile WeakReference<HeNativeBridgePlugin> activeInstance = new WeakReference<>(null);
     private static volatile boolean screenSharePipEnabled = false;
@@ -108,12 +117,24 @@ public class HeNativeBridgePlugin extends Plugin {
     private FrameLayout youtubePlayerContainer = null;
     private WebView youtubePlayerWebView = null;
     private long activePlayerInstanceSeq = 0L;
+    private final Object ytDiagLock = new Object();
     private volatile String lastVerifiedYouTubeReferer = null;
+    private volatile String lastVerifiedYouTubeRefererStatus = "not_observed";
     private volatile String lastVerifiedYouTubeHost = null;
+    private volatile String lastVerifiedYouTubePath = null;
+    private volatile String lastEmbedReferer = null;
+    private volatile String lastEmbedRefererStatus = "not_observed";
+    private volatile String lastPlayerUserAgent = null;
+    private volatile String lastPlayerPageDiag = null;
+    private volatile Integer lastIframeErrorCode = null;
+    private final Deque<String> ytRefererEvents = new ArrayDeque<>();
+    private final Deque<String> ytHttpErrors = new ArrayDeque<>();
+    private final Deque<String> ytWebErrors = new ArrayDeque<>();
+    private final Deque<String> ytConsoleMessages = new ArrayDeque<>();
 
     private static final String DEFAULT_YOUTUBE_APP_HOST = "br.familia.he";
     private static final String YOUTUBE_PLAYER_PAGE_PATH = "/youtube-player.html";
-    private static final String REFERRER_POLICY_HEADER = "Referrer-Policy";
+    private static final String YOUTUBE_LOAD_METHOD = "loadDataWithBaseURL";
     private static final String REFERRER_POLICY_VALUE = "strict-origin-when-cross-origin";
     private static final String YOUTUBE_JS_BRIDGE_NAME = "HeYouTubeBridge";
     private static final Pattern SAFE_PARAM_REGEX = Pattern.compile("[^a-zA-Z0-9_]");
@@ -1025,18 +1046,103 @@ public class HeNativeBridgePlugin extends Plugin {
         return buildYouTubePlayerOrigin(packageName) + YOUTUBE_PLAYER_PAGE_PATH;
     }
 
-    public static Map<String, String> buildYouTubeLoadHeaders(String packageName) {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Referer", buildYouTubePlayerReferer(packageName));
-        headers.put(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE);
-        return Collections.unmodifiableMap(headers);
+    private static String truncateDiag(String value, int maxLen) {
+        if (value == null) return "";
+        String cleaned = value.replace((char) 10, ' ').replace((char) 13, ' ').trim();
+        if (cleaned.length() <= maxLen) return cleaned;
+        return cleaned.substring(0, Math.max(0, maxLen - 3)) + "...";
     }
 
-    public static Map<String, String> buildYouTubeInterceptResponseHeaders() {
-        Map<String, String> headers = new HashMap<>();
-        headers.put(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE);
-        headers.put("Cache-Control", "no-store");
-        return Collections.unmodifiableMap(headers);
+    private static String sanitizeUriForDiag(Uri uri) {
+        if (uri == null) return "null";
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+        String path = uri.getPath() != null ? uri.getPath() : "";
+        String raw = scheme.isEmpty() ? (host + path) : (scheme + "://" + host + path);
+        return truncateDiag(raw, 180);
+    }
+
+    private static String sanitizeRawUrlForDiag(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return "unknown";
+        try {
+            return sanitizeUriForDiag(Uri.parse(rawUrl));
+        } catch (Exception ignored) {
+            return "unparseable";
+        }
+    }
+
+    private static void appendRing(Deque<String> ring, String item, int maxItems) {
+        if (item == null || item.isEmpty()) return;
+        while (ring.size() >= maxItems) {
+            ring.pollFirst();
+        }
+        ring.addLast(item);
+    }
+
+    private void resetYouTubeDiagnostics() {
+        synchronized (ytDiagLock) {
+            lastVerifiedYouTubeReferer = null;
+            lastVerifiedYouTubeRefererStatus = "not_observed";
+            lastVerifiedYouTubeHost = null;
+            lastVerifiedYouTubePath = null;
+            lastEmbedReferer = null;
+            lastEmbedRefererStatus = "not_observed";
+            lastPlayerUserAgent = null;
+            lastPlayerPageDiag = null;
+            lastIframeErrorCode = null;
+            ytRefererEvents.clear();
+            ytHttpErrors.clear();
+            ytWebErrors.clear();
+            ytConsoleMessages.clear();
+        }
+    }
+
+    private void recordYouTubeRefererObservation(Uri uri, Map<String, String> reqHeaders) {
+        if (uri == null) return;
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+        if (!host.endsWith("youtube.com") && !host.endsWith("youtube-nocookie.com")) {
+            return;
+        }
+        String path = uri.getPath() != null ? uri.getPath() : "/";
+        String refererRaw = null;
+        boolean headerPresent = false;
+        if (reqHeaders != null) {
+            for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
+                if (entry.getKey() != null && "referer".equalsIgnoreCase(entry.getKey())) {
+                    headerPresent = true;
+                    refererRaw = entry.getValue();
+                    break;
+                }
+            }
+        }
+        String status;
+        String recordedValue;
+        if (!headerPresent || refererRaw == null) {
+            status = "missing";
+            recordedValue = "<MISSING>";
+        } else if (refererRaw.trim().isEmpty()) {
+            status = "empty";
+            recordedValue = "<EMPTY>";
+        } else {
+            status = "present";
+            recordedValue = truncateDiag(refererRaw, 180);
+        }
+        boolean isEmbedPath = path.startsWith("/embed/");
+        String line = truncateDiag(host + path + " -> [" + status + "] " + recordedValue, 220);
+        synchronized (ytDiagLock) {
+            lastVerifiedYouTubeReferer = recordedValue;
+            lastVerifiedYouTubeRefererStatus = status;
+            lastVerifiedYouTubeHost = host;
+            lastVerifiedYouTubePath = truncateDiag(path, 120);
+            if (isEmbedPath) {
+                lastEmbedReferer = recordedValue;
+                lastEmbedRefererStatus = status;
+            }
+            appendRing(ytRefererEvents, line, MAX_DIAG_REFERER_ITEMS);
+        }
+        if (isEmbedPath) {
+            Log.i(TAG_YT_DIAG, "embed_request " + line);
+        }
     }
 
     private static String urlEncodeUtf8(String value) {
@@ -1074,7 +1180,9 @@ public class HeNativeBridgePlugin extends Plugin {
         }
         if (isForMainFrame) {
             return normalizedHost.equals(resolveYouTubeEmbedAppHost(packageName))
-                && YOUTUBE_PLAYER_PAGE_PATH.equals(normalizedPath);
+                && (normalizedPath.isEmpty()
+                    || "/".equals(normalizedPath)
+                    || YOUTUBE_PLAYER_PAGE_PATH.equals(normalizedPath));
         }
         return ALLOWED_EMBED_SUBFRAME_HOSTS.contains(normalizedHost);
     }
@@ -1088,6 +1196,10 @@ public class HeNativeBridgePlugin extends Plugin {
             String preferredQuality,
             String packageName,
             String bridgeName) {
+        String safeVideoId = videoId != null ? videoId.trim() : "";
+        if (!YT_VIDEO_ID_PATTERN.matcher(safeVideoId).matches()) {
+            safeVideoId = "";
+        }
         String safeQuality = preferredQuality != null
             ? SAFE_PARAM_REGEX.matcher(preferredQuality.trim()).replaceAll("")
             : "";
@@ -1100,7 +1212,10 @@ public class HeNativeBridgePlugin extends Plugin {
         if (safeBridge.isEmpty()) {
             safeBridge = YOUTUBE_JS_BRIDGE_NAME;
         }
-        String embedUrl = buildYouTubeOfficialEmbedUrl(videoId, packageName)
+        String embedOrigin = buildYouTubePlayerOrigin(packageName)
+            .replace(String.valueOf((char) 92), "")
+            .replace(String.valueOf((char) 39), "");
+        String embedReferrer = buildYouTubePlayerReferer(packageName)
             .replace(String.valueOf((char) 92), "")
             .replace(String.valueOf((char) 39), "");
 
@@ -1112,7 +1227,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "  <meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\\" />");
         appendHtmlLine(sb, "  <meta name=\\"referrer\\" content=\\"" + REFERRER_POLICY_VALUE + "\\" />");
         appendHtmlLine(sb, "  <style>");
-        appendHtmlLine(sb, "    html, body, #player-slot, #player { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; border: 0; display: block; }");
+        appendHtmlLine(sb, "    html, body, #player-slot, #player-slot iframe { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; border: 0; display: block; }");
         appendHtmlLine(sb, "  </style>");
         appendHtmlLine(sb, "</head>");
         appendHtmlLine(sb, "<body>");
@@ -1122,8 +1237,10 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "      var player = null;");
         appendHtmlLine(sb, "      var suppressUntilMs = 0;");
         appendHtmlLine(sb, "      var progressTimer = null;");
+        appendHtmlLine(sb, "      var videoId = '" + safeVideoId + "';");
         appendHtmlLine(sb, "      var preferredQuality = '" + safeQuality + "';");
-        appendHtmlLine(sb, "      var embedUrl = '" + embedUrl + "';");
+        appendHtmlLine(sb, "      var embedOrigin = '" + embedOrigin + "';");
+        appendHtmlLine(sb, "      var embedReferrer = '" + embedReferrer + "';");
         appendHtmlLine(sb, "      function emit(payload) {");
         appendHtmlLine(sb, "        try {");
         appendHtmlLine(sb, "          if (window." + safeBridge + " && window." + safeBridge + ".onEvent) {");
@@ -1131,8 +1248,40 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "          }");
         appendHtmlLine(sb, "        } catch (e) {}");
         appendHtmlLine(sb, "      }");
+        appendHtmlLine(sb, "      function collectDiag(phase) {");
+        appendHtmlLine(sb, "        var iframeEl = null;");
+        appendHtmlLine(sb, "        try { iframeEl = (player && player.getIframe) ? player.getIframe() : document.querySelector('#player-slot iframe'); } catch (e) {}");
+        appendHtmlLine(sb, "        var srcInfo = 'none';");
+        appendHtmlLine(sb, "        var refPol = '';");
+        appendHtmlLine(sb, "        var allowAttr = '';");
+        appendHtmlLine(sb, "        if (iframeEl) {");
+        appendHtmlLine(sb, "          try {");
+        appendHtmlLine(sb, "            var s = iframeEl.getAttribute('src') || '';");
+        appendHtmlLine(sb, "            var u = new URL(s);");
+        appendHtmlLine(sb, "            var qp = u.searchParams;");
+        appendHtmlLine(sb, "            srcInfo = u.host + u.pathname + ' origin=' + (qp.get('origin') || '<none>') + ' widget_ref=' + (qp.get('widget_referrer') || '<none>') + ' forigin=' + (qp.get('forigin') ? 'yes' : 'no') + ' aoriginsup=' + (qp.get('aoriginsup') || '<none>') + ' aorigins=' + (qp.get('aorigins') || '<none>') + ' fs=' + (qp.get('fs') || '<none>');");
+        appendHtmlLine(sb, "          } catch (e) { srcInfo = 'parse_error'; }");
+        appendHtmlLine(sb, "          try { refPol = iframeEl.getAttribute('referrerpolicy') || iframeEl.referrerPolicy || ''; } catch (e) {}");
+        appendHtmlLine(sb, "          try { allowAttr = iframeEl.getAttribute('allow') || ''; } catch (e) {}");
+        appendHtmlLine(sb, "        }");
+        appendHtmlLine(sb, "        var ancSup = false;");
+        appendHtmlLine(sb, "        try { ancSup = typeof window.location.ancestorOrigins !== 'undefined'; } catch (e) {}");
+        appendHtmlLine(sb, "        var summary = 'phase=' + phase + ' href=' + (window.location.href || '<empty>') + ' origin=' + (window.location.origin || '<empty>') + ' baseURI=' + (document.baseURI || '<empty>') + ' docRef=' + (document.referrer || '<EMPTY>') + ' ancSup=' + ancSup + ' iframe=[' + srcInfo + '] refPolicy=' + (refPol || '<none>') + ' allow=' + (allowAttr || '<none>');");
+        appendHtmlLine(sb, "        emit({ event: 'diag', message: summary });");
+        appendHtmlLine(sb, "      }");
+        appendHtmlLine(sb, "      function hardenIframe(target) {");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          var el = (target && target.getIframe) ? target.getIframe() : document.querySelector('#player-slot iframe');");
+        appendHtmlLine(sb, "          if (el) {");
+        appendHtmlLine(sb, "            el.setAttribute('referrerpolicy', '" + REFERRER_POLICY_VALUE + "');");
+        appendHtmlLine(sb, "            el.referrerPolicy = '" + REFERRER_POLICY_VALUE + "';");
+        appendHtmlLine(sb, "            el.setAttribute('data-youtube-pip-disabled', 'true');");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      }");
         appendHtmlLine(sb, "      window.__heYtCleanup = function() {");
         appendHtmlLine(sb, "        try { if (progressTimer) { clearInterval(progressTimer); progressTimer = null; } } catch (e) {}");
+        appendHtmlLine(sb, "        try { if (player && typeof player.destroy === 'function') player.destroy(); } catch (e) {}");
         appendHtmlLine(sb, "        try { var slot = document.getElementById('player-slot'); if (slot) slot.innerHTML = ''; } catch (e) {}");
         appendHtmlLine(sb, "        player = null;");
         appendHtmlLine(sb, "      };");
@@ -1171,21 +1320,25 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "          var slot = document.getElementById('player-slot');");
         appendHtmlLine(sb, "          if (!slot) { emit({ event: 'error', code: -99, message: 'Contêiner do player oficial ausente.' }); return; }");
         appendHtmlLine(sb, "          slot.innerHTML = '';");
-        appendHtmlLine(sb, "          var iframe = document.createElement('iframe');");
-        appendHtmlLine(sb, "          iframe.id = 'player';");
-        appendHtmlLine(sb, "          iframe.width = '100%';");
-        appendHtmlLine(sb, "          iframe.height = '100%';");
-        appendHtmlLine(sb, "          iframe.setAttribute('frameborder', '0');");
-        appendHtmlLine(sb, "          iframe.setAttribute('referrerpolicy', '" + REFERRER_POLICY_VALUE + "');");
-        appendHtmlLine(sb, "          iframe.referrerPolicy = '" + REFERRER_POLICY_VALUE + "';");
-        appendHtmlLine(sb, "          iframe.setAttribute('allow', 'autoplay; encrypted-media');");
-        appendHtmlLine(sb, "          iframe.setAttribute('data-youtube-pip-disabled', 'true');");
-        appendHtmlLine(sb, "          iframe.title = 'YouTube Player';");
-        appendHtmlLine(sb, "          iframe.src = embedUrl;");
-        appendHtmlLine(sb, "          slot.appendChild(iframe);");
-        appendHtmlLine(sb, "          player = new YT.Player('player', {");
+        appendHtmlLine(sb, "          player = new YT.Player('player-slot', {");
+        appendHtmlLine(sb, "            width: '100%',");
+        appendHtmlLine(sb, "            height: '100%',");
+        appendHtmlLine(sb, "            videoId: videoId,");
+        appendHtmlLine(sb, "            playerVars: {");
+        appendHtmlLine(sb, "              enablejsapi: 1,");
+        appendHtmlLine(sb, "              autoplay: 0,");
+        appendHtmlLine(sb, "              controls: 1,");
+        appendHtmlLine(sb, "              playsinline: 1,");
+        appendHtmlLine(sb, "              rel: 0,");
+        appendHtmlLine(sb, "              modestbranding: 1,");
+        appendHtmlLine(sb, "              fs: 0,");
+        appendHtmlLine(sb, "              origin: embedOrigin,");
+        appendHtmlLine(sb, "              widget_referrer: embedReferrer");
+        appendHtmlLine(sb, "            },");
         appendHtmlLine(sb, "            events: {");
         appendHtmlLine(sb, "              onReady: function(ev) {");
+        appendHtmlLine(sb, "                hardenIframe(ev.target);");
+        appendHtmlLine(sb, "                collectDiag('onReady');");
         appendHtmlLine(sb, "                try { ev.target.setPlaybackQuality(preferredQuality); } catch (e) {}");
         appendHtmlLine(sb, "                var q = '';");
         appendHtmlLine(sb, "                try { q = ev.target.getPlaybackQuality() || preferredQuality; } catch (e) { q = preferredQuality; }");
@@ -1210,15 +1363,23 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                else if (ev.data === 2) { emit({ event: 'pause', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
         appendHtmlLine(sb, "              },");
         appendHtmlLine(sb, "              onPlaybackQualityChange: function(ev) { if (ev && ev.data) emit({ event: 'quality', quality: ev.data }); },");
-        appendHtmlLine(sb, "              onError: function(ev) { emit({ event: 'error', code: ev && typeof ev.data === 'number' ? ev.data : -1 }); }");
+        appendHtmlLine(sb, "              onError: function(ev) {");
+        appendHtmlLine(sb, "                collectDiag('onError_' + (ev && typeof ev.data === 'number' ? ev.data : 'unknown'));");
+        appendHtmlLine(sb, "                emit({ event: 'error', code: ev && typeof ev.data === 'number' ? ev.data : -1 });");
+        appendHtmlLine(sb, "              }");
         appendHtmlLine(sb, "            }");
         appendHtmlLine(sb, "          });");
-        appendHtmlLine(sb, "        } catch (err) { emit({ event: 'error', code: -99, message: 'Falha ao inicializar player oficial do YouTube.' }); }");
+        appendHtmlLine(sb, "          hardenIframe(player);");
+        appendHtmlLine(sb, "          collectDiag('created');");
+        appendHtmlLine(sb, "        } catch (err) {");
+        appendHtmlLine(sb, "          console.error('YT init error:', err && err.message ? err.message : err);");
+        appendHtmlLine(sb, "          emit({ event: 'error', code: -99, message: 'Falha ao inicializar player oficial do YouTube.' });");
+        appendHtmlLine(sb, "        }");
         appendHtmlLine(sb, "      };");
         appendHtmlLine(sb, "      var tag = document.createElement('script');");
         appendHtmlLine(sb, "      tag.src = 'https://www.youtube.com/iframe_api';");
         appendHtmlLine(sb, "      tag.async = true;");
-        appendHtmlLine(sb, "      tag.onerror = function() { emit({ event: 'error', code: -99, message: 'Falha ao baixar a API oficial do YouTube.' }); };");
+        appendHtmlLine(sb, "      tag.onerror = function() { console.error('iframe_api load failed'); emit({ event: 'error', code: -99, message: 'Falha ao baixar a API oficial do YouTube.' }); };");
         appendHtmlLine(sb, "      document.head.appendChild(tag);");
         appendHtmlLine(sb, "    })();");
         appendHtmlLine(sb, "  </script>");
@@ -1254,18 +1415,15 @@ public class HeNativeBridgePlugin extends Plugin {
 
         youtubeSessionActive = true;
         final String packageName = activity.getPackageName();
-        final String appHost = resolveYouTubeEmbedAppHost(packageName);
         final String origin = buildYouTubePlayerOrigin(packageName);
         final String referer = buildYouTubePlayerReferer(packageName);
         final String playerPageUrl = buildYouTubePlayerPageUrl(packageName);
-        final Map<String, String> loadHeaders = buildYouTubeLoadHeaders(packageName);
-        final Map<String, String> interceptHeaders = buildYouTubeInterceptResponseHeaders();
-        final byte[] htmlBytes = buildYouTubeOfficialIframeHtml(
+        final String htmlContent = buildYouTubeOfficialIframeHtml(
             safeVideoId,
             preferredQuality,
             packageName,
             YOUTUBE_JS_BRIDGE_NAME
-        ).getBytes(StandardCharsets.UTF_8);
+        );
 
         activity.runOnUiThread(() -> {
             try {
@@ -1273,6 +1431,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     activity.setPictureInPictureParams(buildPipParams(false));
                 }
                 destroyYouTubePlayerInternal();
+                resetYouTubeDiagnostics();
                 final long instanceSeq = ++activePlayerInstanceSeq;
 
                 FrameLayout contentFrame = activity.findViewById(android.R.id.content);
@@ -1302,6 +1461,11 @@ public class HeNativeBridgePlugin extends Plugin {
                 ws.setSupportMultipleWindows(false);
                 ws.setLoadWithOverviewMode(true);
                 ws.setUseWideViewPort(true);
+                // Mantém o User-Agent oficial do Android WebView (sem spoofing) e registra para diagnóstico
+                String effectiveUserAgent = ws.getUserAgentString();
+                synchronized (ytDiagLock) {
+                    lastPlayerUserAgent = truncateDiag(effectiveUserAgent, 260);
+                }
 
                 wv.setWebChromeClient(new WebChromeClient() {
                     @Override
@@ -1311,51 +1475,35 @@ public class HeNativeBridgePlugin extends Plugin {
                             callback.onCustomViewHidden();
                         }
                     }
+
+                    @Override
+                    public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                        if (consoleMessage != null && viewIsActive(wv, instanceSeq)) {
+                            String level = consoleMessage.messageLevel() != null
+                                ? consoleMessage.messageLevel().name()
+                                : "LOG";
+                            String src = sanitizeRawUrlForDiag(consoleMessage.sourceId());
+                            String msg = truncateDiag(consoleMessage.message(), 220);
+                            String line = "[" + level + "] " + src + ":" + consoleMessage.lineNumber() + " " + msg;
+                            synchronized (ytDiagLock) {
+                                appendRing(ytConsoleMessages, truncateDiag(line, 260), MAX_DIAG_CONSOLE_ITEMS);
+                            }
+                            if ("ERROR".equals(level) || "WARNING".equals(level)) {
+                                Log.w(TAG_YT_DIAG, "console " + line);
+                            }
+                        }
+                        return super.onConsoleMessage(consoleMessage);
+                    }
                 });
 
                 wv.setWebViewClient(new WebViewClient() {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         Uri uri = request != null ? request.getUrl() : null;
-                        if (uri == null) return null;
-                        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
-                        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-                        String path = uri.getPath() != null ? uri.getPath() : "";
-
-                        if (host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")) {
-                            Map<String, String> reqHeaders = request.getRequestHeaders();
-                            if (reqHeaders != null) {
-                                String ref = reqHeaders.get("Referer");
-                                if (ref == null || ref.isEmpty()) {
-                                    ref = reqHeaders.get("referer");
-                                }
-                                if (ref != null && !ref.isEmpty()) {
-                                    lastVerifiedYouTubeReferer = ref;
-                                    lastVerifiedYouTubeHost = host;
-                                }
-                            }
+                        if (uri != null && activePlayerInstanceSeq == instanceSeq) {
+                            recordYouTubeRefererObservation(uri, request.getRequestHeaders());
                         }
-
-                        if ("https".equals(scheme) && appHost.equalsIgnoreCase(host)) {
-                            if (YOUTUBE_PLAYER_PAGE_PATH.equals(path)) {
-                                return new WebResourceResponse(
-                                    "text/html",
-                                    "UTF-8",
-                                    200,
-                                    "OK",
-                                    interceptHeaders,
-                                    new ByteArrayInputStream(htmlBytes)
-                                );
-                            }
-                            return new WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                204,
-                                "No Content",
-                                Collections.emptyMap(),
-                                new ByteArrayInputStream(new byte[0])
-                            );
-                        }
+                        // Carregamento oficial via loadDataWithBaseURL; nunca intercepta sinteticamente
                         return null;
                     }
 
@@ -1380,8 +1528,34 @@ public class HeNativeBridgePlugin extends Plugin {
                     }
 
                     @Override
+                    public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                        super.onReceivedHttpError(view, request, errorResponse);
+                        if (view != youtubePlayerWebView || activePlayerInstanceSeq != instanceSeq || request == null) {
+                            return;
+                        }
+                        int statusCode = errorResponse != null ? errorResponse.getStatusCode() : -1;
+                        String method = request.getMethod() != null ? request.getMethod() : "GET";
+                        String scope = request.isForMainFrame() ? "main" : "sub";
+                        String target = sanitizeUriForDiag(request.getUrl());
+                        String entry = truncateDiag(statusCode + " " + method + " [" + scope + "] " + target, 240);
+                        synchronized (ytDiagLock) {
+                            appendRing(ytHttpErrors, entry, MAX_DIAG_HTTP_ERROR_ITEMS);
+                        }
+                        Log.w(TAG_YT_DIAG, "http_error " + entry);
+                    }
+
+                    @Override
                     public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                         if (view != youtubePlayerWebView || activePlayerInstanceSeq != instanceSeq) return;
+                        int errCode = error != null ? error.getErrorCode() : -1;
+                        CharSequence errDesc = error != null ? error.getDescription() : "";
+                        String scope = (request != null && request.isForMainFrame()) ? "main" : "sub";
+                        String target = request != null ? sanitizeUriForDiag(request.getUrl()) : "unknown";
+                        String entry = truncateDiag(errCode + " [" + scope + "] " + target + " " + errDesc, 240);
+                        synchronized (ytDiagLock) {
+                            appendRing(ytWebErrors, entry, MAX_DIAG_WEB_ERROR_ITEMS);
+                        }
+                        Log.w(TAG_YT_DIAG, "web_error " + entry);
                         if (request != null && request.isForMainFrame()) {
                             JSObject payload = new JSObject();
                             payload.put("event", "error");
@@ -1416,13 +1590,15 @@ public class HeNativeBridgePlugin extends Plugin {
                     cornerRadiusDp
                 );
 
-                wv.loadUrl(playerPageUrl, loadHeaders);
+                // Método oficial recomendado pelo Android WebView e YouTube para HTML local
+                wv.loadDataWithBaseURL(referer, htmlContent, "text/html", "UTF-8", playerPageUrl);
 
                 JSObject res = new JSObject();
                 res.put("mounted", true);
                 res.put("origin", origin);
                 res.put("referer", referer);
                 res.put("playerPageUrl", playerPageUrl);
+                res.put("loadMethod", YOUTUBE_LOAD_METHOD);
                 call.resolve(res);
             } catch (Exception e) {
                 destroyYouTubePlayerInternal();
@@ -1539,6 +1715,18 @@ public class HeNativeBridgePlugin extends Plugin {
         call.resolve(res);
     }
 
+    private boolean viewIsActive(WebView wv, long instanceSeq) {
+        return youtubePlayerWebView == wv && activePlayerInstanceSeq == instanceSeq;
+    }
+
+    private static JSONArray toJsonArray(List<String> items) {
+        JSONArray arr = new JSONArray();
+        for (String item : items) {
+            arr.put(item);
+        }
+        return arr;
+    }
+
     @PluginMethod
     public void getYouTubeEmbedDebugInfo(PluginCall call) {
         Context ctx = getContext();
@@ -1549,14 +1737,56 @@ public class HeNativeBridgePlugin extends Plugin {
         if (cm != null && youtubePlayerWebView != null) {
             thirdPartyCookies = cm.acceptThirdPartyCookies(youtubePlayerWebView);
         }
+        String lastRef;
+        String lastRefStatus;
+        String lastHost;
+        String lastPath;
+        String embedRef;
+        String embedRefStatus;
+        String userAgent;
+        String pageDiag;
+        Integer iframeErr;
+        List<String> refEvents;
+        List<String> httpErrs;
+        List<String> webErrs;
+        List<String> consoleMsgs;
+        synchronized (ytDiagLock) {
+            lastRef = lastVerifiedYouTubeReferer;
+            lastRefStatus = lastVerifiedYouTubeRefererStatus;
+            lastHost = lastVerifiedYouTubeHost;
+            lastPath = lastVerifiedYouTubePath;
+            embedRef = lastEmbedReferer;
+            embedRefStatus = lastEmbedRefererStatus;
+            userAgent = lastPlayerUserAgent;
+            pageDiag = lastPlayerPageDiag;
+            iframeErr = lastIframeErrorCode;
+            refEvents = new ArrayList<>(ytRefererEvents);
+            httpErrs = new ArrayList<>(ytHttpErrors);
+            webErrs = new ArrayList<>(ytWebErrors);
+            consoleMsgs = new ArrayList<>(ytConsoleMessages);
+        }
         JSObject res = new JSObject();
         res.put("appHost", resolveYouTubeEmbedAppHost(pkg));
         res.put("origin", buildYouTubePlayerOrigin(pkg));
         res.put("referer", buildYouTubePlayerReferer(pkg));
+        res.put("baseUrl", buildYouTubePlayerReferer(pkg));
+        res.put("historyUrl", buildYouTubePlayerPageUrl(pkg));
         res.put("playerPageUrl", buildYouTubePlayerPageUrl(pkg));
+        res.put("loadMethod", YOUTUBE_LOAD_METHOD);
         res.put("referrerPolicy", REFERRER_POLICY_VALUE);
-        res.put("lastVerifiedReferer", lastVerifiedYouTubeReferer);
-        res.put("lastVerifiedHost", lastVerifiedYouTubeHost);
+        res.put("userAgent", userAgent);
+        res.put("lastVerifiedReferer", lastRef);
+        res.put("lastVerifiedRefererStatus", lastRefStatus);
+        res.put("lastVerifiedHost", lastHost);
+        res.put("lastVerifiedPath", lastPath);
+        res.put("lastEmbedReferer", embedRef);
+        res.put("lastEmbedRefererStatus", embedRefStatus);
+        res.put("lastIframeErrorCode", iframeErr);
+        res.put("pageDiag", pageDiag);
+        res.put("refererEvents", toJsonArray(refEvents));
+        res.put("httpErrors", toJsonArray(httpErrs));
+        res.put("webErrors", toJsonArray(webErrs));
+        res.put("consoleMessages", toJsonArray(consoleMsgs));
         res.put("cookiesAccepted", cookiesAccepted);
         res.put("thirdPartyCookiesAccepted", thirdPartyCookies);
         call.resolve(res);
@@ -1685,6 +1915,21 @@ public class HeNativeBridgePlugin extends Plugin {
                 activity.runOnUiThread(() -> {
                     if (youtubePlayerWebView != ownerWebView || activePlayerInstanceSeq != ownerSeq) {
                         return;
+                    }
+                    if ("diag".equals(event)) {
+                        String diagMsg = truncateDiag(json.optString("message", ""), 700);
+                        synchronized (ytDiagLock) {
+                            lastPlayerPageDiag = diagMsg;
+                        }
+                        Log.i(TAG_YT_DIAG, "page_diag " + diagMsg);
+                        return;
+                    }
+                    if ("error".equals(event) && json.has("code") && !json.isNull("code")) {
+                        int errCode = json.optInt("code", -1);
+                        synchronized (ytDiagLock) {
+                            lastIframeErrorCode = errCode;
+                        }
+                        Log.w(TAG_YT_DIAG, "iframe_error code=" + errCode);
                     }
                     JSObject payload = new JSObject();
                     payload.put("event", event);

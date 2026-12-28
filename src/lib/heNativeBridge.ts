@@ -89,6 +89,7 @@ export interface HeNativeBridgePlugin {
     origin?: string;
     referer?: string;
     playerPageUrl?: string;
+    loadMethod?: string;
   }>;
   updateYouTubePlayerLayout(options: {
     left: number;
@@ -107,16 +108,7 @@ export interface HeNativeBridgePlugin {
     driftThresholdSec?: number;
   }): Promise<{ sent: boolean }>;
   destroyYouTubePlayer(): Promise<{ destroyed: boolean }>;
-  getYouTubeEmbedDebugInfo(): Promise<{
-    appHost: string;
-    origin: string;
-    referer: string;
-    playerPageUrl: string;
-    referrerPolicy: string;
-    lastVerifiedReferer?: string | null;
-    cookiesAccepted?: boolean;
-    thirdPartyCookiesAccepted?: boolean;
-  }>;
+  getYouTubeEmbedDebugInfo(): Promise<YouTubeEmbedDebugInfo>;
   consumePendingSharedYouTubeVideo(): Promise<{
     hasVideo: boolean;
     videoId?: string;
@@ -161,7 +153,7 @@ export interface HeNativeBridgePlugin {
   addListener(
     eventName: 'youtubePlayerEvent',
     listenerFunc: (event: {
-      event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error';
+      event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error' | 'diag';
       positionSec?: number;
       durationSec?: number;
       quality?: string;
@@ -467,8 +459,34 @@ export interface YouTubeNativePlayerLayoutOptions {
   cornerRadiusDp?: number;
 }
 
+export interface YouTubeEmbedDebugInfo {
+  appHost: string;
+  origin: string;
+  referer: string;
+  baseUrl?: string;
+  historyUrl?: string;
+  playerPageUrl: string;
+  loadMethod?: string;
+  referrerPolicy: string;
+  userAgent?: string | null;
+  lastVerifiedReferer?: string | null;
+  lastVerifiedRefererStatus?: string | null;
+  lastVerifiedHost?: string | null;
+  lastVerifiedPath?: string | null;
+  lastEmbedReferer?: string | null;
+  lastEmbedRefererStatus?: string | null;
+  lastIframeErrorCode?: number | null;
+  pageDiag?: string | null;
+  refererEvents?: string[];
+  httpErrors?: string[];
+  webErrors?: string[];
+  consoleMessages?: string[];
+  cookiesAccepted?: boolean;
+  thirdPartyCookiesAccepted?: boolean;
+}
+
 export interface YouTubeNativePlayerEventPayload {
-  event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error';
+  event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error' | 'diag';
   positionSec?: number;
   durationSec?: number;
   quality?: string;
@@ -486,6 +504,7 @@ export async function mountNativeYouTubePlayer(
   origin?: string;
   referer?: string;
   playerPageUrl?: string;
+  loadMethod?: string;
 }> {
   if (!isNativeAndroid()) return { mounted: false };
   try {
@@ -531,16 +550,7 @@ export async function destroyNativeYouTubePlayer(): Promise<void> {
   }
 }
 
-export async function getNativeYouTubeEmbedDebugInfo(): Promise<{
-  appHost: string;
-  origin: string;
-  referer: string;
-  playerPageUrl: string;
-  referrerPolicy: string;
-  lastVerifiedReferer?: string | null;
-  cookiesAccepted?: boolean;
-  thirdPartyCookiesAccepted?: boolean;
-} | null> {
+export async function getNativeYouTubeEmbedDebugInfo(): Promise<YouTubeEmbedDebugInfo | null> {
   if (!isNativeAndroid()) return null;
   try {
     return await NativePlugin.getYouTubeEmbedDebugInfo();

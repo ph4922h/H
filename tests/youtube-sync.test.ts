@@ -259,8 +259,12 @@ test('rótulos obrigatórios, qualidade honesta, erros IFrame, tempo e validaç�
   assert.equal(mapYouTubeIFrameError(100).code, 'video_not_found');
   assert.equal(mapYouTubeIFrameError(101).code, 'embed_restricted');
   assert.equal(mapYouTubeIFrameError(150).code, 'embed_restricted');
-  assert.equal(mapYouTubeIFrameError(152).code, 'embed_restricted');
-  assert.equal(mapYouTubeIFrameError(153).code, 'embed_restricted');
+  assert.equal(mapYouTubeIFrameError(152).code, 'embedder_identity_denied');
+  assert.match(mapYouTubeIFrameError(152).message, /152/);
+  assert.doesNotMatch(mapYouTubeIFrameError(152).message, /proprietário/i);
+  assert.equal(mapYouTubeIFrameError(153).code, 'embedder_identity_missing_referrer');
+  assert.match(mapYouTubeIFrameError(153).message, /153/);
+  assert.doesNotMatch(mapYouTubeIFrameError(153).message, /proprietário/i);
   assert.equal(mapYouTubeIFrameError(5).code, 'html5_error');
   assert.equal(mapYouTubeIFrameError(2).code, 'invalid_video_id');
 
@@ -846,8 +850,28 @@ test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he,
   assert.match(nativePy, /DEFAULT_YOUTUBE_APP_HOST = "br\.familia\.he"/);
   assert.match(nativePy, /YOUTUBE_PLAYER_PAGE_PATH = "\/youtube-player\.html"/);
   assert.match(nativePy, /REFERRER_POLICY_VALUE = "strict-origin-when-cross-origin"/);
-  assert.match(nativePy, /headers\.put\("Referer", buildYouTubePlayerReferer\(packageName\)\)/);
-  assert.match(nativePy, /headers\.put\(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE\)/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 15/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.2"/);
+  // DIV gerenciado pela YouTube IFrame Player API (sem iframe criado manualmente)
+  assert.match(nativePy, /new YT\.Player\('player-slot'/);
+  assert.match(nativePy, /videoId: videoId/);
+  assert.match(nativePy, /origin: embedOrigin/);
+  assert.match(nativePy, /widget_referrer: embedReferrer/);
+  assert.doesNotMatch(nativePy, /document\.createElement\('iframe'\)/);
+  // loadDataWithBaseURL oficial sem Referrer-Policy em headers de requisição
+  assert.match(nativePy, /wv\.loadDataWithBaseURL\(referer, htmlContent, "text\/html", "UTF-8", playerPageUrl\)/);
+  assert.doesNotMatch(nativePy, /headers\.put\(REFERRER_POLICY_HEADER/);
+  assert.doesNotMatch(nativePy, /buildYouTubeLoadHeaders/);
+  assert.match(nativePy, /<meta name=\\\\"referrer\\\\" content=\\\\"" \+ REFERRER_POLICY_VALUE/);
+  // Instrumentação completa de diagnóstico
+  assert.match(nativePy, /onConsoleMessage/);
+  assert.match(nativePy, /onReceivedHttpError/);
+  assert.match(nativePy, /recordYouTubeRefererObservation/);
+  assert.match(nativePy, /"<MISSING>"/);
+  assert.match(nativePy, /"<EMPTY>"/);
+  assert.match(nativePy, /lastPlayerUserAgent/);
+  assert.match(nativePy, /lastEmbedReferer/);
+  assert.match(nativePy, /lastPlayerPageDiag/);
   assert.match(nativePy, /setAcceptThirdPartyCookies\(wv, true\)/);
   assert.match(nativePy, /setAcceptThirdPartyCookies\(webView, true\)/);
   assert.match(nativePy, /onCustomViewHidden\(\)/);
@@ -859,6 +883,7 @@ test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he,
   assert.match(nativePy, /lastVerifiedYouTubeReferer/);
   assert.doesNotMatch(nativePy, /allowfullscreen/);
   assert.doesNotMatch(nativePy, /picture-in-picture/);
+  assert.doesNotMatch(nativePy, /setUserAgentString\(/);
   assert.doesNotMatch(nativePy, /https:\/\/br\.familia\.e/);
 
   const bridge = readProjectFile('src/lib/heNativeBridge.ts');
@@ -867,6 +892,7 @@ test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he,
   assert.match(bridge, /sendNativeYouTubePlayerCommand/);
   assert.match(bridge, /destroyNativeYouTubePlayer/);
   assert.match(bridge, /getNativeYouTubeEmbedDebugInfo/);
+  assert.match(bridge, /YouTubeEmbedDebugInfo/);
   assert.match(bridge, /addNativeYouTubePlayerEventListener/);
 
   const player = readProjectFile('src/components/YouTubePlayerView.tsx');
@@ -874,6 +900,9 @@ test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he,
   assert.match(player, /updateNativeYouTubePlayerLayout/);
   assert.match(player, /sendNativeYouTubePlayerCommand/);
   assert.match(player, /destroyNativeYouTubePlayer/);
+  assert.match(player, /getNativeYouTubeEmbedDebugInfo/);
+  assert.match(player, /youtube_diag_toggle/);
+  assert.match(player, /youtube_diag_copy/);
   assert.match(player, /addNativeYouTubePlayerEventListener/);
   assert.match(player, /YOUTUBE_REFERRER_POLICY/);
   assert.match(player, /origin: window\.location\.origin/);

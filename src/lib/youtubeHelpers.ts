@@ -487,12 +487,22 @@ export function mapYouTubeIFrameError(errorCode: number): {
       };
     case 101:
     case 150:
-    case 152:
-    case 153:
       return {
         code: 'embed_restricted',
         message:
           'O proprietário deste vídeo não permite reprodução incorporada pelo player oficial do YouTube.',
+      };
+    case 152:
+      return {
+        code: 'embedder_identity_denied',
+        message:
+          'O YouTube recusou a identidade do player incorporado (código 152 — embedder.identity.denied).',
+      };
+    case 153:
+      return {
+        code: 'embedder_identity_missing_referrer',
+        message:
+          'O YouTube não recebeu o cabeçalho Referer esperado do player (código 153 — embedder.identity.missing.referrer).',
       };
     default:
       return {

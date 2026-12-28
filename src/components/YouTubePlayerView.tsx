@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Loader2,
   Maximize2,
   Minimize2,
@@ -31,11 +35,45 @@ import {
 import {
   addNativeYouTubePlayerEventListener,
   destroyNativeYouTubePlayer,
+  getNativeYouTubeEmbedDebugInfo,
   isNativeAndroid,
   mountNativeYouTubePlayer,
   sendNativeYouTubePlayerCommand,
   updateNativeYouTubePlayerLayout,
+  type YouTubeEmbedDebugInfo,
 } from '../lib/heNativeBridge';
+
+function formatYouTubeEmbedDebugReport(info: YouTubeEmbedDebugInfo): string {
+  const lines: string[] = [
+    `Método: ${info.loadMethod ?? 'desconhecido'}`,
+    `App Host: ${info.appHost}`,
+    `Origin: ${info.origin}`,
+    `Base URL: ${info.baseUrl ?? info.referer}`,
+    `History URL: ${info.historyUrl ?? info.playerPageUrl}`,
+    `Referrer-Policy (HTML): ${info.referrerPolicy}`,
+    `Erro IFrame: ${info.lastIframeErrorCode ?? 'nenhum'}`,
+    `Referer (/embed/): [${info.lastEmbedRefererStatus ?? 'not_observed'}] ${info.lastEmbedReferer ?? 'n/d'}`,
+    `Último Referer YT: [${info.lastVerifiedRefererStatus ?? 'not_observed'}] ${info.lastVerifiedHost ?? ''}${info.lastVerifiedPath ?? ''} -> ${info.lastVerifiedReferer ?? 'n/d'}`,
+    `Cookies: 1P=${String(Boolean(info.cookiesAccepted))} | 3P=${String(Boolean(info.thirdPartyCookiesAccepted))}`,
+    `User-Agent: ${info.userAgent ?? 'n/d'}`,
+  ];
+  if (info.pageDiag) {
+    lines.push(`Página/Iframe: ${info.pageDiag}`);
+  }
+  if (info.refererEvents && info.refererEvents.length > 0) {
+    lines.push('Requisições Referer:', ...info.refererEvents.map((e) => `  - ${e}`));
+  }
+  if (info.httpErrors && info.httpErrors.length > 0) {
+    lines.push('Erros HTTP:', ...info.httpErrors.map((e) => `  - ${e}`));
+  }
+  if (info.webErrors && info.webErrors.length > 0) {
+    lines.push('Erros de rede WebView:', ...info.webErrors.map((e) => `  - ${e}`));
+  }
+  if (info.consoleMessages && info.consoleMessages.length > 0) {
+    lines.push('Console JS:', ...info.consoleMessages.map((e) => `  - ${e}`));
+  }
+  return lines.join('\n');
+}
 
 interface YTPlayerInstance {
   playVideo: () => void;
@@ -258,6 +296,9 @@ export function YouTubePlayerView({
   const nativeMountedRef = useRef<boolean>(false);
   const [durationSec, setDurationSec] = useState(0);
   const [playerReadyLocal, setPlayerReadyLocal] = useState(false);
+  const [debugInfo, setDebugInfo] = useState<YouTubeEmbedDebugInfo | null>(null);
+  const [showDiagPanel, setShowDiagPanel] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
 
   const useNativePlayer = isNativeAndroid();
 
@@ -403,7 +444,13 @@ export function YouTubePlayerView({
             }
             return;
           }
+          if (ev.event === 'diag') {
+            return;
+          }
           if (ev.event === 'error') {
+            void getNativeYouTubeEmbedDebugInfo().then((info) => {
+              if (info) setDebugInfo(info);
+            });
             if (ev.code === -99) {
               onPlayerErrorRef.current(
                 'api_load_failed',
@@ -570,6 +617,31 @@ export function YouTubePlayerView({
       }
     };
   }, [shouldMountPlayer, video?.videoId, useNativePlayer]);
+
+  // Atualiza snapshot de diagnóstico quando a sessão entra em erro no Android
+  useEffect(() => {
+    if (!useNativePlayer) return;
+    if (phase === 'idle' || phase === 'ended') {
+      setDebugInfo(null);
+      setShowDiagPanel(false);
+      setDiagCopied(false);
+      return;
+    }
+    if (phase !== 'error') return;
+    let active = true;
+    void getNativeYouTubeEmbedDebugInfo().then((info) => {
+      if (active && info) {
+        setDebugInfo((prev) => ({
+          ...info,
+          thirdPartyCookiesAccepted:
+            info.thirdPartyCookiesAccepted || prev?.thirdPartyCookiesAccepted,
+        }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [phase, useNativePlayer]);
 
   // Atualiza posicionamento do WebView nativo ao minimizar/expandir/mudar fase
   useEffect(() => {
@@ -799,6 +871,60 @@ export function YouTubePlayerView({
             ) : null}
           </div>
 
+          {phase === 'error' && useNativePlayer && debugInfo ? (
+            <div className="text-left space-y-2 pt-1">
+              <button
+                type="button"
+                data-testid="youtube_diag_toggle"
+                onClick={() => setShowDiagPanel((prev) => !prev)}
+                className="w-full min-h-[48px] px-3.5 rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#C5CDDC] flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span>{showDiagPanel ? 'Ocultar diagnóstico técnico' : 'Ver diagnóstico técnico'}</span>
+                {showDiagPanel ? (
+                  <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+              {showDiagPanel ? (
+                <div className="rounded-xl bg-[#0A0C10] border border-white/[0.1] p-3 space-y-2.5">
+                  <pre
+                    data-testid="youtube_diag_report"
+                    className="max-h-48 overflow-auto text-[10px] leading-relaxed font-mono text-[#C5CDDC] whitespace-pre-wrap break-all select-text"
+                  >
+                    {formatYouTubeEmbedDebugReport(debugInfo)}
+                  </pre>
+                  <button
+                    type="button"
+                    data-testid="youtube_diag_copy"
+                    onClick={() => {
+                      const text = formatYouTubeEmbedDebugReport(debugInfo);
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(text).then(() => {
+                          setDiagCopied(true);
+                          window.setTimeout(() => setDiagCopied(false), 2000);
+                        });
+                      }
+                    }}
+                    className="w-full min-h-[48px] px-3 rounded-lg bg-[#1C2333] hover:bg-[#232C40] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {diagCopied ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                        <span>Diagnóstico copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" aria-hidden="true" />
+                        <span>Copiar diagnóstico</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="flex flex-col gap-2.5 pt-2">
             {phase === 'expired' || phase === 'error' || phase === 'rejected' ? (
               <button
@@ -816,7 +942,7 @@ export function YouTubePlayerView({
               type="button"
               data-testid="youtube_cancel_auth_button"
               onClick={phase === 'waiting_auth' ? onEndSession : onDismissOutcome}
-              className="w-full min-h-[44px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] cursor-pointer"
+              className="w-full min-h-[48px] rounded-xl bg-[#171B24] hover:bg-[#1D222E] border border-white/[0.1] text-xs font-medium text-[#E2E6EF] cursor-pointer"
             >
               {phase === 'waiting_auth' ? 'Cancelar solicitação' : 'Fechar'}
             </button>
