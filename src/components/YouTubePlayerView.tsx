@@ -789,15 +789,18 @@ export function YouTubePlayerView({
   // Atualiza posicionamento do WebView nativo ao minimizar/expandir/mudar fase
   useEffect(() => {
     if (!useNativePlayer || !shouldMountPlayer || !nativeMountedRef.current) return;
-    const raf1 = window.requestAnimationFrame(() => {
+    const pushLayout = () => {
       void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
-    });
-    const t1 = window.setTimeout(() => {
-      void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
-    }, 120);
+    };
+    const raf1 = window.requestAnimationFrame(pushLayout);
+    const t1 = window.setTimeout(pushLayout, 60);
+    const t2 = window.setTimeout(pushLayout, 180);
+    const t3 = window.setTimeout(pushLayout, 360);
     return () => {
       window.cancelAnimationFrame(raf1);
       window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
     };
   }, [useNativePlayer, shouldMountPlayer, isMinimized, isFullscreenLandscape, isInPip, phase, connectionWarning]);
 

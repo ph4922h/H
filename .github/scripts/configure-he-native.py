@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 18
-TARGET_VERSION_NAME = "1.3.5"
+TARGET_VERSION_CODE = 19
+TARGET_VERSION_NAME = "1.3.6"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -369,6 +369,23 @@ public class HeNativeBridgePlugin extends Plugin {
     public static void notifyAppResumed() {
         HeNativeBridgePlugin instance = activeInstance.get();
         if (instance == null) return;
+        Activity activity = instance.getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                WebView ytWv = instance.youtubePlayerWebView;
+                if (ytWv != null) {
+                    try {
+                        ytWv.onResume();
+                        ytWv.invalidate();
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (instance.youtubePlayerContainer != null) {
+                    instance.youtubePlayerContainer.invalidateOutline();
+                    instance.youtubePlayerContainer.invalidate();
+                }
+            });
+        }
         JSObject payload = instance.buildPermissionStatesObject();
         instance.notifyListeners("appResumed", payload, false);
     }
@@ -376,6 +393,31 @@ public class HeNativeBridgePlugin extends Plugin {
     public static void notifyAppPaused(boolean isInPictureInPicture) {
         HeNativeBridgePlugin instance = activeInstance.get();
         if (instance == null) return;
+        Activity activity = instance.getActivity();
+        boolean changingConfig = activity != null && activity.isChangingConfigurations();
+        if (!isInPictureInPicture && !youtubePipActive && !changingConfig && activity != null) {
+            activity.runOnUiThread(() -> {
+                WebView ytWv = instance.youtubePlayerWebView;
+                if (ytWv != null) {
+                    try {
+                        if (instance.youtubePlayerIsPlaying) {
+                            instance.youtubePlayerIsPlaying = false;
+                            ytWv.evaluateJavascript(
+                                "window.__heYtApplyCommand && window.__heYtApplyCommand('pause', 0, 900, 1.5);",
+                                null
+                            );
+                            JSObject pauseEv = new JSObject();
+                            pauseEv.put("event", "pause");
+                            pauseEv.put("positionSec", instance.youtubePlayerPositionSec);
+                            pauseEv.put("durationSec", instance.youtubePlayerDurationSec);
+                            instance.notifyListeners("youtubePlayerEvent", pauseEv, true);
+                        }
+                        ytWv.onPause();
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
         JSObject payload = new JSObject();
         payload.put("isInPictureInPicture", isInPictureInPicture);
         instance.notifyListeners("appPaused", payload, false);
@@ -876,6 +918,27 @@ public class HeNativeBridgePlugin extends Plugin {
         return "/shorts".equals(path) || path.startsWith("/shorts/");
     }
 
+    private static boolean isYouTubeWatchOrPlaylistUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+            if (!host.endsWith("youtube.com") && !host.equals("youtu.be") && !host.equals("www.youtu.be")) {
+                return false;
+            }
+            String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
+            return "/watch".equals(path)
+                || path.startsWith("/watch/")
+                || path.startsWith("/live/")
+                || "/playlist".equals(path)
+                || path.startsWith("/playlist/")
+                || host.equals("youtu.be")
+                || host.equals("www.youtu.be");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private static void injectYouTubeShortsBlocker(WebView wv) {
         if (wv == null) return;
         String js = "(function(){"
@@ -1088,6 +1151,12 @@ public class HeNativeBridgePlugin extends Plugin {
                             } catch (Exception ignored) {
                             }
                             injectYouTubeShortsBlocker(view);
+                            if (isYouTubeWatchOrPlaylistUrl(url)) {
+                                try {
+                                    view.evaluateJavascript("window.__heYtSetOverlayActive && window.__heYtSetOverlayActive(true);", null);
+                                } catch (Exception ignored) {
+                                }
+                            }
                             if (!youtubeAuthOverlayVisible) {
                                 checkYouTubeVideoSelectedUrl(url, view.getTitle(), false);
                             }
@@ -1377,6 +1446,11 @@ public class HeNativeBridgePlugin extends Plugin {
             if (youtubeWebView != null) {
                 try {
                     youtubeWebView.evaluateJavascript("window.__heYtSetOverlayActive && window.__heYtSetOverlayActive(false);", null);
+                    String currentUrl = youtubeWebView.getUrl();
+                    if (isYouTubeWatchOrPlaylistUrl(currentUrl)) {
+                        youtubeWebView.stopLoading();
+                        youtubeWebView.loadUrl("https://www.youtube.com/");
+                    }
                 } catch (Exception ignored) {
                 }
             }
@@ -1445,7 +1519,11 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     private boolean checkYouTubeVideoSelectedUrl(String rawUrl, String pageTitle, boolean fromHistory) {
-        if (rawUrl == null || rawUrl.isEmpty() || youtubeVideoEmitted) return false;
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        if (youtubeVideoEmitted && !youtubeAuthOverlayVisible) {
+            youtubeVideoEmitted = false;
+        }
+        if (youtubeVideoEmitted) return false;
         try {
             Uri uri = Uri.parse(rawUrl);
             String videoId = extractYouTubeVideoIdNative(uri);
@@ -1498,6 +1576,15 @@ public class HeNativeBridgePlugin extends Plugin {
             }
 
             if (checkYouTubeVideoSelectedUrl(rawUrl, pageTitle, false)) {
+                return true;
+            }
+            if (isYouTubeWatchOrPlaylistUrl(rawUrl)) {
+                if (youtubeWebView != null) {
+                    try {
+                        youtubeWebView.evaluateJavascript("window.__heYtSetOverlayActive && window.__heYtSetOverlayActive(true);", null);
+                    } catch (Exception ignored) {
+                    }
+                }
                 return true;
             }
 
@@ -2906,6 +2993,9 @@ public class HeNativeBridgePlugin extends Plugin {
         int pxWidth = Math.max(1, (int) Math.round(width * scaleX));
         int pxHeight = Math.max(1, (int) Math.round(height * scaleY));
 
+        ViewGroup.LayoutParams prevLp = container.getLayoutParams();
+        boolean sizeChanged = (prevLp == null) || prevLp.width != pxWidth || prevLp.height != pxHeight
+            || container.getVisibility() != View.VISIBLE;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pxWidth, pxHeight);
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.leftMargin = pxLeft;
@@ -2914,6 +3004,35 @@ public class HeNativeBridgePlugin extends Plugin {
         container.setVisibility(View.VISIBLE);
         container.bringToFront();
         container.requestLayout();
+        container.invalidateOutline();
+        container.invalidate();
+        if (sizeChanged) {
+            // Garante que a superfície de vídeo da WebView redesenhe imediatamente ao minimizar/expandir sem ficar preta até arrastar
+            final int childCount = container.getChildCount();
+            for (int i = 0; i < childCount; i++) {
+                final View child = container.getChildAt(i);
+                if (child instanceof WebView) {
+                    final WebView yw = (WebView) child;
+                    yw.setVisibility(View.VISIBLE);
+                    yw.onResume();
+                    yw.requestLayout();
+                    yw.invalidate();
+                    yw.post(() -> {
+                        container.invalidateOutline();
+                        yw.requestLayout();
+                        yw.invalidate();
+                        yw.setAlpha(0.999f);
+                        yw.post(() -> yw.setAlpha(1f));
+                    });
+                }
+            }
+            container.postDelayed(() -> {
+                if (container.getVisibility() == View.VISIBLE) {
+                    container.invalidateOutline();
+                    container.invalidate();
+                }
+            }, 120L);
+        }
     }
 
     private void destroyYouTubePlayerInternal() {
@@ -3225,6 +3344,10 @@ public class MainActivity extends BridgeActivity {
         try {
             CookieManager.getInstance().flush();
         } catch (Exception ignored) {
+        }
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
+        if (!inPip && !isChangingConfigurations()) {
+            HeNativeBridgePlugin.notifyAppPaused(false);
         }
         super.onStop();
     }
