@@ -212,6 +212,7 @@ public class HeNativeBridgePlugin extends Plugin {
     )));
 
     private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
+    private static final Pattern YT_LIST_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{10,64}$");
 
     @Override
     public void load() {
@@ -394,6 +395,7 @@ public class HeNativeBridgePlugin extends Plugin {
                 WebView ytWv = instance.youtubePlayerWebView;
                 if (ytWv != null) {
                     try {
+                        ytWv.resumeTimers();
                         ytWv.onResume();
                         ytWv.invalidate();
                     } catch (Exception ignored) {
@@ -419,19 +421,18 @@ public class HeNativeBridgePlugin extends Plugin {
                 WebView ytWv = instance.youtubePlayerWebView;
                 if (ytWv != null) {
                     try {
-                        if (instance.youtubePlayerIsPlaying) {
-                            instance.youtubePlayerIsPlaying = false;
-                            ytWv.evaluateJavascript(
-                                "window.__heYtApplyCommand && window.__heYtApplyCommand('pause', 0, 900, 1.5);",
-                                null
-                            );
-                            JSObject pauseEv = new JSObject();
-                            pauseEv.put("event", "pause");
-                            pauseEv.put("positionSec", instance.youtubePlayerPositionSec);
-                            pauseEv.put("durationSec", instance.youtubePlayerDurationSec);
-                            instance.notifyListeners("youtubePlayerEvent", pauseEv, true);
-                        }
+                        instance.youtubePlayerIsPlaying = false;
+                        ytWv.evaluateJavascript(
+                            "(function(){try{window.__heYtApplyCommand&&window.__heYtApplyCommand('pause',0,900,1.5);if(window.__heYtPlayer&&window.__heYtPlayer.pauseVideo){window.__heYtPlayer.pauseVideo();}var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){m[i].pause();}}catch(e){}})();",
+                            null
+                        );
+                        JSObject pauseEv = new JSObject();
+                        pauseEv.put("event", "pause");
+                        pauseEv.put("positionSec", instance.youtubePlayerPositionSec);
+                        pauseEv.put("durationSec", instance.youtubePlayerDurationSec);
+                        instance.notifyListeners("youtubePlayerEvent", pauseEv, true);
                         ytWv.onPause();
+                        ytWv.pauseTimers();
                     } catch (Exception ignored) {
                     }
                 }
@@ -1000,7 +1001,7 @@ public class HeNativeBridgePlugin extends Plugin {
             + "el.style.pointerEvents='none';el.style.opacity='0.3';el.setAttribute('aria-disabled','true');el.setAttribute('data-he-shorts-disabled','true');"
             + "}}};"
             + "window.__heApplyShortsBlock=disableItems;"
-            + "var extractVideoUrl=function(h){if(!h)return null;try{var u=new URL(h,location.href);var host=(u.hostname||'').toLowerCase();var path=(u.pathname||'').toLowerCase();if(host!=='youtube.com'&&!host.endsWith('.youtube.com')&&host!=='youtu.be'&&host!=='www.youtu.be')return null;if(path==='/shorts'||path.indexOf('/shorts/')===0||path==='/playlist'||path.indexOf('/playlist/')===0)return null;if(host==='youtu.be'||host==='www.youtu.be'){var id=(u.pathname.charAt(0)==='/'?u.pathname.slice(1):u.pathname).split('/')[0];if(id&&id.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(id);}if(path==='/watch'&&u.searchParams.get('v'))return 'https://www.youtube.com/watch?v='+encodeURIComponent(u.searchParams.get('v'));if(path.indexOf('/live/')===0){var lid=path.replace('/live/','').split('/')[0];if(lid&&lid.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(lid);}return null;}catch(e){return null;}};"
+            + "var extractVideoUrl=function(h){if(!h)return null;try{var u=new URL(h,location.href);var host=(u.hostname||'').toLowerCase();var path=(u.pathname||'').toLowerCase();if(host!=='youtube.com'&&!host.endsWith('.youtube.com')&&host!=='youtu.be'&&host!=='www.youtu.be')return null;if(path==='/shorts'||path.indexOf('/shorts/')===0)return null;var listId=u.searchParams.get('list');var listParam=(listId&&listId.length>=6)?'&list='+encodeURIComponent(listId):'';if(host==='youtu.be'||host==='www.youtu.be'){var id=(u.pathname.charAt(0)==='/'?u.pathname.slice(1):u.pathname).split('/')[0];if(id&&id.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(id)+listParam;}if(path==='/watch'&&u.searchParams.get('v'))return 'https://www.youtube.com/watch?v='+encodeURIComponent(u.searchParams.get('v'))+listParam;if(path==='/playlist'&&listId){var vId=u.searchParams.get('v');if(vId)return 'https://www.youtube.com/watch?v='+encodeURIComponent(vId)+listParam;return 'https://www.youtube.com/watch?list='+encodeURIComponent(listId);}if(path.indexOf('/live/')===0){var lid=path.replace('/live/','').split('/')[0];if(lid&&lid.length>=6)return 'https://www.youtube.com/watch?v='+encodeURIComponent(lid);}return null;}catch(e){return null;}};"
             + "var isPlaylistHref=function(h){if(!h)return false;try{var u=new URL(h,location.href);var path=(u.pathname||'').toLowerCase();return (path==='/playlist'||path.indexOf('/playlist/')===0)&&!u.searchParams.get('v');}catch(e){return false;}};"
             + "var pickVideoTitle=function(el){if(!el)return '';var lbl=el.getAttribute&&(el.getAttribute('aria-label')||el.getAttribute('title'));if(lbl&&lbl.trim())return lbl.trim().slice(0,140);var hd=el.querySelector&&el.querySelector('h1,h2,h3,h4,.media-item-headline,.yt-core-attributed-string');if(hd&&hd.textContent&&hd.textContent.trim())return hd.textContent.trim().slice(0,140);var card=el.closest&&el.closest('ytm-video-with-context-renderer,ytm-compact-video-renderer,ytm-media-item,yt-lockup-view-model,ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytd-compact-video-renderer');if(card){var chd=card.querySelector('h1,h2,h3,h4,.media-item-headline');if(chd&&chd.textContent&&chd.textContent.trim())return chd.textContent.trim().slice(0,140);}return '';};"
             + "var notifyVideo=function(vUrl,title){if(!vUrl||isPlaylistHref(vUrl))return false;try{window.__heYtSetOverlayActive(true);}catch(e){}try{if(window.HeYouTubeBrowserBridge&&typeof window.HeYouTubeBrowserBridge.onVideoSelected==='function'){window.HeYouTubeBrowserBridge.onVideoSelected(vUrl,title||'');return true;}}catch(e){}try{window.__heYtSetOverlayActive(false);}catch(e){}return false;};"
@@ -1897,7 +1898,7 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     private void showFullscreenOverlayControls(boolean autoHideAfterIntro) {
-        showPlayerControls(3000L);
+        showPlayerControls(4000L);
     }
 
     private void showPlayerControls(long autoHideMs) {
@@ -1967,7 +1968,7 @@ public class HeNativeBridgePlugin extends Plugin {
         Window window = activity.getWindow();
         if (active) {
             // Ao expandir, mostra imediatamente e some após 1,5s automaticamente sem precisar tocar
-            showPlayerControls(3000L);
+            showPlayerControls(4000L);
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             if (window != null) {
                 WindowInsetsControllerCompat ctrl = new WindowInsetsControllerCompat(window, window.getDecorView());
@@ -2235,9 +2236,22 @@ public class HeNativeBridgePlugin extends Plugin {
             String preferredQuality,
             String packageName,
             String bridgeName) {
+        return buildYouTubeOfficialIframeHtml(videoId, preferredQuality, packageName, bridgeName, "");
+    }
+
+    public static String buildYouTubeOfficialIframeHtml(
+            String videoId,
+            String preferredQuality,
+            String packageName,
+            String bridgeName,
+            String listId) {
         String safeVideoId = videoId != null ? videoId.trim() : "";
         if (!YT_VIDEO_ID_PATTERN.matcher(safeVideoId).matches()) {
             safeVideoId = "";
+        }
+        String safeListId = listId != null ? listId.trim() : "";
+        if (!YT_LIST_ID_PATTERN.matcher(safeListId).matches()) {
+            safeListId = "";
         }
         String safeQuality = preferredQuality != null
             ? SAFE_PARAM_REGEX.matcher(preferredQuality.trim()).replaceAll("")
@@ -2281,6 +2295,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "      var suppressUntilMs = 0;");
         appendHtmlLine(sb, "      var progressTimer = null;");
         appendHtmlLine(sb, "      var videoId = '" + safeVideoId + "';");
+        appendHtmlLine(sb, "      var listId = '" + safeListId + "';");
         appendHtmlLine(sb, "      var preferredQuality = '" + safeQuality + "';");
         appendHtmlLine(sb, "      var embedOrigin = '" + embedOrigin + "';");
         appendHtmlLine(sb, "      var embedReferrer = '" + embedReferrer + "';");
@@ -2363,24 +2378,28 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "          var slot = document.getElementById('player-slot');");
         appendHtmlLine(sb, "          if (!slot) { emit({ event: 'error', code: -99, message: 'Contêiner do player oficial ausente.' }); return; }");
         appendHtmlLine(sb, "          slot.innerHTML = '';");
-        appendHtmlLine(sb, "          player = new YT.Player('player-slot', {");
+        appendHtmlLine(sb, "          var pVars = {");
+        appendHtmlLine(sb, "            enablejsapi: 1,");
+        appendHtmlLine(sb, "            autoplay: 0,");
+        appendHtmlLine(sb, "            controls: 0,");
+        appendHtmlLine(sb, "            playsinline: 1,");
+        appendHtmlLine(sb, "            rel: 0,");
+        appendHtmlLine(sb, "            modestbranding: 1,");
+        appendHtmlLine(sb, "            iv_load_policy: 3,");
+        appendHtmlLine(sb, "            cc_load_policy: 0,");
+        appendHtmlLine(sb, "            disablekb: 1,");
+        appendHtmlLine(sb, "            fs: 0,");
+        appendHtmlLine(sb, "            origin: embedOrigin,");
+        appendHtmlLine(sb, "            widget_referrer: embedReferrer");
+        appendHtmlLine(sb, "          };");
+        appendHtmlLine(sb, "          if (listId) {");
+        appendHtmlLine(sb, "            pVars.listType = 'playlist';");
+        appendHtmlLine(sb, "            pVars.list = listId;");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "          var pConfig = {");
         appendHtmlLine(sb, "            width: '100%',");
         appendHtmlLine(sb, "            height: '100%',");
-        appendHtmlLine(sb, "            videoId: videoId,");
-        appendHtmlLine(sb, "            playerVars: {");
-        appendHtmlLine(sb, "              enablejsapi: 1,");
-        appendHtmlLine(sb, "              autoplay: 0,");
-        appendHtmlLine(sb, "              controls: 0,");
-        appendHtmlLine(sb, "              playsinline: 1,");
-        appendHtmlLine(sb, "              rel: 0,");
-        appendHtmlLine(sb, "              modestbranding: 1,");
-        appendHtmlLine(sb, "              iv_load_policy: 3,");
-        appendHtmlLine(sb, "              cc_load_policy: 0,");
-        appendHtmlLine(sb, "              disablekb: 1,");
-        appendHtmlLine(sb, "              fs: 0,");
-        appendHtmlLine(sb, "              origin: embedOrigin,");
-        appendHtmlLine(sb, "              widget_referrer: embedReferrer");
-        appendHtmlLine(sb, "            },");
+        appendHtmlLine(sb, "            playerVars: pVars,");
         appendHtmlLine(sb, "            events: {");
         appendHtmlLine(sb, "              onReady: function(ev) {");
         appendHtmlLine(sb, "                hardenIframe(ev.target);");
@@ -2408,6 +2427,10 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
         appendHtmlLine(sb, "                if (ev.data === 1) { emit({ event: 'play', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
         appendHtmlLine(sb, "                else if (ev.data === 2) { emit({ event: 'pause', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
+        appendHtmlLine(sb, "                else if (ev.data === 0) {");
+        appendHtmlLine(sb, "                  try { if (player && typeof player.nextVideo === 'function') { player.nextVideo(); } } catch (e) {}");
+        appendHtmlLine(sb, "                  emit({ event: 'ended', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 });");
+        appendHtmlLine(sb, "                }");
         appendHtmlLine(sb, "              },");
         appendHtmlLine(sb, "              onPlaybackQualityChange: function(ev) { if (ev && ev.data) emit({ event: 'quality', quality: ev.data }); },");
         appendHtmlLine(sb, "              onError: function(ev) {");
@@ -2415,7 +2438,9 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                emit({ event: 'error', code: ev && typeof ev.data === 'number' ? ev.data : -1 });");
         appendHtmlLine(sb, "              }");
         appendHtmlLine(sb, "            }");
-        appendHtmlLine(sb, "          });");
+        appendHtmlLine(sb, "          };");
+        appendHtmlLine(sb, "          if (videoId) { pConfig.videoId = videoId; }");
+        appendHtmlLine(sb, "          player = new YT.Player('player-slot', pConfig);");
         appendHtmlLine(sb, "          hardenIframe(player);");
         appendHtmlLine(sb, "          collectDiag('created');");
         appendHtmlLine(sb, "        } catch (err) {");
@@ -2438,9 +2463,13 @@ public class HeNativeBridgePlugin extends Plugin {
     @PluginMethod
     public void mountYouTubePlayer(PluginCall call) {
         String rawVideoId = call.getString("videoId", "");
+        String rawListId = call.getString("listId", "");
         String safeVideoId = rawVideoId != null ? rawVideoId.trim() : "";
-        if (!YT_VIDEO_ID_PATTERN.matcher(safeVideoId).matches()) {
-            call.reject("ID de vídeo do YouTube inválido.");
+        String safeListId = rawListId != null ? rawListId.trim() : "";
+        boolean validVideo = YT_VIDEO_ID_PATTERN.matcher(safeVideoId).matches();
+        boolean validList = YT_LIST_ID_PATTERN.matcher(safeListId).matches();
+        if (!validVideo && !validList) {
+            call.reject("ID de vídeo ou playlist do YouTube inválido.");
             return;
         }
         String preferredQuality = call.getString("preferredQuality", "hd1080");
@@ -2469,7 +2498,8 @@ public class HeNativeBridgePlugin extends Plugin {
             safeVideoId,
             preferredQuality,
             packageName,
-            YOUTUBE_JS_BRIDGE_NAME
+            YOUTUBE_JS_BRIDGE_NAME,
+            safeListId
         );
 
         activity.runOnUiThread(() -> {
@@ -2523,7 +2553,7 @@ public class HeNativeBridgePlugin extends Plugin {
                                         if (youtubeFullscreenControlsVisible) {
                                             hideFullscreenOverlayControls();
                                         } else {
-                                            showPlayerControls(youtubeFullscreenActive ? 3000L : (youtubePlayerIsPlaying ? 3000L : 0L));
+                                            showPlayerControls(youtubeFullscreenActive ? 4000L : (youtubePlayerIsPlaying ? 4000L : 0L));
                                         }
                                     }
                                 }
@@ -2823,7 +2853,7 @@ public class HeNativeBridgePlugin extends Plugin {
                                 notifyListeners("youtubePlayerEvent", payload, true);
                             }
                             if (youtubeFullscreenControlsVisible) {
-                                showPlayerControls(youtubeFullscreenActive ? 3000L : (youtubePlayerIsPlaying ? 3000L : 0L));
+                                showPlayerControls(youtubeFullscreenActive ? 4000L : (youtubePlayerIsPlaying ? 4000L : 0L));
                             }
                             return true;
                         }
@@ -2989,12 +3019,12 @@ public class HeNativeBridgePlugin extends Plugin {
                 youtubePlayerIsPlaying = true;
                 youtubeLastProgressUpdateMs = System.currentTimeMillis();
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
-                    showPlayerControls(3000L);
+                    showPlayerControls(4000L);
                 }
             } else if ("pause".equals(kind) || "stop".equals(kind)) {
                 youtubePlayerIsPlaying = false;
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
-                    showPlayerControls(youtubeFullscreenActive ? 3000L : 0L);
+                    showPlayerControls(youtubeFullscreenActive ? 4000L : 0L);
                 }
             }
             try {
@@ -3358,14 +3388,14 @@ public class HeNativeBridgePlugin extends Plugin {
                         youtubePlayerIsPlaying = true;
                         youtubeLastProgressUpdateMs = System.currentTimeMillis();
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
-                            showPlayerControls(3000L);
+                            showPlayerControls(4000L);
                         }
                     } else if ("pause".equals(event)) {
                         youtubePlayerIsPlaying = false;
                         if (!youtubePlayerMinimized && !youtubePipActive) {
                             if (youtubeFullscreenActive) {
                                 if (youtubeFullscreenControlsVisible) {
-                                    showPlayerControls(3000L);
+                                    showPlayerControls(4000L);
                                 }
                             } else {
                                 showPlayerControls(0L);
@@ -3377,7 +3407,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         youtubePlayerIsPlaying = nowPlaying;
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                             if (startedPlaying || (youtubeFullscreenActive && youtubeHideOverlayRunnable == null && !youtubeSeekDragging)) {
-                                showPlayerControls(3000L);
+                                showPlayerControls(4000L);
                             }
                         }
                     }

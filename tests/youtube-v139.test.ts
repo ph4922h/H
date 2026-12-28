@@ -15,8 +15,21 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(nativePy, /TARGET_VERSION_CODE = 22/);
   assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.9"/);
 
-  // 1. Fullscreen controls auto-hide without needing a tap
-  assert.match(nativePy, /showPlayerControls\(3000L\)/);
+  // 1. Fullscreen controls auto-hide increased to 4 seconds
+  assert.match(nativePy, /showPlayerControls\(4000L\);/);
+  // Playlist autoplay & listId support
+  assert.match(nativePy, /YT_LIST_ID_PATTERN/);
+  assert.match(nativePy, /player\.nextVideo\(\)/);
+  // Thumb leak removed (only visible when minimized, not leaking on transitions/expanded)
+  assert.match(playerView, /isMinimized && video \?/);
+  assert.doesNotMatch(playerView, /!playerReadyLocal && video \? \(\s*<div[^>]*>\s*<img/);
+  // Useless sync failure banner removed
+  assert.doesNotMatch(sessionHook, /'Falha ao sincronizar com o aparelho E\.'/);
+  // Discard audio outside PiP
+  assert.match(playerView, /addNativePauseListener/);
+  assert.match(nativePy, /ytWv\.pauseTimers\(\);/);
+
+  assert.match(nativePy, /showPlayerControls\((?:3000L|4000L)\)/);
   assert.match(nativePy, /btn\.animate\(\)\.cancel\(\);/);
   assert.match(nativePy, /seekBar\.animate\(\)\.cancel\(\);/);
   assert.match(nativePy, /playing: isPl/);

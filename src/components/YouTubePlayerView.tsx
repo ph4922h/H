@@ -32,6 +32,7 @@ import {
   type YouTubeUiPhase,
 } from '../lib/youtubeHelpers';
 import {
+  addNativePauseListener,
   addNativeYouTubePlayerEventListener,
   destroyNativeYouTubePlayer,
   enterNativeYouTubePictureInPicture,
@@ -617,6 +618,7 @@ export function YouTubePlayerView({
         const initialLayout = measureNativeHostLayout();
         const mountRes = await mountNativeYouTubePlayer({
           videoId: video.videoId,
+          listId: video.listId,
           preferredQuality: YOUTUBE_PREFERRED_QUALITY,
           ...initialLayout,
         });
@@ -669,21 +671,26 @@ export function YouTubePlayerView({
     void loadOfficialYouTubeIframeApi()
       .then((YT) => {
         if (cancelled) return;
+        const playerVars: Record<string, string | number> = {
+          autoplay: 0,
+          controls: 0,
+          playsinline: 1,
+          rel: 0,
+          modestbranding: 1,
+          iv_load_policy: 3,
+          disablekb: 1,
+          fs: 0,
+          enablejsapi: 1,
+          origin: window.location.origin,
+          widget_referrer: window.location.href,
+        };
+        if (video.listId) {
+          playerVars.listType = 'playlist';
+          playerVars.list = video.listId;
+        }
         const player = new YT.Player(mountContainer, {
           videoId: video.videoId,
-          playerVars: {
-            autoplay: 0,
-            controls: 0,
-            playsinline: 1,
-            rel: 0,
-            modestbranding: 1,
-            iv_load_policy: 3,
-            disablekb: 1,
-            fs: 0,
-            enablejsapi: 1,
-            origin: window.location.origin,
-            widget_referrer: window.location.href,
-          },
+          playerVars,
           events: {
             onReady: (event) => {
               if (cancelled) return;
@@ -716,11 +723,18 @@ export function YouTubePlayerView({
               const stateCode = event.data;
               const PLAYING = YT.PlayerState?.PLAYING ?? 1;
               const PAUSED = YT.PlayerState?.PAUSED ?? 2;
+              const ENDED = YT.PlayerState?.ENDED ?? 0;
 
               if (stateCode === PLAYING) {
                 onLocalPlayRef.current(pos);
               } else if (stateCode === PAUSED) {
                 onLocalPauseRef.current(pos);
+              } else if (stateCode === ENDED) {
+                try {
+                  (event.target as any)?.nextVideo?.();
+                } catch {
+                  // ignore
+                }
               }
             },
             onPlaybackQualityChange: (event) => {
@@ -761,6 +775,27 @@ export function YouTubePlayerView({
       }
     };
   }, [shouldMountPlayer, video?.videoId, useNativePlayer]);
+
+  // Pausa imediatamente áudio e vídeo ao sair do aplicativo sem PiP
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void addNativePauseListener((inPip) => {
+      if (!inPip && !isInPip) {
+        if (isPlaying) {
+          void handleManualPlayPause();
+        }
+      }
+    }).then((handle) => {
+      if (handle) {
+        unlisten = () => {
+          void handle.remove();
+        };
+      }
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [isInPip, isPlaying, handleManualPlayPause]);
 
   // Atualiza snapshot de diagnóstico quando a sessão entra em erro no Android
   useEffect(() => {
@@ -1241,20 +1276,15 @@ export function YouTubePlayerView({
             }
           >
             <div ref={playerHostRef} className="w-full h-full" />
-            {video ? (
+            {isMinimized && video ? (
               <img
                 src={buildYouTubeThumbnailUrl(video.videoId)}
                 alt=""
                 className="absolute inset-0 w-full h-full object-cover"
               />
             ) : null}
-            {!playerReadyLocal && video ? (
+            {!isMinimized && !playerReadyLocal && video ? (
               <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none">
-                <img
-                  src={buildYouTubeThumbnailUrl(video.videoId)}
-                  alt=""
-                  className="absolute inset-0 w-full h-full object-cover opacity-35"
-                />
                 <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF] relative z-10" />
               </div>
             ) : null}
@@ -1323,10 +1353,17 @@ export function YouTubePlayerView({
             </div>
           ) : (
             <div data-pip-hide="true" className="w-full max-w-3xl mx-auto space-y-3">
-              {connectionWarning ? (
+              {connectionWarning && connectionWarning !== errorMessage && !connectionWarning.toLowerCase().includes("sincronizar") ? (
                 <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-200">
                   <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{connectionWarning}</span>
+                </div>
+              ) : null}
+              {video?.listId ? (
+                <div className="flex items-center justify-center pt-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                    Playlist
+                  </span>
                 </div>
               ) : null}
 

@@ -77,6 +77,7 @@ export interface YouTubeSelectedVideo {
   videoId: string;
   videoUrl: string;
   title: string | null;
+  listId?: string | null;
 }
 
 const VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
@@ -207,17 +208,37 @@ export function buildYouTubeThumbnailUrl(videoId: string): string {
   return `https://i.ytimg.com/vi/${clean}/hqdefault.jpg`;
 }
 
+export function extractYouTubeListId(rawInput: string): string | null {
+  const input = rawInput.trim();
+  if (!input) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    try {
+      parsed = new URL("https://" + input);
+    } catch {
+      return null;
+    }
+  }
+  const listParam = parsed.searchParams.get('list');
+  return listParam && /^[A-Za-z0-9_-]{10,64}$/.test(listParam) ? listParam : null;
+}
+
 export function buildSelectedVideoFromUrlOrId(
   rawInput: string,
   title?: string | null,
 ): YouTubeSelectedVideo | null {
   const videoId = extractYouTubeVideoId(rawInput);
-  if (!videoId) return null;
+  const listId = extractYouTubeListId(rawInput);
+  if (!videoId && !listId) return null;
+  const effectiveVideoId = videoId || '';
   const cleanedTitle = title?.trim() ? title.trim().slice(0, 180) : null;
   return {
-    videoId,
-    videoUrl: buildOfficialYouTubeWatchUrl(videoId),
+    videoId: effectiveVideoId,
+    videoUrl: effectiveVideoId ? buildOfficialYouTubeWatchUrl(effectiveVideoId) : rawInput.trim(),
     title: cleanedTitle,
+    listId: listId || undefined,
   };
 }
 

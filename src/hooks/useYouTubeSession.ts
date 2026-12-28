@@ -282,14 +282,17 @@ export function useYouTubeSession({
           setPhase('error');
           return null;
         }
-        const safeErr = formatSafeFirebaseError(
-          err,
-          status === 'waiting_auth'
-            ? 'Não foi possível enviar a solicitação ao E.'
-            : 'Falha ao sincronizar com o aparelho E.',
-        );
-        lastPushErrorRef.current = safeErr;
-        setConnectionWarning(safeErr);
+        if (status === 'waiting_auth') {
+          const safeErr = formatSafeFirebaseError(
+            err,
+            'Não foi possível enviar a solicitação ao E.',
+          );
+          lastPushErrorRef.current = safeErr;
+          setConnectionWarning(safeErr);
+        } else {
+          lastPushErrorRef.current = null;
+          setConnectionWarning(null);
+        }
         return null;
       }
     },

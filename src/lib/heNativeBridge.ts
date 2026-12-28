@@ -579,6 +579,7 @@ export async function mountNativeYouTubePlayer(
   options: YouTubeNativePlayerLayoutOptions & {
     videoId: string;
     preferredQuality?: string;
+    listId?: string | null;
   },
 ): Promise<{
   mounted: boolean;
