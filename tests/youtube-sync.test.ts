@@ -7,11 +7,18 @@ import {
   YOUTUBE_AUTH_EXPIRED_MESSAGE,
   YOUTUBE_AUTH_PROMPT_TEXT,
   YOUTUBE_AUTH_TIMEOUT_MS,
+  YOUTUBE_H_APP_HOST,
   YOUTUBE_OFFICIAL_HOME_URL,
+  YOUTUBE_PLAYER_PAGE_PATH,
   YOUTUBE_PREFERRED_QUALITY,
   YOUTUBE_READY_TIMEOUT_MS,
+  YOUTUBE_REFERRER_POLICY,
   buildOfficialYouTubeWatchUrl,
   buildSelectedVideoFromUrlOrId,
+  buildYouTubeEmbedOrigin,
+  buildYouTubeEmbedReferer,
+  buildYouTubeOfficialEmbedUrl,
+  buildYouTubePlayerPageUrl,
   buildYouTubeThumbnailUrl,
   computeExpectedPositionSec,
   decideRemotePlaybackCommand,
@@ -21,11 +28,13 @@ import {
   formatYouTubeQualityLabel,
   generateUniqueYouTubeId,
   getYouTubePhaseLabel,
+  isAllowedYouTubePlayerNavigation,
   isGoogleAuthUrl,
   isOfficialYouTubeHost,
   mapYouTubeIFrameError,
   mergeYouTubeSignalTransaction,
   resolveHandshakeStartPositionSec,
+  resolveYouTubeEmbedAppHost,
   shouldExpireYouTubeAuth,
   shouldSeekForDrift,
   shouldTimeoutPreparing,
@@ -699,8 +708,8 @@ test('auditoria 11: diagnóstico real de erros Firestore, Custom Tabs e receptor
   assert.match(manifestPy, /CustomTabsService/);
 
   const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
-  assert.match(nativePy, /TARGET_VERSION_CODE = 14/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.1"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 15/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.3\.2"/);
   assert.match(nativePy, /androidx\.browser:browser:1\.8\.0/);
   assert.match(nativePy, /CustomTabsIntent/);
   assert.match(nativePy, /request\.isForMainFrame\(\)/);
@@ -727,4 +736,148 @@ test('auditoria 11: diagnóstico real de erros Firestore, Custom Tabs e receptor
   assert.match(app, /addNativeSharedYouTubeVideoListener/);
   assert.match(app, /queuedSharedVideo/);
 });
+
+test('auditoria 12: correção erro 152-4 YouTube WebView (origem br.familia.he, Referer, Referrer-Policy, cookies 3P e allowlist)', () => {
+  assert.equal(YOUTUBE_H_APP_HOST, 'br.familia.he');
+  assert.equal(YOUTUBE_PLAYER_PAGE_PATH, '/youtube-player.html');
+  assert.equal(YOUTUBE_REFERRER_POLICY, 'strict-origin-when-cross-origin');
+
+  // Rejeita origens proibidas, localhost e pacote do E; mantém br.familia.he
+  assert.equal(resolveYouTubeEmbedAppHost('br.familia.he'), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost('br.familia.e'), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost('www.youtube.com'), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost('youtu.be'), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost('localhost'), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost('app.localhost'), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost(''), 'br.familia.he');
+  assert.equal(resolveYouTubeEmbedAppHost(null), 'br.familia.he');
+
+  assert.equal(buildYouTubeEmbedOrigin('br.familia.he'), 'https://br.familia.he');
+  assert.equal(buildYouTubeEmbedReferer('br.familia.he'), 'https://br.familia.he/');
+  assert.equal(
+    buildYouTubePlayerPageUrl('br.familia.he'),
+    'https://br.familia.he/youtube-player.html',
+  );
+
+  const embedUrl = buildYouTubeOfficialEmbedUrl('dQw4w9WgXcQ', 'br.familia.he');
+  assert.ok(embedUrl.startsWith('https://www.youtube.com/embed/dQw4w9WgXcQ?'));
+  assert.ok(embedUrl.includes('enablejsapi=1'));
+  assert.ok(embedUrl.includes('playsinline=1'));
+  assert.ok(embedUrl.includes('fs=0'));
+  assert.ok(embedUrl.includes('origin=https%3A%2F%2Fbr.familia.he'));
+  assert.ok(embedUrl.includes('widget_referrer=https%3A%2F%2Fbr.familia.he%2F'));
+  assert.ok(!embedUrl.includes('origin=https%3A%2F%2Fwww.youtube.com'));
+  assert.ok(!embedUrl.includes('br.familia.e'));
+
+  // Allowlist de navegação no WebView dedicado do player
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'https',
+      host: 'br.familia.he',
+      path: '/youtube-player.html',
+      isForMainFrame: true,
+      packageName: 'br.familia.he',
+    }),
+    true,
+  );
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'https',
+      host: 'br.familia.e',
+      path: '/youtube-player.html',
+      isForMainFrame: true,
+      packageName: 'br.familia.he',
+    }),
+    false,
+  );
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'https',
+      host: 'www.youtube.com',
+      path: '/watch',
+      isForMainFrame: true,
+      packageName: 'br.familia.he',
+    }),
+    false,
+  );
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'file',
+      host: '',
+      path: '/data/local/tmp/x.html',
+      isForMainFrame: true,
+      packageName: 'br.familia.he',
+    }),
+    false,
+  );
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'https',
+      host: 'www.youtube.com',
+      path: '/embed/dQw4w9WgXcQ',
+      isForMainFrame: false,
+      packageName: 'br.familia.he',
+    }),
+    true,
+  );
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'https',
+      host: 'consent.youtube.com',
+      path: '/m',
+      isForMainFrame: false,
+      packageName: 'br.familia.he',
+    }),
+    true,
+  );
+  assert.equal(
+    isAllowedYouTubePlayerNavigation({
+      scheme: 'https',
+      host: 'evil.example.com',
+      path: '/',
+      isForMainFrame: false,
+      packageName: 'br.familia.he',
+    }),
+    false,
+  );
+
+  // Contratos nativos em configure-he-native.py, heNativeBridge.ts e YouTubePlayerView.tsx
+  const nativePy = readProjectFile('.github/scripts/configure-he-native.py');
+  assert.match(nativePy, /DEFAULT_YOUTUBE_APP_HOST = "br\.familia\.he"/);
+  assert.match(nativePy, /YOUTUBE_PLAYER_PAGE_PATH = "\/youtube-player\.html"/);
+  assert.match(nativePy, /REFERRER_POLICY_VALUE = "strict-origin-when-cross-origin"/);
+  assert.match(nativePy, /headers\.put\("Referer", buildYouTubePlayerReferer\(packageName\)\)/);
+  assert.match(nativePy, /headers\.put\(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE\)/);
+  assert.match(nativePy, /setAcceptThirdPartyCookies\(wv, true\)/);
+  assert.match(nativePy, /setAcceptThirdPartyCookies\(webView, true\)/);
+  assert.match(nativePy, /onCustomViewHidden\(\)/);
+  assert.match(nativePy, /mountYouTubePlayer/);
+  assert.match(nativePy, /updateYouTubePlayerLayout/);
+  assert.match(nativePy, /sendYouTubePlayerCommand/);
+  assert.match(nativePy, /destroyYouTubePlayer/);
+  assert.match(nativePy, /getYouTubeEmbedDebugInfo/);
+  assert.match(nativePy, /lastVerifiedYouTubeReferer/);
+  assert.doesNotMatch(nativePy, /allowfullscreen/);
+  assert.doesNotMatch(nativePy, /picture-in-picture/);
+  assert.doesNotMatch(nativePy, /https:\/\/br\.familia\.e/);
+
+  const bridge = readProjectFile('src/lib/heNativeBridge.ts');
+  assert.match(bridge, /mountNativeYouTubePlayer/);
+  assert.match(bridge, /updateNativeYouTubePlayerLayout/);
+  assert.match(bridge, /sendNativeYouTubePlayerCommand/);
+  assert.match(bridge, /destroyNativeYouTubePlayer/);
+  assert.match(bridge, /getNativeYouTubeEmbedDebugInfo/);
+  assert.match(bridge, /addNativeYouTubePlayerEventListener/);
+
+  const player = readProjectFile('src/components/YouTubePlayerView.tsx');
+  assert.match(player, /mountNativeYouTubePlayer/);
+  assert.match(player, /updateNativeYouTubePlayerLayout/);
+  assert.match(player, /sendNativeYouTubePlayerCommand/);
+  assert.match(player, /destroyNativeYouTubePlayer/);
+  assert.match(player, /addNativeYouTubePlayerEventListener/);
+  assert.match(player, /YOUTUBE_REFERRER_POLICY/);
+  assert.match(player, /origin: window\.location\.origin/);
+  assert.match(player, /widget_referrer: window\.location\.href/);
+});
+
 

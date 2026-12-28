@@ -17,6 +17,7 @@ import {
   YOUTUBE_AUTH_PROMPT_TEXT,
   YOUTUBE_DRIFT_THRESHOLD_SEC,
   YOUTUBE_PREFERRED_QUALITY,
+  YOUTUBE_REFERRER_POLICY,
   buildYouTubeThumbnailUrl,
   formatPlaybackTime,
   formatYouTubeQualityLabel,
@@ -27,6 +28,14 @@ import {
   type YouTubeSignalDoc,
   type YouTubeUiPhase,
 } from '../lib/youtubeHelpers';
+import {
+  addNativeYouTubePlayerEventListener,
+  destroyNativeYouTubePlayer,
+  isNativeAndroid,
+  mountNativeYouTubePlayer,
+  sendNativeYouTubePlayerCommand,
+  updateNativeYouTubePlayerLayout,
+} from '../lib/heNativeBridge';
 
 interface YTPlayerInstance {
   playVideo: () => void;
@@ -36,6 +45,7 @@ interface YTPlayerInstance {
   getDuration: () => number;
   getPlaybackQuality: () => string;
   getPlayerState?: () => number;
+  getIframe?: () => HTMLIFrameElement | null;
   setPlaybackQuality: (suggestedQuality: string) => void;
   destroy: () => void;
 }
@@ -239,12 +249,17 @@ export function YouTubePlayerView({
   onLocalQuality,
   onPlayerError,
 }: YouTubePlayerViewProps) {
+  const playerSlotWrapperRef = useRef<HTMLDivElement | null>(null);
   const playerHostRef = useRef<HTMLDivElement | null>(null);
   const playerInstanceRef = useRef<YTPlayerInstance | null>(null);
   const suppressLocalUntilRef = useRef<number>(0);
   const lastAppliedCmdIdRef = useRef<number>(0);
+  const nativePosRef = useRef<number>(0);
+  const nativeMountedRef = useRef<boolean>(false);
   const [durationSec, setDurationSec] = useState(0);
   const [playerReadyLocal, setPlayerReadyLocal] = useState(false);
+
+  const useNativePlayer = isNativeAndroid();
 
   const onPlayerReadyRef = useRef(onPlayerReady);
   const onLocalPlayRef = useRef(onLocalPlay);
@@ -268,6 +283,64 @@ export function YouTubePlayerView({
       phase === 'syncing' ||
       phase === 'minimized');
 
+  const measureNativeHostLayout = () => {
+    const hostEl = playerHostRef.current;
+    const wrapperEl = playerSlotWrapperRef.current;
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!hostEl) {
+      return {
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        viewportWidth,
+        viewportHeight,
+        visible: false,
+        cornerRadiusDp: isMinimized ? 8 : 16,
+      };
+    }
+    const rect = hostEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let occluded = false;
+    if (
+      rect.width > 4 &&
+      rect.height > 4 &&
+      cx >= 0 &&
+      cy >= 0 &&
+      cx <= viewportWidth &&
+      cy <= viewportHeight
+    ) {
+      const topEl = document.elementFromPoint(cx, cy);
+      if (topEl) {
+        const insideSlot =
+          hostEl.contains(topEl) || Boolean(wrapperEl && wrapperEl.contains(topEl));
+        if (!insideSlot) {
+          occluded = true;
+        }
+      }
+    }
+    const visible =
+      shouldMountPlayer &&
+      rect.width > 4 &&
+      rect.height > 4 &&
+      viewportWidth > 0 &&
+      viewportHeight > 0 &&
+      !occluded;
+
+    return {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      viewportWidth,
+      viewportHeight,
+      visible,
+      cornerRadiusDp: isMinimized ? 8 : 16,
+    };
+  };
+
   // Inicializa o player oficial do YouTube SOMENTE após autorização de E
   useEffect(() => {
     if (!shouldMountPlayer || !video?.videoId || !playerHostRef.current) {
@@ -277,6 +350,122 @@ export function YouTubePlayerView({
     let cancelled = false;
     setPlayerReadyLocal(false);
     setDurationSec(0);
+    nativePosRef.current = 0;
+
+    if (useNativePlayer) {
+      nativeMountedRef.current = false;
+      let listenerHandle: { remove: () => Promise<void> } | null = null;
+      let resizeObserver: ResizeObserver | null = null;
+      let syncIntervalId: number | null = null;
+
+      const syncLayout = () => {
+        if (cancelled || !nativeMountedRef.current) return;
+        void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
+      };
+
+      const startNativePlayer = async () => {
+        listenerHandle = await addNativeYouTubePlayerEventListener((ev) => {
+          if (cancelled) return;
+          if (typeof ev.durationSec === 'number' && Number.isFinite(ev.durationSec) && ev.durationSec > 0) {
+            setDurationSec(ev.durationSec);
+          }
+          if (ev.event === 'ready') {
+            onLocalQualityRef.current(ev.quality || YOUTUBE_PREFERRED_QUALITY);
+            setPlayerReadyLocal(true);
+            onPlayerReadyRef.current();
+            syncLayout();
+            return;
+          }
+          if (ev.event === 'quality') {
+            if (ev.quality) onLocalQualityRef.current(ev.quality);
+            return;
+          }
+          if (ev.event === 'progress') {
+            const pos = Number(ev.positionSec ?? 0);
+            if (Number.isFinite(pos)) {
+              nativePosRef.current = pos;
+              onLocalProgressRef.current(pos);
+            }
+            return;
+          }
+          if (ev.event === 'play' || ev.event === 'pause') {
+            const pos = Number(ev.positionSec ?? nativePosRef.current);
+            if (Number.isFinite(pos)) {
+              nativePosRef.current = pos;
+            }
+            if (Date.now() < suppressLocalUntilRef.current) {
+              return;
+            }
+            if (ev.event === 'play') {
+              onLocalPlayRef.current(Number.isFinite(pos) ? pos : 0);
+            } else {
+              onLocalPauseRef.current(Number.isFinite(pos) ? pos : 0);
+            }
+            return;
+          }
+          if (ev.event === 'error') {
+            if (ev.code === -99) {
+              onPlayerErrorRef.current(
+                'api_load_failed',
+                ev.message || 'Não foi possível carregar o player oficial do YouTube.',
+              );
+            } else {
+              const info = mapYouTubeIFrameError(typeof ev.code === 'number' ? ev.code : -1);
+              onPlayerErrorRef.current(info.code, info.message);
+            }
+          }
+        });
+
+        if (cancelled) {
+          void listenerHandle?.remove();
+          return;
+        }
+
+        const initialLayout = measureNativeHostLayout();
+        const mountRes = await mountNativeYouTubePlayer({
+          videoId: video.videoId,
+          preferredQuality: YOUTUBE_PREFERRED_QUALITY,
+          ...initialLayout,
+        });
+
+        if (cancelled) {
+          void listenerHandle?.remove();
+          void destroyNativeYouTubePlayer();
+          return;
+        }
+
+        if (!mountRes.mounted) {
+          onPlayerErrorRef.current(
+            'api_load_failed',
+            'Não foi possível iniciar o player oficial do YouTube no Android.',
+          );
+          return;
+        }
+
+        nativeMountedRef.current = true;
+        syncLayout();
+        if (typeof ResizeObserver !== 'undefined' && playerHostRef.current) {
+          resizeObserver = new ResizeObserver(syncLayout);
+          resizeObserver.observe(playerHostRef.current);
+        }
+        window.addEventListener('resize', syncLayout);
+        window.addEventListener('scroll', syncLayout, true);
+        syncIntervalId = window.setInterval(syncLayout, 350);
+      };
+
+      void startNativePlayer();
+
+      return () => {
+        cancelled = true;
+        nativeMountedRef.current = false;
+        if (syncIntervalId !== null) window.clearInterval(syncIntervalId);
+        resizeObserver?.disconnect();
+        window.removeEventListener('resize', syncLayout);
+        window.removeEventListener('scroll', syncLayout, true);
+        void listenerHandle?.remove();
+        void destroyNativeYouTubePlayer();
+      };
+    }
 
     const mountContainer = document.createElement('div');
     mountContainer.style.width = '100%';
@@ -297,11 +486,19 @@ export function YouTubePlayerView({
             modestbranding: 1,
             fs: 0,
             enablejsapi: 1,
+            origin: window.location.origin,
+            widget_referrer: window.location.href,
           },
           events: {
             onReady: (event) => {
               if (cancelled) return;
               try {
+                const iframeEl = event.target.getIframe?.();
+                if (iframeEl) {
+                  iframeEl.setAttribute('referrerpolicy', YOUTUBE_REFERRER_POLICY);
+                  iframeEl.referrerPolicy = YOUTUBE_REFERRER_POLICY;
+                  iframeEl.setAttribute('data-youtube-pip-disabled', 'true');
+                }
                 event.target.setPlaybackQuality(YOUTUBE_PREFERRED_QUALITY);
               } catch {
                 // O player oficial decide a qualidade final disponível
@@ -372,11 +569,26 @@ export function YouTubePlayerView({
         playerHostRef.current.innerHTML = '';
       }
     };
-  }, [shouldMountPlayer, video?.videoId]);
+  }, [shouldMountPlayer, video?.videoId, useNativePlayer]);
 
-  // Atualiza tempo local continuamente sem disparar comandos de rede
+  // Atualiza posicionamento do WebView nativo ao minimizar/expandir/mudar fase
   useEffect(() => {
-    if (!playerReadyLocal || !shouldMountPlayer) return;
+    if (!useNativePlayer || !shouldMountPlayer || !nativeMountedRef.current) return;
+    const raf1 = window.requestAnimationFrame(() => {
+      void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
+    });
+    const t1 = window.setTimeout(() => {
+      void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
+    }, 120);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.clearTimeout(t1);
+    };
+  }, [useNativePlayer, shouldMountPlayer, isMinimized, phase, connectionWarning]);
+
+  // Atualiza tempo local continuamente sem disparar comandos de rede (fallback web)
+  useEffect(() => {
+    if (useNativePlayer || !playerReadyLocal || !shouldMountPlayer) return;
     const timer = window.setInterval(() => {
       const p = playerInstanceRef.current;
       if (!p) return;
@@ -390,13 +602,25 @@ export function YouTubePlayerView({
       }
     }, 500);
     return () => window.clearInterval(timer);
-  }, [playerReadyLocal, shouldMountPlayer]);
+  }, [useNativePlayer, playerReadyLocal, shouldMountPlayer]);
 
   // Executa comandos recebidos do E com supressão de eco (sem loop nem PLAY em heartbeat)
   useEffect(() => {
     if (!remoteCommand || remoteCommand.id === lastAppliedCmdIdRef.current) return;
     lastAppliedCmdIdRef.current = remoteCommand.id;
     if (remoteCommand.kind === 'none') return;
+
+    if (useNativePlayer) {
+      const suppressMs = remoteCommand.kind === 'seek' ? 1200 : 900;
+      suppressLocalUntilRef.current = Date.now() + suppressMs;
+      void sendNativeYouTubePlayerCommand({
+        kind: remoteCommand.kind,
+        positionSec: remoteCommand.positionSec,
+        suppressMs,
+        driftThresholdSec: YOUTUBE_DRIFT_THRESHOLD_SEC,
+      });
+      return;
+    }
 
     const p = playerInstanceRef.current;
     if (!p) return;
@@ -444,9 +668,22 @@ export function YouTubePlayerView({
     } catch {
       // ignore player command error if destroyed
     }
-  }, [remoteCommand]);
+  }, [remoteCommand, useNativePlayer]);
 
   const handleManualPlayPause = () => {
+    if (useNativePlayer) {
+      const pos = Number.isFinite(nativePosRef.current) ? nativePosRef.current : currentPositionSec;
+      suppressLocalUntilRef.current = Date.now() + 600;
+      if (isPlaying) {
+        void sendNativeYouTubePlayerCommand({ kind: 'pause', positionSec: pos, suppressMs: 600 });
+        onLocalPause(pos);
+      } else {
+        void sendNativeYouTubePlayerCommand({ kind: 'play', positionSec: pos, suppressMs: 600 });
+        onLocalPlay(pos);
+      }
+      return;
+    }
+
     const p = playerInstanceRef.current;
     if (!p) return;
     try {
@@ -465,6 +702,19 @@ export function YouTubePlayerView({
   };
 
   const handleSeekInput = (value: number) => {
+    if (useNativePlayer) {
+      suppressLocalUntilRef.current = Date.now() + 600;
+      nativePosRef.current = value;
+      void sendNativeYouTubePlayerCommand({
+        kind: 'seek',
+        positionSec: value,
+        suppressMs: 600,
+        driftThresholdSec: 0.1,
+      });
+      onLocalSeek(value);
+      return;
+    }
+
     const p = playerInstanceRef.current;
     if (!p) return;
     suppressLocalUntilRef.current = Date.now() + 600;
@@ -640,6 +890,7 @@ export function YouTubePlayerView({
         }
       >
         <div
+          ref={playerSlotWrapperRef}
           className={
             isMinimized
               ? 'w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0 relative'

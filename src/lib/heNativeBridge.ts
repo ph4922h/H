@@ -73,6 +73,50 @@ export interface HeNativeBridgePlugin {
   closeYouTubeBrowser(): Promise<{ closed: boolean }>;
   openYouTubeCustomTab(options?: { url?: string }): Promise<{ opened: boolean }>;
   openOfficialYouTubeApp(): Promise<{ opened: boolean }>;
+  mountYouTubePlayer(options: {
+    videoId: string;
+    preferredQuality?: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    visible: boolean;
+    cornerRadiusDp?: number;
+  }): Promise<{
+    mounted: boolean;
+    origin?: string;
+    referer?: string;
+    playerPageUrl?: string;
+  }>;
+  updateYouTubePlayerLayout(options: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    visible: boolean;
+    cornerRadiusDp?: number;
+  }): Promise<{ updated: boolean }>;
+  sendYouTubePlayerCommand(options: {
+    kind: 'play' | 'pause' | 'seek' | 'stop';
+    positionSec?: number;
+    suppressMs?: number;
+    driftThresholdSec?: number;
+  }): Promise<{ sent: boolean }>;
+  destroyYouTubePlayer(): Promise<{ destroyed: boolean }>;
+  getYouTubeEmbedDebugInfo(): Promise<{
+    appHost: string;
+    origin: string;
+    referer: string;
+    playerPageUrl: string;
+    referrerPolicy: string;
+    lastVerifiedReferer?: string | null;
+    cookiesAccepted?: boolean;
+    thirdPartyCookiesAccepted?: boolean;
+  }>;
   consumePendingSharedYouTubeVideo(): Promise<{
     hasVideo: boolean;
     videoId?: string;
@@ -113,6 +157,17 @@ export interface HeNativeBridgePlugin {
   addListener(
     eventName: 'youtubeAuthExternal',
     listenerFunc: (event: { url: string; mode?: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'youtubePlayerEvent',
+    listenerFunc: (event: {
+      event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error';
+      positionSec?: number;
+      durationSec?: number;
+      quality?: string;
+      code?: number;
+      message?: string;
+    }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -394,6 +449,114 @@ export async function addNativeSharedYouTubeVideoListener(
           title: event.title,
           shareSeq: typeof event.shareSeq === 'number' ? event.shareSeq : 0,
         });
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export interface YouTubeNativePlayerLayoutOptions {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  visible: boolean;
+  cornerRadiusDp?: number;
+}
+
+export interface YouTubeNativePlayerEventPayload {
+  event: 'ready' | 'play' | 'pause' | 'progress' | 'quality' | 'error';
+  positionSec?: number;
+  durationSec?: number;
+  quality?: string;
+  code?: number;
+  message?: string;
+}
+
+export async function mountNativeYouTubePlayer(
+  options: YouTubeNativePlayerLayoutOptions & {
+    videoId: string;
+    preferredQuality?: string;
+  },
+): Promise<{
+  mounted: boolean;
+  origin?: string;
+  referer?: string;
+  playerPageUrl?: string;
+}> {
+  if (!isNativeAndroid()) return { mounted: false };
+  try {
+    return await NativePlugin.mountYouTubePlayer(options);
+  } catch {
+    return { mounted: false };
+  }
+}
+
+export async function updateNativeYouTubePlayerLayout(
+  options: YouTubeNativePlayerLayoutOptions,
+): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.updateYouTubePlayerLayout(options);
+    return Boolean(res?.updated);
+  } catch {
+    return false;
+  }
+}
+
+export async function sendNativeYouTubePlayerCommand(options: {
+  kind: 'play' | 'pause' | 'seek' | 'stop';
+  positionSec?: number;
+  suppressMs?: number;
+  driftThresholdSec?: number;
+}): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.sendYouTubePlayerCommand(options);
+    return Boolean(res?.sent);
+  } catch {
+    return false;
+  }
+}
+
+export async function destroyNativeYouTubePlayer(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await NativePlugin.destroyYouTubePlayer();
+  } catch {
+    // ignore
+  }
+}
+
+export async function getNativeYouTubeEmbedDebugInfo(): Promise<{
+  appHost: string;
+  origin: string;
+  referer: string;
+  playerPageUrl: string;
+  referrerPolicy: string;
+  lastVerifiedReferer?: string | null;
+  cookiesAccepted?: boolean;
+  thirdPartyCookiesAccepted?: boolean;
+} | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.getYouTubeEmbedDebugInfo();
+  } catch {
+    return null;
+  }
+}
+
+export async function addNativeYouTubePlayerEventListener(
+  listener: (payload: YouTubeNativePlayerEventPayload) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await NativePlugin.addListener('youtubePlayerEvent', (event) => {
+      if (event?.event) {
+        listener(event);
       }
     });
   } catch {

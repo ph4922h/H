@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 14
-TARGET_VERSION_NAME = "1.3.1"
+TARGET_VERSION_CODE = 15
+TARGET_VERSION_NAME = "1.3.2"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -31,18 +31,24 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.util.Rational;
 import android.app.Dialog;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
@@ -61,8 +67,20 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayInputStream;
+import java.io.UnsupportedEncodingException;
 import java.lang.ref.WeakReference;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
+import org.json.JSONObject;
 
 @CapacitorPlugin(
     name = "HeNativeBridge",
@@ -87,6 +105,30 @@ public class HeNativeBridgePlugin extends Plugin {
     private Dialog youtubeDialog = null;
     private WebView youtubeWebView = null;
     private boolean youtubeVideoEmitted = false;
+    private FrameLayout youtubePlayerContainer = null;
+    private WebView youtubePlayerWebView = null;
+    private long activePlayerInstanceSeq = 0L;
+    private volatile String lastVerifiedYouTubeReferer = null;
+    private volatile String lastVerifiedYouTubeHost = null;
+
+    private static final String DEFAULT_YOUTUBE_APP_HOST = "br.familia.he";
+    private static final String YOUTUBE_PLAYER_PAGE_PATH = "/youtube-player.html";
+    private static final String REFERRER_POLICY_HEADER = "Referrer-Policy";
+    private static final String REFERRER_POLICY_VALUE = "strict-origin-when-cross-origin";
+    private static final String YOUTUBE_JS_BRIDGE_NAME = "HeYouTubeBridge";
+    private static final Pattern SAFE_PARAM_REGEX = Pattern.compile("[^a-zA-Z0-9_]");
+    private static final Pattern VALID_APP_HOST_REGEX = Pattern.compile("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$");
+    private static final Set<String> ALLOWED_EMBED_SUBFRAME_HOSTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+        "www.youtube.com",
+        "youtube.com",
+        "m.youtube.com",
+        "www.youtube-nocookie.com",
+        "youtube-nocookie.com",
+        "consent.youtube.com",
+        "consent.google.com",
+        "accounts.youtube.com",
+        "accounts.google.com"
+    )));
 
     private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 
@@ -956,8 +998,721 @@ public class HeNativeBridgePlugin extends Plugin {
         }
     }
 
+    public static String resolveYouTubeEmbedAppHost(String packageName) {
+        String candidate = packageName != null ? packageName.trim().toLowerCase(Locale.ROOT) : "";
+        if (candidate.isEmpty()
+                || !candidate.contains(".")
+                || !VALID_APP_HOST_REGEX.matcher(candidate).matches()
+                || candidate.contains("youtube")
+                || candidate.contains("youtu.be")
+                || "localhost".equals(candidate)
+                || candidate.endsWith(".localhost")
+                || "br.familia.e".equals(candidate)) {
+            return DEFAULT_YOUTUBE_APP_HOST;
+        }
+        return candidate;
+    }
+
+    public static String buildYouTubePlayerOrigin(String packageName) {
+        return "https://" + resolveYouTubeEmbedAppHost(packageName);
+    }
+
+    public static String buildYouTubePlayerReferer(String packageName) {
+        return buildYouTubePlayerOrigin(packageName) + "/";
+    }
+
+    public static String buildYouTubePlayerPageUrl(String packageName) {
+        return buildYouTubePlayerOrigin(packageName) + YOUTUBE_PLAYER_PAGE_PATH;
+    }
+
+    public static Map<String, String> buildYouTubeLoadHeaders(String packageName) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Referer", buildYouTubePlayerReferer(packageName));
+        headers.put(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE);
+        return Collections.unmodifiableMap(headers);
+    }
+
+    public static Map<String, String> buildYouTubeInterceptResponseHeaders() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE);
+        headers.put("Cache-Control", "no-store");
+        return Collections.unmodifiableMap(headers);
+    }
+
+    private static String urlEncodeUtf8(String value) {
+        try {
+            return URLEncoder.encode(value, "UTF-8");
+        } catch (UnsupportedEncodingException ignored) {
+            return value;
+        }
+    }
+
+    public static String buildYouTubeOfficialEmbedUrl(String videoId, String packageName) {
+        String safeId = videoId != null ? videoId.trim() : "";
+        if (!YT_VIDEO_ID_PATTERN.matcher(safeId).matches()) {
+            safeId = "";
+        }
+        String encodedOrigin = urlEncodeUtf8(buildYouTubePlayerOrigin(packageName));
+        String encodedReferrer = urlEncodeUtf8(buildYouTubePlayerReferer(packageName));
+        return "https://www.youtube.com/embed/" + safeId
+            + "?enablejsapi=1&autoplay=0&controls=1&playsinline=1&rel=0&modestbranding=1&fs=0"
+            + "&origin=" + encodedOrigin
+            + "&widget_referrer=" + encodedReferrer;
+    }
+
+    public static boolean isAllowedYouTubePlayerNavigation(
+            String scheme,
+            String host,
+            String path,
+            boolean isForMainFrame,
+            String packageName) {
+        String normalizedScheme = scheme != null ? scheme.trim().toLowerCase(Locale.ROOT) : "";
+        String normalizedHost = host != null ? host.trim().toLowerCase(Locale.ROOT) : "";
+        String normalizedPath = path != null ? path : "";
+        if (!"https".equals(normalizedScheme)) {
+            return false;
+        }
+        if (isForMainFrame) {
+            return normalizedHost.equals(resolveYouTubeEmbedAppHost(packageName))
+                && YOUTUBE_PLAYER_PAGE_PATH.equals(normalizedPath);
+        }
+        return ALLOWED_EMBED_SUBFRAME_HOSTS.contains(normalizedHost);
+    }
+
+    private static void appendHtmlLine(StringBuilder sb, String line) {
+        sb.append(line).append((char) 10);
+    }
+
+    public static String buildYouTubeOfficialIframeHtml(
+            String videoId,
+            String preferredQuality,
+            String packageName,
+            String bridgeName) {
+        String safeQuality = preferredQuality != null
+            ? SAFE_PARAM_REGEX.matcher(preferredQuality.trim()).replaceAll("")
+            : "";
+        if (safeQuality.isEmpty()) {
+            safeQuality = "hd1080";
+        }
+        String safeBridge = bridgeName != null
+            ? SAFE_PARAM_REGEX.matcher(bridgeName.trim()).replaceAll("")
+            : "";
+        if (safeBridge.isEmpty()) {
+            safeBridge = YOUTUBE_JS_BRIDGE_NAME;
+        }
+        String embedUrl = buildYouTubeOfficialEmbedUrl(videoId, packageName)
+            .replace(String.valueOf((char) 92), "")
+            .replace(String.valueOf((char) 39), "");
+
+        StringBuilder sb = new StringBuilder(4096);
+        appendHtmlLine(sb, "<!DOCTYPE html>");
+        appendHtmlLine(sb, "<html lang=\\"pt-BR\\">");
+        appendHtmlLine(sb, "<head>");
+        appendHtmlLine(sb, "  <meta charset=\\"utf-8\\" />");
+        appendHtmlLine(sb, "  <meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\\" />");
+        appendHtmlLine(sb, "  <meta name=\\"referrer\\" content=\\"" + REFERRER_POLICY_VALUE + "\\" />");
+        appendHtmlLine(sb, "  <style>");
+        appendHtmlLine(sb, "    html, body, #player-slot, #player { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; border: 0; display: block; }");
+        appendHtmlLine(sb, "  </style>");
+        appendHtmlLine(sb, "</head>");
+        appendHtmlLine(sb, "<body>");
+        appendHtmlLine(sb, "  <div id=\\"player-slot\\" data-youtube-pip-disabled=\\"true\\"></div>");
+        appendHtmlLine(sb, "  <script>");
+        appendHtmlLine(sb, "    (function() {");
+        appendHtmlLine(sb, "      var player = null;");
+        appendHtmlLine(sb, "      var suppressUntilMs = 0;");
+        appendHtmlLine(sb, "      var progressTimer = null;");
+        appendHtmlLine(sb, "      var preferredQuality = '" + safeQuality + "';");
+        appendHtmlLine(sb, "      var embedUrl = '" + embedUrl + "';");
+        appendHtmlLine(sb, "      function emit(payload) {");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          if (window." + safeBridge + " && window." + safeBridge + ".onEvent) {");
+        appendHtmlLine(sb, "            window." + safeBridge + ".onEvent(JSON.stringify(payload));");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      }");
+        appendHtmlLine(sb, "      window.__heYtCleanup = function() {");
+        appendHtmlLine(sb, "        try { if (progressTimer) { clearInterval(progressTimer); progressTimer = null; } } catch (e) {}");
+        appendHtmlLine(sb, "        try { var slot = document.getElementById('player-slot'); if (slot) slot.innerHTML = ''; } catch (e) {}");
+        appendHtmlLine(sb, "        player = null;");
+        appendHtmlLine(sb, "      };");
+        appendHtmlLine(sb, "      window.__heYtApplyCommand = function(kind, posSec, suppressMs, driftThreshold) {");
+        appendHtmlLine(sb, "        if (!player || kind === 'none') return;");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          var playerState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : undefined;");
+        appendHtmlLine(sb, "          if (kind === 'stop') {");
+        appendHtmlLine(sb, "            suppressUntilMs = Date.now() + (suppressMs || 900);");
+        appendHtmlLine(sb, "            if (playerState !== 2 && playerState !== 0) { player.pauseVideo(); }");
+        appendHtmlLine(sb, "            return;");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "          var localPos = Number(player.getCurrentTime ? player.getCurrentTime() : 0) || 0;");
+        appendHtmlLine(sb, "          var drifted = Math.abs(localPos - posSec) > (driftThreshold || 1.5);");
+        appendHtmlLine(sb, "          if (kind === 'seek') {");
+        appendHtmlLine(sb, "            if (drifted) { suppressUntilMs = Date.now() + (suppressMs || 1200); player.seekTo(Math.max(0, posSec), true); }");
+        appendHtmlLine(sb, "            return;");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "          if (drifted) { suppressUntilMs = Date.now() + (suppressMs || 900); player.seekTo(Math.max(0, posSec), true); }");
+        appendHtmlLine(sb, "          if (kind === 'play') {");
+        appendHtmlLine(sb, "            if (playerState !== 1) {");
+        appendHtmlLine(sb, "              suppressUntilMs = Date.now() + (suppressMs || 900);");
+        appendHtmlLine(sb, "              try { player.setPlaybackQuality(preferredQuality); } catch (e) {}");
+        appendHtmlLine(sb, "              player.playVideo();");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "          } else if (kind === 'pause') {");
+        appendHtmlLine(sb, "            if (playerState !== 2) {");
+        appendHtmlLine(sb, "              suppressUntilMs = Date.now() + (suppressMs || 900);");
+        appendHtmlLine(sb, "              player.pauseVideo();");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      };");
+        appendHtmlLine(sb, "      window.onYouTubeIframeAPIReady = function() {");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          var slot = document.getElementById('player-slot');");
+        appendHtmlLine(sb, "          if (!slot) { emit({ event: 'error', code: -99, message: 'Contêiner do player oficial ausente.' }); return; }");
+        appendHtmlLine(sb, "          slot.innerHTML = '';");
+        appendHtmlLine(sb, "          var iframe = document.createElement('iframe');");
+        appendHtmlLine(sb, "          iframe.id = 'player';");
+        appendHtmlLine(sb, "          iframe.width = '100%';");
+        appendHtmlLine(sb, "          iframe.height = '100%';");
+        appendHtmlLine(sb, "          iframe.setAttribute('frameborder', '0');");
+        appendHtmlLine(sb, "          iframe.setAttribute('referrerpolicy', '" + REFERRER_POLICY_VALUE + "');");
+        appendHtmlLine(sb, "          iframe.referrerPolicy = '" + REFERRER_POLICY_VALUE + "';");
+        appendHtmlLine(sb, "          iframe.setAttribute('allow', 'autoplay; encrypted-media');");
+        appendHtmlLine(sb, "          iframe.setAttribute('data-youtube-pip-disabled', 'true');");
+        appendHtmlLine(sb, "          iframe.title = 'YouTube Player';");
+        appendHtmlLine(sb, "          iframe.src = embedUrl;");
+        appendHtmlLine(sb, "          slot.appendChild(iframe);");
+        appendHtmlLine(sb, "          player = new YT.Player('player', {");
+        appendHtmlLine(sb, "            events: {");
+        appendHtmlLine(sb, "              onReady: function(ev) {");
+        appendHtmlLine(sb, "                try { ev.target.setPlaybackQuality(preferredQuality); } catch (e) {}");
+        appendHtmlLine(sb, "                var q = '';");
+        appendHtmlLine(sb, "                try { q = ev.target.getPlaybackQuality() || preferredQuality; } catch (e) { q = preferredQuality; }");
+        appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
+        appendHtmlLine(sb, "                emit({ event: 'ready', quality: q, durationSec: isFinite(dur) && dur > 0 ? dur : 0 });");
+        appendHtmlLine(sb, "                if (progressTimer) clearInterval(progressTimer);");
+        appendHtmlLine(sb, "                progressTimer = setInterval(function() {");
+        appendHtmlLine(sb, "                  if (!player || !player.getCurrentTime) return;");
+        appendHtmlLine(sb, "                  try {");
+        appendHtmlLine(sb, "                    var t = Number(player.getCurrentTime() || 0);");
+        appendHtmlLine(sb, "                    var d = 0; try { d = Number(player.getDuration() || 0); } catch (e) {}");
+        appendHtmlLine(sb, "                    if (isFinite(t)) emit({ event: 'progress', positionSec: t, durationSec: isFinite(d) && d > 0 ? d : 0 });");
+        appendHtmlLine(sb, "                  } catch (e) {}");
+        appendHtmlLine(sb, "                }, 500);");
+        appendHtmlLine(sb, "              },");
+        appendHtmlLine(sb, "              onStateChange: function(ev) {");
+        appendHtmlLine(sb, "                try { var q = ev.target.getPlaybackQuality && ev.target.getPlaybackQuality(); if (q) emit({ event: 'quality', quality: q }); } catch (e) {}");
+        appendHtmlLine(sb, "                if (Date.now() < suppressUntilMs) return;");
+        appendHtmlLine(sb, "                var pos = 0; try { pos = Number(ev.target.getCurrentTime() || 0); } catch (e) {}");
+        appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
+        appendHtmlLine(sb, "                if (ev.data === 1) { emit({ event: 'play', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
+        appendHtmlLine(sb, "                else if (ev.data === 2) { emit({ event: 'pause', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
+        appendHtmlLine(sb, "              },");
+        appendHtmlLine(sb, "              onPlaybackQualityChange: function(ev) { if (ev && ev.data) emit({ event: 'quality', quality: ev.data }); },");
+        appendHtmlLine(sb, "              onError: function(ev) { emit({ event: 'error', code: ev && typeof ev.data === 'number' ? ev.data : -1 }); }");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "          });");
+        appendHtmlLine(sb, "        } catch (err) { emit({ event: 'error', code: -99, message: 'Falha ao inicializar player oficial do YouTube.' }); }");
+        appendHtmlLine(sb, "      };");
+        appendHtmlLine(sb, "      var tag = document.createElement('script');");
+        appendHtmlLine(sb, "      tag.src = 'https://www.youtube.com/iframe_api';");
+        appendHtmlLine(sb, "      tag.async = true;");
+        appendHtmlLine(sb, "      tag.onerror = function() { emit({ event: 'error', code: -99, message: 'Falha ao baixar a API oficial do YouTube.' }); };");
+        appendHtmlLine(sb, "      document.head.appendChild(tag);");
+        appendHtmlLine(sb, "    })();");
+        appendHtmlLine(sb, "  </script>");
+        appendHtmlLine(sb, "</body>");
+        appendHtmlLine(sb, "</html>");
+        return sb.toString();
+    }
+
+    @PluginMethod
+    public void mountYouTubePlayer(PluginCall call) {
+        String rawVideoId = call.getString("videoId", "");
+        String safeVideoId = rawVideoId != null ? rawVideoId.trim() : "";
+        if (!YT_VIDEO_ID_PATTERN.matcher(safeVideoId).matches()) {
+            call.reject("ID de vídeo do YouTube inválido.");
+            return;
+        }
+        String preferredQuality = call.getString("preferredQuality", "hd1080");
+        double left = call.getDouble("left", 0.0d);
+        double top = call.getDouble("top", 0.0d);
+        double width = call.getDouble("width", 0.0d);
+        double height = call.getDouble("height", 0.0d);
+        double viewportWidth = call.getDouble("viewportWidth", 0.0d);
+        double viewportHeight = call.getDouble("viewportHeight", 0.0d);
+        boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", true));
+        double cornerRadiusDp = call.getDouble("cornerRadiusDp", 0.0d);
+
+        Activity activity = getActivity();
+        WebView capWebView = bridge != null ? bridge.getWebView() : null;
+        if (activity == null || capWebView == null) {
+            call.reject("Activity ou WebView principal indisponível.");
+            return;
+        }
+
+        youtubeSessionActive = true;
+        final String packageName = activity.getPackageName();
+        final String appHost = resolveYouTubeEmbedAppHost(packageName);
+        final String origin = buildYouTubePlayerOrigin(packageName);
+        final String referer = buildYouTubePlayerReferer(packageName);
+        final String playerPageUrl = buildYouTubePlayerPageUrl(packageName);
+        final Map<String, String> loadHeaders = buildYouTubeLoadHeaders(packageName);
+        final Map<String, String> interceptHeaders = buildYouTubeInterceptResponseHeaders();
+        final byte[] htmlBytes = buildYouTubeOfficialIframeHtml(
+            safeVideoId,
+            preferredQuality,
+            packageName,
+            YOUTUBE_JS_BRIDGE_NAME
+        ).getBytes(StandardCharsets.UTF_8);
+
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activity.setPictureInPictureParams(buildPipParams(false));
+                }
+                destroyYouTubePlayerInternal();
+                final long instanceSeq = ++activePlayerInstanceSeq;
+
+                FrameLayout contentFrame = activity.findViewById(android.R.id.content);
+                if (contentFrame == null) {
+                    call.reject("Contêiner nativo indisponível.");
+                    return;
+                }
+
+                FrameLayout container = new FrameLayout(activity);
+                container.setBackgroundColor(Color.BLACK);
+                applyCornerOutline(container, activity, cornerRadiusDp);
+
+                WebView wv = new WebView(activity);
+                wv.setBackgroundColor(Color.BLACK);
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.setAcceptThirdPartyCookies(wv, true);
+                cm.flush();
+
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setAllowFileAccess(false);
+                ws.setAllowContentAccess(false);
+                ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                ws.setSupportMultipleWindows(false);
+                ws.setLoadWithOverviewMode(true);
+                ws.setUseWideViewPort(true);
+
+                wv.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public void onShowCustomView(View view, CustomViewCallback callback) {
+                        // Mantém PiP e tela cheia nativos bloqueados durante a sessão YouTube
+                        if (callback != null) {
+                            callback.onCustomViewHidden();
+                        }
+                    }
+                });
+
+                wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        Uri uri = request != null ? request.getUrl() : null;
+                        if (uri == null) return null;
+                        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+                        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                        String path = uri.getPath() != null ? uri.getPath() : "";
+
+                        if (host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")) {
+                            Map<String, String> reqHeaders = request.getRequestHeaders();
+                            if (reqHeaders != null) {
+                                String ref = reqHeaders.get("Referer");
+                                if (ref == null || ref.isEmpty()) {
+                                    ref = reqHeaders.get("referer");
+                                }
+                                if (ref != null && !ref.isEmpty()) {
+                                    lastVerifiedYouTubeReferer = ref;
+                                    lastVerifiedYouTubeHost = host;
+                                }
+                            }
+                        }
+
+                        if ("https".equals(scheme) && appHost.equalsIgnoreCase(host)) {
+                            if (YOUTUBE_PLAYER_PAGE_PATH.equals(path)) {
+                                return new WebResourceResponse(
+                                    "text/html",
+                                    "UTF-8",
+                                    200,
+                                    "OK",
+                                    interceptHeaders,
+                                    new ByteArrayInputStream(htmlBytes)
+                                );
+                            }
+                            return new WebResourceResponse(
+                                "text/plain",
+                                "UTF-8",
+                                204,
+                                "No Content",
+                                Collections.emptyMap(),
+                                new ByteArrayInputStream(new byte[0])
+                            );
+                        }
+                        return null;
+                    }
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        Uri uri = request != null ? request.getUrl() : null;
+                        if (uri == null) return true;
+                        boolean allowed = isAllowedYouTubePlayerNavigation(
+                            uri.getScheme(),
+                            uri.getHost(),
+                            uri.getPath(),
+                            request.isForMainFrame(),
+                            packageName
+                        );
+                        return !allowed;
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        super.onPageFinished(view, url);
+                        CookieManager.getInstance().flush();
+                    }
+
+                    @Override
+                    public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                        if (view != youtubePlayerWebView || activePlayerInstanceSeq != instanceSeq) return;
+                        if (request != null && request.isForMainFrame()) {
+                            JSObject payload = new JSObject();
+                            payload.put("event", "error");
+                            payload.put("code", -99);
+                            payload.put("message", "Não foi possível carregar o player oficial do YouTube.");
+                            notifyListeners("youtubePlayerEvent", payload, true);
+                        }
+                    }
+                });
+
+                wv.addJavascriptInterface(new YouTubePlayerJsBridge(wv, instanceSeq), YOUTUBE_JS_BRIDGE_NAME);
+                container.addView(wv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+
+                youtubePlayerContainer = container;
+                youtubePlayerWebView = wv;
+                contentFrame.addView(container, new FrameLayout.LayoutParams(1, 1));
+                applyYouTubePlayerContainerLayout(
+                    activity,
+                    capWebView,
+                    contentFrame,
+                    container,
+                    left,
+                    top,
+                    width,
+                    height,
+                    viewportWidth,
+                    viewportHeight,
+                    visible,
+                    cornerRadiusDp
+                );
+
+                wv.loadUrl(playerPageUrl, loadHeaders);
+
+                JSObject res = new JSObject();
+                res.put("mounted", true);
+                res.put("origin", origin);
+                res.put("referer", referer);
+                res.put("playerPageUrl", playerPageUrl);
+                call.resolve(res);
+            } catch (Exception e) {
+                destroyYouTubePlayerInternal();
+                call.reject("Falha ao inicializar player WebView nativo do YouTube.", e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void updateYouTubePlayerLayout(PluginCall call) {
+        double left = call.getDouble("left", 0.0d);
+        double top = call.getDouble("top", 0.0d);
+        double width = call.getDouble("width", 0.0d);
+        double height = call.getDouble("height", 0.0d);
+        double viewportWidth = call.getDouble("viewportWidth", 0.0d);
+        double viewportHeight = call.getDouble("viewportHeight", 0.0d);
+        boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", true));
+        double cornerRadiusDp = call.getDouble("cornerRadiusDp", 0.0d);
+
+        Activity activity = getActivity();
+        WebView capWebView = bridge != null ? bridge.getWebView() : null;
+        if (activity == null || capWebView == null) {
+            JSObject res = new JSObject();
+            res.put("updated", false);
+            call.resolve(res);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            FrameLayout container = youtubePlayerContainer;
+            FrameLayout contentFrame = activity.findViewById(android.R.id.content);
+            if (container == null || contentFrame == null) {
+                JSObject res = new JSObject();
+                res.put("updated", false);
+                call.resolve(res);
+                return;
+            }
+            applyYouTubePlayerContainerLayout(
+                activity,
+                capWebView,
+                contentFrame,
+                container,
+                left,
+                top,
+                width,
+                height,
+                viewportWidth,
+                viewportHeight,
+                visible,
+                cornerRadiusDp
+            );
+            JSObject res = new JSObject();
+            res.put("updated", true);
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void sendYouTubePlayerCommand(PluginCall call) {
+        String kind = call.getString("kind", "");
+        if (!"play".equals(kind) && !"pause".equals(kind) && !"seek".equals(kind) && !"stop".equals(kind)) {
+            JSObject res = new JSObject();
+            res.put("sent", false);
+            call.resolve(res);
+            return;
+        }
+        double rawPos = call.getDouble("positionSec", 0.0d);
+        double pos = Double.isFinite(rawPos) && rawPos >= 0.0d ? rawPos : 0.0d;
+        int suppressMs = call.getInt("suppressMs", "seek".equals(kind) ? 1200 : 900);
+        double driftThreshold = call.getDouble("driftThresholdSec", 1.5d);
+        if (!Double.isFinite(driftThreshold) || driftThreshold <= 0.0d) {
+            driftThreshold = 1.5d;
+        }
+        final String js = "window.__heYtApplyCommand && window.__heYtApplyCommand('"
+            + kind + "', " + pos + ", " + suppressMs + ", " + driftThreshold + ");";
+
+        Activity activity = getActivity();
+        if (activity == null) {
+            JSObject res = new JSObject();
+            res.put("sent", false);
+            call.resolve(res);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            WebView wv = youtubePlayerWebView;
+            if (wv == null) {
+                JSObject res = new JSObject();
+                res.put("sent", false);
+                call.resolve(res);
+                return;
+            }
+            try {
+                wv.evaluateJavascript(js, null);
+                JSObject res = new JSObject();
+                res.put("sent", true);
+                call.resolve(res);
+            } catch (Exception e) {
+                JSObject res = new JSObject();
+                res.put("sent", false);
+                call.resolve(res);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void destroyYouTubePlayer(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(this::destroyYouTubePlayerInternal);
+        } else {
+            destroyYouTubePlayerInternal();
+        }
+        JSObject res = new JSObject();
+        res.put("destroyed", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getYouTubeEmbedDebugInfo(PluginCall call) {
+        Context ctx = getContext();
+        String pkg = ctx != null ? ctx.getPackageName() : DEFAULT_YOUTUBE_APP_HOST;
+        CookieManager cm = CookieManager.getInstance();
+        boolean cookiesAccepted = cm != null && cm.acceptCookie();
+        boolean thirdPartyCookies = false;
+        if (cm != null && youtubePlayerWebView != null) {
+            thirdPartyCookies = cm.acceptThirdPartyCookies(youtubePlayerWebView);
+        }
+        JSObject res = new JSObject();
+        res.put("appHost", resolveYouTubeEmbedAppHost(pkg));
+        res.put("origin", buildYouTubePlayerOrigin(pkg));
+        res.put("referer", buildYouTubePlayerReferer(pkg));
+        res.put("playerPageUrl", buildYouTubePlayerPageUrl(pkg));
+        res.put("referrerPolicy", REFERRER_POLICY_VALUE);
+        res.put("lastVerifiedReferer", lastVerifiedYouTubeReferer);
+        res.put("lastVerifiedHost", lastVerifiedYouTubeHost);
+        res.put("cookiesAccepted", cookiesAccepted);
+        res.put("thirdPartyCookiesAccepted", thirdPartyCookies);
+        call.resolve(res);
+    }
+
+    private static void applyCornerOutline(FrameLayout container, Activity activity, double cornerRadiusDp) {
+        if (cornerRadiusDp > 0.0d) {
+            final float radiusPx = (float) (cornerRadiusDp * activity.getResources().getDisplayMetrics().density);
+            container.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+                }
+            });
+            container.setClipToOutline(true);
+        } else {
+            container.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+            container.setClipToOutline(false);
+        }
+    }
+
+    private static void applyYouTubePlayerContainerLayout(
+            Activity activity,
+            WebView capWebView,
+            FrameLayout contentFrame,
+            FrameLayout container,
+            double left,
+            double top,
+            double width,
+            double height,
+            double viewportWidth,
+            double viewportHeight,
+            boolean visible,
+            double cornerRadiusDp) {
+        applyCornerOutline(container, activity, cornerRadiusDp);
+        if (!visible || width <= 1.0d || height <= 1.0d) {
+            container.setVisibility(View.GONE);
+            return;
+        }
+        int[] capLoc = new int[2];
+        int[] contentLoc = new int[2];
+        capWebView.getLocationInWindow(capLoc);
+        contentFrame.getLocationInWindow(contentLoc);
+
+        float density = activity.getResources().getDisplayMetrics().density;
+        double scaleX = (viewportWidth > 0.0d && capWebView.getWidth() > 0)
+            ? (double) capWebView.getWidth() / viewportWidth
+            : (double) density;
+        double scaleY = (viewportHeight > 0.0d && capWebView.getHeight() > 0)
+            ? (double) capWebView.getHeight() / viewportHeight
+            : scaleX;
+
+        int offsetX = capLoc[0] - contentLoc[0] - contentFrame.getPaddingLeft();
+        int offsetY = capLoc[1] - contentLoc[1] - contentFrame.getPaddingTop();
+        int pxLeft = offsetX + (int) Math.round(left * scaleX);
+        int pxTop = offsetY + (int) Math.round(top * scaleY);
+        int pxWidth = Math.max(1, (int) Math.round(width * scaleX));
+        int pxHeight = Math.max(1, (int) Math.round(height * scaleY));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pxWidth, pxHeight);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = pxLeft;
+        lp.topMargin = pxTop;
+        container.setLayoutParams(lp);
+        container.setVisibility(View.VISIBLE);
+        container.bringToFront();
+        container.requestLayout();
+    }
+
+    private void destroyYouTubePlayerInternal() {
+        activePlayerInstanceSeq++;
+        WebView wv = youtubePlayerWebView;
+        FrameLayout container = youtubePlayerContainer;
+        youtubePlayerWebView = null;
+        youtubePlayerContainer = null;
+        if (wv != null) {
+            try {
+                wv.evaluateJavascript("window.__heYtCleanup && window.__heYtCleanup();", null);
+            } catch (Exception ignored) {
+            }
+            try {
+                wv.removeJavascriptInterface(YOUTUBE_JS_BRIDGE_NAME);
+            } catch (Exception ignored) {
+            }
+            try {
+                wv.stopLoading();
+                wv.loadUrl("about:blank");
+                wv.clearHistory();
+                if (wv.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) wv.getParent()).removeView(wv);
+                }
+                wv.removeAllViews();
+                wv.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+        if (container != null) {
+            try {
+                if (container.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) container.getParent()).removeView(container);
+                }
+                container.removeAllViews();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private final class YouTubePlayerJsBridge {
+        private final WebView ownerWebView;
+        private final long ownerSeq;
+
+        YouTubePlayerJsBridge(WebView ownerWebView, long ownerSeq) {
+            this.ownerWebView = ownerWebView;
+            this.ownerSeq = ownerSeq;
+        }
+
+        @JavascriptInterface
+        public void onEvent(String rawJson) {
+            if (rawJson == null || rawJson.isEmpty()) return;
+            try {
+                JSONObject json = new JSONObject(rawJson);
+                String event = json.optString("event", "");
+                if (event.isEmpty()) return;
+                Activity activity = getActivity();
+                if (activity == null) return;
+                activity.runOnUiThread(() -> {
+                    if (youtubePlayerWebView != ownerWebView || activePlayerInstanceSeq != ownerSeq) {
+                        return;
+                    }
+                    JSObject payload = new JSObject();
+                    payload.put("event", event);
+                    if (json.has("positionSec") && !json.isNull("positionSec")) {
+                        payload.put("positionSec", json.optDouble("positionSec", 0.0d));
+                    }
+                    if (json.has("durationSec") && !json.isNull("durationSec")) {
+                        payload.put("durationSec", json.optDouble("durationSec", 0.0d));
+                    }
+                    if (json.has("quality") && !json.isNull("quality")) {
+                        payload.put("quality", json.optString("quality", ""));
+                    }
+                    if (json.has("code") && !json.isNull("code")) {
+                        payload.put("code", json.optInt("code", -1));
+                    }
+                    if (json.has("message") && !json.isNull("message")) {
+                        payload.put("message", json.optString("message", ""));
+                    }
+                    notifyListeners("youtubePlayerEvent", payload, true);
+                });
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     @Override
     protected void handleOnDestroy() {
+        destroyYouTubePlayerInternal();
         dismissYouTubeDialogInternal("destroy", false);
         youtubeSessionActive = false;
         super.handleOnDestroy();
@@ -1027,6 +1782,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
@@ -1042,6 +1798,9 @@ public class MainActivity extends BridgeActivity {
         HeNativeBridgePlugin.handleIncomingIntent(getIntent());
         WebView webView = bridge != null ? bridge.getWebView() : null;
         if (webView != null) {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(webView, true);
             WebSettings settings = webView.getSettings();
             settings.setSupportZoom(false);
             settings.setBuiltInZoomControls(false);

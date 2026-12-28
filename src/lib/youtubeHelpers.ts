@@ -203,6 +203,89 @@ export function isGoogleAuthUrl(rawUrl: string): boolean {
   }
 }
 
+export const YOUTUBE_H_APP_HOST = 'br.familia.he';
+export const YOUTUBE_PLAYER_PAGE_PATH = '/youtube-player.html';
+export const YOUTUBE_REFERRER_POLICY = 'strict-origin-when-cross-origin';
+
+const EMBED_HOST_REGEX = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
+const ALLOWED_EMBED_SUBFRAME_HOSTS = new Set([
+  'www.youtube.com',
+  'youtube.com',
+  'm.youtube.com',
+  'www.youtube-nocookie.com',
+  'youtube-nocookie.com',
+  'consent.youtube.com',
+  'consent.google.com',
+  'accounts.youtube.com',
+  'accounts.google.com',
+]);
+
+export function resolveYouTubeEmbedAppHost(packageName?: string | null): string {
+  const candidate = (packageName ?? '').trim().toLowerCase();
+  if (
+    !candidate ||
+    !candidate.includes('.') ||
+    !EMBED_HOST_REGEX.test(candidate) ||
+    candidate.includes('youtube') ||
+    candidate.includes('youtu.be') ||
+    candidate === 'localhost' ||
+    candidate.endsWith('.localhost') ||
+    candidate === 'br.familia.e'
+  ) {
+    return YOUTUBE_H_APP_HOST;
+  }
+  return candidate;
+}
+
+export function buildYouTubeEmbedOrigin(packageName?: string | null): string {
+  return `https://${resolveYouTubeEmbedAppHost(packageName)}`;
+}
+
+export function buildYouTubeEmbedReferer(packageName?: string | null): string {
+  return `${buildYouTubeEmbedOrigin(packageName)}/`;
+}
+
+export function buildYouTubePlayerPageUrl(packageName?: string | null): string {
+  return `${buildYouTubeEmbedOrigin(packageName)}${YOUTUBE_PLAYER_PAGE_PATH}`;
+}
+
+export function buildYouTubeOfficialEmbedUrl(
+  videoId: string,
+  packageName?: string | null,
+): string {
+  const clean = videoId.trim();
+  if (!VIDEO_ID_REGEX.test(clean)) {
+    throw new Error('ID de vídeo do YouTube inválido.');
+  }
+  const origin = encodeURIComponent(buildYouTubeEmbedOrigin(packageName));
+  const referrer = encodeURIComponent(buildYouTubeEmbedReferer(packageName));
+  return (
+    `https://www.youtube.com/embed/${clean}` +
+    `?enablejsapi=1&autoplay=0&controls=1&playsinline=1&rel=0&modestbranding=1&fs=0` +
+    `&origin=${origin}&widget_referrer=${referrer}`
+  );
+}
+
+export function isAllowedYouTubePlayerNavigation(params: {
+  scheme?: string | null;
+  host?: string | null;
+  path?: string | null;
+  isForMainFrame: boolean;
+  packageName?: string | null;
+}): boolean {
+  const scheme = (params.scheme ?? '').trim().toLowerCase();
+  const host = (params.host ?? '').trim().toLowerCase();
+  const path = params.path ?? '';
+  if (scheme !== 'https') return false;
+  if (params.isForMainFrame) {
+    return (
+      host === resolveYouTubeEmbedAppHost(params.packageName) &&
+      path === YOUTUBE_PLAYER_PAGE_PATH
+    );
+  }
+  return ALLOWED_EMBED_SUBFRAME_HOSTS.has(host);
+}
+
 export function isOfficialYouTubeHost(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
