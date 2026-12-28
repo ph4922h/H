@@ -802,6 +802,30 @@ public class HeNativeBridgePlugin extends Plugin {
         return false;
     }
 
+    private static String stripSharedTokenPunctuation(String token) {
+        if (token == null || token.isEmpty()) return "";
+        int start = 0;
+        int end = token.length();
+        while (start < end) {
+            char c = token.charAt(start);
+            if (c == '(' || c == '"' || c == 39 || c == '<' || c == '[') {
+                start++;
+            } else {
+                break;
+            }
+        }
+        while (end > start) {
+            char c = token.charAt(end - 1);
+            if (c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?'
+                    || c == ')' || c == '>' || c == '"' || c == 39 || c == ']') {
+                end--;
+            } else {
+                break;
+            }
+        }
+        return token.substring(start, end);
+    }
+
     private static String extractYouTubeVideoIdFromSharedText(String sharedText) {
         if (sharedText == null) return null;
         String trimmed = sharedText.trim();
@@ -809,9 +833,9 @@ public class HeNativeBridgePlugin extends Plugin {
         if (YT_VIDEO_ID_PATTERN.matcher(trimmed).matches()) {
             return trimmed;
         }
-        String[] tokens = trimmed.split("\\s+");
+        String[] tokens = trimmed.split("\\\\s+");
         for (String token : tokens) {
-            String clean = token.replaceAll("^[(\"'<\\[]+|[.,;:!?)>\"'\\]]+$", "");
+            String clean = stripSharedTokenPunctuation(token);
             if (clean.isEmpty()) continue;
             if (YT_VIDEO_ID_PATTERN.matcher(clean).matches()) {
                 return clean;
