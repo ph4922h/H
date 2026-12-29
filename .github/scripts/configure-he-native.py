@@ -2482,12 +2482,6 @@ public class HeNativeBridgePlugin extends Plugin {
                 JSObject payload = new JSObject();
                 payload.put("videoId", videoId);
                 payload.put("videoUrl", resolvedVideoUrl);
-                if (listId != null) {
-                    payload.put("listId", listId);
-                    if (listIndex >= 1) {
-                        payload.put("listIndex", listIndex);
-                    }
-                }
                 if (pageTitle != null && !pageTitle.trim().isEmpty()) {
                     payload.put("title", pageTitle.replace(" - YouTube", "").trim());
                 }
