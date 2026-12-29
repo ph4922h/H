@@ -1828,6 +1828,9 @@ export default function App() {
           localStream={rtc.localCallStream}
           micMuted={!rtc.screenShareMicActive}
           onToggleMic={handleToggleScreenShareMicWithPermissions}
+          remoteControlAvailable={rtc.remoteControlAvailable}
+          remoteControlFeedback={rtc.remoteControlFeedback}
+          onSendRemoteTouch={rtc.sendScreenRemoteCommand}
           connectionPhase={rtc.screenConnPhase}
           onExit={() => void rtc.handleStopScreen()}
         />

@@ -136,11 +136,15 @@ export function useHeRtcSession({
   const [screenConnPhase, setScreenConnPhase] = useState<PeerConnPhase>('idle');
   const [screenError, setScreenError] = useState<string | null>(null);
   const [screenShareMicActive, setScreenShareMicActive] = useState(false);
+  const [remoteControlAvailable, setRemoteControlAvailable] = useState<boolean | null>(null);
+  const [remoteControlFeedback, setRemoteControlFeedback] = useState<string | null>(null);
   const screenShareMicActiveRef = useRef(false);
   const isScreenMicSessionRef = useRef(false);
   screenShareMicActiveRef.current = screenShareMicActive;
 
   const screenPcRef = useRef<RTCPeerConnection | null>(null);
+  const screenDataChannelRef = useRef<RTCDataChannel | null>(null);
+  const remoteControlFeedbackTimerRef = useRef<number | null>(null);
   const screenCandidatesUnsubRef = useRef<(() => void) | null>(null);
   const screenIceQueueRef = useRef<IceCandidateQueue>(new IceCandidateQueue());
   const screenTimeoutRef = useRef<number | null>(null);
@@ -366,6 +370,24 @@ export function useHeRtcSession({
     screenCandidatesUnsubRef.current?.();
     screenCandidatesUnsubRef.current = null;
     screenIceQueueRef.current.clear();
+    if (screenDataChannelRef.current) {
+      screenDataChannelRef.current.onopen = null;
+      screenDataChannelRef.current.onclose = null;
+      screenDataChannelRef.current.onerror = null;
+      screenDataChannelRef.current.onmessage = null;
+      try {
+        screenDataChannelRef.current.close();
+      } catch {
+        // ignore close error
+      }
+      screenDataChannelRef.current = null;
+    }
+    setRemoteControlAvailable(null);
+    if (remoteControlFeedbackTimerRef.current !== null) {
+      window.clearTimeout(remoteControlFeedbackTimerRef.current);
+      remoteControlFeedbackTimerRef.current = null;
+    }
+    setRemoteControlFeedback(null);
     if (screenPcRef.current) {
       screenPcRef.current.onconnectionstatechange = null;
       screenPcRef.current.oniceconnectionstatechange = null;
@@ -1072,6 +1094,67 @@ export function useHeRtcSession({
           scheduleBackgroundRetry('screen');
         }
       });
+
+      pc.ondatachannel = (event) => {
+        if (screenSessionNonceRef.current !== sessionNonce) return;
+        const dc = event.channel;
+        if (!dc || dc.label !== 'screen_controls') return;
+        if (screenDataChannelRef.current && screenDataChannelRef.current !== dc) {
+          try {
+            screenDataChannelRef.current.close();
+          } catch {
+            // ignore
+          }
+        }
+        screenDataChannelRef.current = dc;
+        dc.onopen = () => {
+          if (screenSessionNonceRef.current !== sessionNonce) return;
+          try {
+            dc.send(JSON.stringify({ type: 'remote_control_ping' }));
+          } catch {
+            // ignore
+          }
+        };
+        dc.onclose = () => {
+          if (screenSessionNonceRef.current !== sessionNonce) return;
+          if (screenDataChannelRef.current === dc) {
+            screenDataChannelRef.current = null;
+            setRemoteControlAvailable(null);
+          }
+        };
+        dc.onmessage = (msgEvent) => {
+          if (screenSessionNonceRef.current !== sessionNonce) return;
+          try {
+            const payload = JSON.parse(String(msgEvent.data || '{}')) as {
+              type?: string;
+              enabled?: boolean;
+              code?: string;
+            };
+            if (payload.type === 'remote_control_state') {
+              setRemoteControlAvailable(Boolean(payload.enabled));
+              if (payload.enabled) {
+                setRemoteControlFeedback(null);
+              }
+            } else if (payload.type === 'remote_control_error') {
+              if (payload.code === 'accessibility_disabled') {
+                setRemoteControlAvailable(false);
+                setRemoteControlFeedback('Ative "Controle remoto da tela" nas Configurações de Acessibilidade do E.');
+              } else {
+                setRemoteControlFeedback('Toque não aceito pela tela atual do E.');
+              }
+              if (remoteControlFeedbackTimerRef.current !== null) {
+                window.clearTimeout(remoteControlFeedbackTimerRef.current);
+              }
+              remoteControlFeedbackTimerRef.current = window.setTimeout(() => {
+                remoteControlFeedbackTimerRef.current = null;
+                setRemoteControlFeedback(null);
+              }, 3500);
+            }
+          } catch {
+            // ignore malformed payload
+          }
+        };
+      };
 
       const inbound = new MediaStream();
       pc.ontrack = (event) => {
@@ -2310,6 +2393,34 @@ export function useHeRtcSession({
     }
   }, [showTimedControlFeedback]);
 
+  const sendScreenRemoteCommand = useCallback(
+    (payload:
+      | { type: 'remote_control_ping' }
+      | { type: 'remote_tap'; x: number; y: number }
+      | { type: 'remote_swipe'; points: Array<[number, number]>; durationMs: number },
+    ): boolean => {
+      const dc = screenDataChannelRef.current;
+      if (!dc || dc.readyState !== 'open') {
+        setRemoteControlFeedback('Canal de controle indisponível no momento.');
+        if (remoteControlFeedbackTimerRef.current !== null) {
+          window.clearTimeout(remoteControlFeedbackTimerRef.current);
+        }
+        remoteControlFeedbackTimerRef.current = window.setTimeout(() => {
+          remoteControlFeedbackTimerRef.current = null;
+          setRemoteControlFeedback(null);
+        }, 2500);
+        return false;
+      }
+      try {
+        dc.send(JSON.stringify(payload));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [],
+  );
+
   retryCameraFnRef.current = retryCameraConnection;
   retryScreenFnRef.current = retryScreenConnection;
 
@@ -2344,6 +2455,9 @@ export function useHeRtcSession({
     handleToggleMic,
     handleToggleCamera,
     screenShareMicActive,
+    remoteControlAvailable,
+    remoteControlFeedback,
+    sendScreenRemoteCommand,
     handleToggleScreenShareMic,
     handleRequestScreen,
     retryCameraConnection,

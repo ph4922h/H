@@ -4,8 +4,6 @@ import {
   MAX_ACTION_SEQ,
   YOUTUBE_ACTION_SEQ_EXHAUSTED_MESSAGE,
   YOUTUBE_AUTH_EXPIRED_MESSAGE,
-  extractYouTubeListId,
-  extractYouTubeListIndex,
   YOUTUBE_AUTH_PROMPT_TEXT,
   YOUTUBE_AUTH_TIMEOUT_MS,
   YOUTUBE_PREFERRED_QUALITY,
@@ -755,8 +753,8 @@ export function useYouTubeSession({
               videoId: signal.videoId,
               videoUrl: signal.videoUrl,
               title: signal.videoTitle ?? null,
-              listId: extractYouTubeListId(signal.videoUrl) ?? undefined,
-              listIndex: extractYouTubeListIndex(signal.videoUrl) ?? undefined,
+              listId: null,
+              listIndex: null,
             });
           }
           setPhase('authorized');
@@ -1051,9 +1049,7 @@ export function useYouTubeSession({
       const cur = selectedVideoRef.current;
       if (!cur || !cleanId || !/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return;
       if (cur.videoId === cleanId && startedPlaybackOnceRef.current) return;
-      const nextUrl = cur.listId
-        ? `https://www.youtube.com/watch?v=${cleanId}&list=${cur.listId}`
-        : `https://www.youtube.com/watch?v=${cleanId}`;
+      const nextUrl = `https://www.youtube.com/watch?v=${cleanId}`;
       const nextVideo: YouTubeSelectedVideo = {
         ...cur,
         videoId: cleanId,
@@ -1246,8 +1242,8 @@ export function useYouTubeSession({
           videoId: sig.videoId,
           videoUrl: sig.videoUrl,
           title: sig.videoTitle ?? null,
-          listId: extractYouTubeListId(sig.videoUrl) ?? undefined,
-          listIndex: extractYouTubeListIndex(sig.videoUrl) ?? undefined,
+          listId: null,
+          listIndex: null,
         });
       }
       setPhase('authorized');

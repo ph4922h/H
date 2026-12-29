@@ -14,8 +14,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   const appSrc = read('src/App.tsx');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 29/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.6"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 30/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.7"/);
 
   // Fullscreen & initial controls
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -35,7 +35,7 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   assert.doesNotMatch(playerView, /<img/);
   assert.match(playerView, /rounded-2xl bg-\[#11141B\] border border-white\/\[0\.14\] shadow-2xl overflow-hidden select-none p-1/);
   assert.match(playerView, /w-full h-full rounded-xl overflow-hidden bg-black relative pointer-events-none select-none/);
-  assert.match(playerView, /cornerRadiusDp: isFullscreenLandscape \? 0 : isMinimized \? 12 : 16/);
+  assert.match(playerView, /cornerRadiusDp: curFullscreen \? 0 : curMinimized \? 12 : 16/);
   assert.match(nativePy, /maskRadiusPx = 12f/);
 
   // Useless sync failure banner removed
@@ -59,7 +59,7 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   assert.doesNotMatch(nativePy, /'https:\/\/www\.youtube\.com\/playlist\?list='/);
 
   // Erro 4a, 4b, 5: Floating Playlist badge (no layout shift) + Home YouTube button always opens browser cleanly
-  assert.match(playerView, /bottom-full left-0 pb-2 pointer-events-none z-10/);
+  assert.doesNotMatch(playerView, />\s*Playlist\s*</);
   assert.match(appSrc, /open_youtube_button[\s\S]*?yt\.openBrowser\(\)/);
   assert.match(appSrc, /key=\{yt\.browserOpenSeq\}/);
   assert.match(browserView, /payload\.reason !== 'reopen' && payload\.reason !== 'programmatic'/);
@@ -102,8 +102,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   assert.match(nativePy, /if \(!listId && videoId\) \{ pConfig\.videoId = videoId; \}/);
   assert.match(nativePy, /he-clean-thumbs/);
   assert.match(nativePy, /object-fit:contain!important/);
-  assert.match(playerView, /if \(!video\.listId && video\.videoId\)/);
-  assert.match(sessionHook, /extractYouTubeListId\(signal\.videoUrl\)/);
+  assert.match(playerView, /if \(video\.videoId\)/);
+  assert.doesNotMatch(sessionHook, /extractYouTubeListId\(signal\.videoUrl\)/);
   assert.match(nativePy, /pause_keep/);
   assert.doesNotMatch(nativePy, /window\.__heYtApplyCommand\('pause',0,900,1\.5\)/);
   assert.match(nativePy, /youtubeBrowserContainer/);
@@ -175,4 +175,33 @@ test('v1.4.5 invariants: Erros 1-9 (no Tempo esgotado/error popup, playlist orde
   // Erro 9: Surface rejected call feedback instead of silent disappearance
   assert.match(rtcHook, /hadPendingOutgoing/);
   assert.match(sessionHook, /setErrorMessage\(null\)/);
+});
+
+
+test('v1.4.7 invariants: remote screen touch control icon + DataChannel, Home visor stability fix, single-video playlist removal', () => {
+  const nativePy = read('.github/scripts/configure-he-native.py');
+  const playerView = read('src/components/YouTubePlayerView.tsx');
+  const browserView = read('src/components/YouTubeBrowserView.tsx');
+  const sessionHook = read('src/hooks/useYouTubeSession.ts');
+  const rtcHook = read('src/hooks/useHeRtcSession.ts');
+  const viewer = read('src/components/FullscreenScreenViewer.tsx');
+
+  // Screen share remote touch control (button with finger pointing left + phone, tap/swipe DataChannel)
+  assert.match(viewer, /export function RemoteTouchControlIcon/);
+  assert.match(viewer, /data-testid="screen_share_remote_control_toggle"/);
+  assert.match(viewer, /data-testid="screen_share_remote_touch_layer"/);
+  assert.match(rtcHook, /dc\.label !== 'screen_controls'/);
+  assert.match(rtcHook, /sendScreenRemoteCommand/);
+
+  // Home screen miniplayer visor stability: ref-backed layout polling + native transientZeroHide guard
+  assert.match(playerView, /measureNativeHostLayoutRef\.current\(\)/);
+  assert.match(nativePy, /transientZeroHide/);
+  assert.match(nativePy, /else if \(!youtubePlayerMinimized\)/);
+
+  // Playlist mode & badge completely removed; playlists resolve to first video only + prev/next hidden
+  assert.doesNotMatch(playerView, />\s*Playlist\s*</);
+  assert.match(nativePy, /\.ytp-prev-button, \.ytp-next-button/);
+  assert.match(nativePy, /resolveAndPlayFirstPlaylistVideo/);
+  assert.match(browserView, /null,\s*null,/);
+  assert.doesNotMatch(sessionHook, /extractYouTubeListId/);
 });

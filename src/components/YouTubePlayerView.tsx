@@ -368,13 +368,19 @@ export function YouTubePlayerView({
       phase === 'paused' ||
       phase === 'syncing' ||
       phase === 'minimized');
+  const shouldMountPlayerRef = useRef(shouldMountPlayer);
+  shouldMountPlayerRef.current = shouldMountPlayer;
 
   const measureNativeHostLayout = () => {
+    const curMinimized = isMinimizedRef.current;
+    const curFullscreen = isFullscreenLandscapeRef.current;
+    const curInPip = isInPipRef.current;
+    const curShouldMount = shouldMountPlayerRef.current;
     const hostEl = playerHostRef.current;
     const wrapperEl = playerSlotWrapperRef.current;
     const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
-    if (isInPip) {
+    if (curInPip) {
       return {
         left: 0,
         top: 0,
@@ -382,13 +388,13 @@ export function YouTubePlayerView({
         height: viewportHeight,
         viewportWidth,
         viewportHeight,
-        visible: shouldMountPlayer && viewportWidth > 0 && viewportHeight > 0,
+        visible: curShouldMount && viewportWidth > 0 && viewportHeight > 0,
         cornerRadiusDp: 0,
         isMinimized: false,
         isFullscreen: false,
       };
     }
-    if (useNativePlayer && isMinimized && !isInPip) {
+    if (useNativePlayer && curMinimized && !curInPip) {
       return {
         left: 0,
         top: 0,
@@ -396,7 +402,7 @@ export function YouTubePlayerView({
         height: 10,
         viewportWidth,
         viewportHeight,
-        visible: shouldMountPlayer,
+        visible: curShouldMount,
         cornerRadiusDp: 12,
         isMinimized: true,
         isFullscreen: false,
@@ -411,9 +417,9 @@ export function YouTubePlayerView({
         viewportWidth,
         viewportHeight,
         visible: false,
-        cornerRadiusDp: isMinimized ? 12 : 16,
-        isMinimized,
-        isFullscreen: isFullscreenLandscape,
+        cornerRadiusDp: curMinimized ? 12 : 16,
+        isMinimized: curMinimized,
+        isFullscreen: curFullscreen,
       };
     }
     const rect = hostEl.getBoundingClientRect();
@@ -421,7 +427,7 @@ export function YouTubePlayerView({
     const cy = rect.top + rect.height / 2;
     let occluded = false;
     if (
-      !isMinimized &&
+      !curMinimized &&
       rect.width > 4 &&
       rect.height > 4 &&
       cx >= 0 &&
@@ -439,7 +445,7 @@ export function YouTubePlayerView({
       }
     }
     const visible =
-      shouldMountPlayer &&
+      curShouldMount &&
       rect.width > 4 &&
       rect.height > 4 &&
       viewportWidth > 0 &&
@@ -454,11 +460,13 @@ export function YouTubePlayerView({
       viewportWidth,
       viewportHeight,
       visible,
-      cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 12 : 16,
-      isMinimized,
-      isFullscreen: isFullscreenLandscape,
+      cornerRadiusDp: curFullscreen ? 0 : curMinimized ? 12 : 16,
+      isMinimized: curMinimized,
+      isFullscreen: curFullscreen,
     };
   };
+  const measureNativeHostLayoutRef = useRef(measureNativeHostLayout);
+  measureNativeHostLayoutRef.current = measureNativeHostLayout;
 
   // Gerencia orientação horizontal/fullscreen e retorno pelo botão Voltar do Android
   useEffect(() => {
@@ -560,7 +568,7 @@ export function YouTubePlayerView({
 
       const syncLayout = () => {
         if (cancelled || !nativeMountedRef.current) return;
-        void updateNativeYouTubePlayerLayout(measureNativeHostLayout());
+        void updateNativeYouTubePlayerLayout(measureNativeHostLayoutRef.current());
       };
 
       const startNativePlayer = async () => {
@@ -666,8 +674,8 @@ export function YouTubePlayerView({
         const initialLayout = measureNativeHostLayout();
         const mountRes = await mountNativeYouTubePlayer({
           videoId: video.videoId,
-          listId: video.listId ?? null,
-          listIndex: typeof video.listIndex === 'number' ? video.listIndex : null,
+          listId: null,
+          listIndex: null,
           preferredQuality: YOUTUBE_PREFERRED_QUALITY,
           ...initialLayout,
         });
@@ -733,18 +741,12 @@ export function YouTubePlayerView({
           origin: window.location.origin,
           widget_referrer: window.location.href,
         };
-        if (video.listId) {
-          playerVars.listType = 'playlist';
-          playerVars.list = video.listId;
-          if (typeof video.listIndex === 'number' && video.listIndex >= 1) {
-            playerVars.index = video.listIndex - 1;
-          }
-        }
+        // Modo vídeo único: playlists desativadas
         let playlistPositioned = false;
         let cachedPlaylist: string[] = [];
         let lastTrackId = video.videoId;
         let lastAutoAdvanceMs = 0;
-        let awaitingPlaylistTargetId = video.listId && video.videoId && !video.listIndex ? video.videoId : '';
+        let awaitingPlaylistTargetId = '';
         let awaitingDeadlineMs = awaitingPlaylistTargetId ? Date.now() + 4000 : 0;
         const clearExpiredAwait = () => {
           if (awaitingPlaylistTargetId && awaitingDeadlineMs > 0 && Date.now() > awaitingDeadlineMs) {
@@ -784,31 +786,7 @@ export function YouTubePlayerView({
                   iframeEl.referrerPolicy = YOUTUBE_REFERRER_POLICY;
                   iframeEl.setAttribute('data-youtube-pip-disabled', 'true');
                 }
-                if (video.listId && video.videoId && !video.listIndex && !playlistPositioned) {
-                  const rawTarget = event.target as unknown as {
-                    cuePlaylist?: (cfg: { listType: string; list: string; index: number }) => void;
-                    getVideoData?: () => { video_id?: string; title?: string };
-                  };
-                  const list = refreshPlaylistCache(event.target);
-                  if (list.length > 0) {
-                    const idx = list.indexOf(video.videoId);
-                    playlistPositioned = true;
-                    if (idx > 0 && rawTarget.cuePlaylist) {
-                      suppressLocalUntilRef.current = Date.now() + 2500;
-                      awaitingPlaylistTargetId = video.videoId;
-                      awaitingDeadlineMs = Date.now() + 4000;
-                      rawTarget.cuePlaylist({ listType: 'playlist', list: video.listId, index: idx });
-                    } else {
-                      awaitingPlaylistTargetId = '';
-                      awaitingDeadlineMs = 0;
-                      const actualId = idx === 0 ? list[0] : rawTarget.getVideoData?.()?.video_id;
-                      if (actualId) {
-                        lastTrackId = actualId;
-                        onLocalVideoChangedRef.current?.(actualId, rawTarget.getVideoData?.()?.title);
-                      }
-                    }
-                  }
-                }
+
                 event.target.setPlaybackQuality(YOUTUBE_PREFERRED_QUALITY);
               } catch {
                 // O player oficial decide a qualidade final disponível
@@ -844,40 +822,6 @@ export function YouTubePlayerView({
                 }
               }
               if (stateCode === ENDED) {
-                if (video.listId && Date.now() - lastAutoAdvanceMs >= 800) {
-                  try {
-                    const plArr = refreshPlaylistCache(event.target);
-                    let plIdx = typeof rawTarget.getPlaylistIndex === 'function' ? rawTarget.getPlaylistIndex() : -1;
-                    if (plArr.length > 0 && (plIdx < 0 || plIdx >= plArr.length)) {
-                      plIdx = plArr.indexOf(lastTrackId);
-                    }
-                    if (plArr.length > 0 && plIdx >= 0 && plIdx + 1 < plArr.length) {
-                      const nextIdx = plIdx + 1;
-                      const nextId = plArr[nextIdx];
-                      lastAutoAdvanceMs = Date.now();
-                      awaitingPlaylistTargetId = '';
-                      awaitingDeadlineMs = 0;
-                      lastTrackId = nextId;
-                      if (typeof rawTarget.playVideoAt === 'function') {
-                        rawTarget.playVideoAt(nextIdx);
-                      } else {
-                        rawTarget.nextVideo?.();
-                      }
-                      onLocalVideoChangedRef.current?.(nextId, undefined);
-                    } else if (plArr.length === 0 || plIdx < 0) {
-                      lastAutoAdvanceMs = Date.now();
-                      awaitingPlaylistTargetId = '';
-                      awaitingDeadlineMs = 0;
-                      rawTarget.nextVideo?.();
-                    }
-                  } catch {
-                    try {
-                      rawTarget.nextVideo?.();
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }
                 return;
               }
               if (Date.now() < suppressLocalUntilRef.current) {
@@ -922,7 +866,7 @@ export function YouTubePlayerView({
             },
           },
         };
-        if (!video.listId && video.videoId) {
+        if (video.videoId) {
           playerConfig.videoId = video.videoId;
         }
         const player = new YT.Player(mountContainer, playerConfig);
@@ -1497,16 +1441,7 @@ export function YouTubePlayerView({
                   : 'w-full max-w-3xl mx-auto relative'
             }
           >
-            {!isInPip && !isFullscreenLandscape && !isMinimized && video?.listId ? (
-              <div
-                data-pip-hide="true"
-                className="absolute bottom-full left-0 pb-2 pointer-events-none z-10 flex items-center justify-start"
-              >
-                <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  Playlist
-                </span>
-              </div>
-            ) : null}
+
             <div
               ref={playerSlotWrapperRef}
               data-pip-video={isInPip ? 'true' : undefined}

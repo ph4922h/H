@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowLeft,
   FlashlightOff,
@@ -51,6 +51,34 @@ function FlashlightOnIcon({ className = 'w-5 h-5' }: { className?: string }) {
   );
 }
 
+export function RemoteTouchControlIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Celular na ponta do dedo indicador (à esquerda) */}
+      <rect x="2.2" y="4.2" width="6.4" height="15.6" rx="1.4" />
+      <line x1="4.7" y1="6.4" x2="6.1" y2="6.4" strokeWidth="1.4" />
+      <line x1="4.6" y1="17.6" x2="6.2" y2="17.6" strokeWidth="1.4" />
+      {/* Ponto de toque na tela do celular */}
+      <circle cx="8.6" cy="10.4" r="0.9" fill="currentColor" stroke="none" />
+      {/* Mão com o dedo indicador estendido para a esquerda */}
+      <path d="M15.8 9.2H10.2a1.3 1.3 0 0 0 0 2.6h4.2" />
+      <path d="M14.4 11.8h-1.8a1.25 1.25 0 0 0 0 2.5h1.9" />
+      <path d="M14.5 14.3h-1.2a1.2 1.2 0 0 0 0 2.4h2.1" />
+      <path d="M15.4 16.7h.8a4.2 4.2 0 0 0 4.2-4.2v-.8a4 4 0 0 0-3.2-3.9l-1.4-.3a1.35 1.35 0 0 0-1.6 1.3v.4" />
+      <path d="M15.8 9.2V8.1a1.1 1.1 0 0 1 1.1-1.1" />
+    </svg>
+  );
+}
+
 interface FullscreenScreenViewerProps {
   stream: MediaStream | null;
   label?: string;
@@ -86,6 +114,14 @@ interface FullscreenScreenViewerProps {
   onToggleLocalCamera?: () => void;
   onToggleTorch?: () => void;
   onSwitchCamera?: () => void;
+  remoteControlAvailable?: boolean | null;
+  remoteControlFeedback?: string | null;
+  onSendRemoteTouch?: (
+    payload:
+      | { type: 'remote_control_ping' }
+      | { type: 'remote_tap'; x: number; y: number }
+      | { type: 'remote_swipe'; points: Array<[number, number]>; durationMs: number },
+  ) => boolean;
   onExit: () => void;
 }
 
@@ -124,6 +160,9 @@ export function FullscreenScreenViewer({
   torchPending = false,
   onToggleTorch,
   onSwitchCamera,
+  remoteControlAvailable = null,
+  remoteControlFeedback = null,
+  onSendRemoteTouch,
   onExit,
 }: FullscreenScreenViewerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -132,6 +171,17 @@ export function FullscreenScreenViewer({
   const [localVisorDisabled, setLocalVisorDisabled] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
+  const [remoteControlActive, setRemoteControlActive] = useState(false);
+  const [touchRipples, setTouchRipples] = useState<Array<{ id: number; x: number; y: number }>>([]);
+  const rippleIdRef = useRef(0);
+  const touchGestureRef = useRef<{
+    pointerId: number;
+    startTime: number;
+    startClientX: number;
+    startClientY: number;
+    points: Array<[number, number]>;
+    movedPx: number;
+  } | null>(null);
   const remoteMutedRef = useRef(remoteMuted);
   remoteMutedRef.current = remoteMuted;
 
@@ -454,6 +504,109 @@ export function FullscreenScreenViewer({
     }
   };
 
+  const mapClientToVideoNorm = (clientX: number, clientY: number): [number, number] | null => {
+    const el = videoRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const vw = el.videoWidth > 0 ? el.videoWidth : rect.width;
+    const vh = el.videoHeight > 0 ? el.videoHeight : rect.height;
+    const scale = Math.min(rect.width / vw, rect.height / vh);
+    const renderedW = vw * scale;
+    const renderedH = vh * scale;
+    const offsetX = rect.left + (rect.width - renderedW) / 2;
+    const offsetY = rect.top + (rect.height - renderedH) / 2;
+    const nx = (clientX - offsetX) / renderedW;
+    const ny = (clientY - offsetY) / renderedH;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+    return [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
+  };
+
+  const spawnTouchRipple = (clientX: number, clientY: number) => {
+    const id = ++rippleIdRef.current;
+    setTouchRipples((prev) => [...prev.slice(-4), { id, x: clientX, y: clientY }]);
+    window.setTimeout(() => {
+      setTouchRipples((prev) => prev.filter((item) => item.id !== id));
+    }, 450);
+  };
+
+  const handleRemotePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!remoteControlActive || !isScreenShare || isInPictureInPicture || showBlackScreen || !onSendRemoteTouch) {
+      return;
+    }
+    const norm = mapClientToVideoNorm(event.clientX, event.clientY);
+    if (!norm) return;
+    event.stopPropagation();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+    touchGestureRef.current = {
+      pointerId: event.pointerId,
+      startTime: Date.now(),
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      points: [norm],
+      movedPx: 0,
+    };
+  };
+
+  const handleRemotePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const g = touchGestureRef.current;
+    if (!g || g.pointerId !== event.pointerId) return;
+    const norm = mapClientToVideoNorm(event.clientX, event.clientY);
+    if (!norm) return;
+    const dx = event.clientX - g.startClientX;
+    const dy = event.clientY - g.startClientY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > g.movedPx) g.movedPx = dist;
+    const prev = g.points[g.points.length - 1];
+    if (!prev || Math.hypot(norm[0] - prev[0], norm[1] - prev[1]) >= 0.015) {
+      if (g.points.length < 24) {
+        g.points.push(norm);
+      } else {
+        g.points[g.points.length - 1] = norm;
+      }
+    }
+  };
+
+  const handleRemotePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const g = touchGestureRef.current;
+    if (!g || g.pointerId !== event.pointerId) return;
+    touchGestureRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+    const endNorm = mapClientToVideoNorm(event.clientX, event.clientY) ?? g.points[g.points.length - 1];
+    spawnTouchRipple(event.clientX, event.clientY);
+    if (!onSendRemoteTouch || !endNorm) return;
+    if (g.movedPx < 10) {
+      onSendRemoteTouch({ type: 'remote_tap', x: endNorm[0], y: endNorm[1] });
+    } else {
+      const pts = g.points.slice();
+      const last = pts[pts.length - 1];
+      if (!last || last[0] !== endNorm[0] || last[1] !== endNorm[1]) {
+        pts.push(endNorm);
+      }
+      const durationMs = Math.max(80, Math.min(1200, Date.now() - g.startTime));
+      onSendRemoteTouch({ type: 'remote_swipe', points: pts, durationMs });
+    }
+  };
+
+  const handleToggleRemoteControl = () => {
+    setRemoteControlActive((prev) => {
+      const next = !prev;
+      if (next) {
+        setControlsVisible(true);
+        onSendRemoteTouch?.({ type: 'remote_control_ping' });
+      }
+      return next;
+    });
+  };
+
   const handleEnterPipClick = () => {
     const el = videoRef.current;
     const w = el && el.videoWidth > 0 ? el.videoWidth : 9;
@@ -472,6 +625,29 @@ export function FullscreenScreenViewer({
         isInPictureInPicture ? 'p-0 m-0 border-0' : 'p-1 sm:p-1.5'
       }`}
     >
+      {isScreenShare && remoteControlActive && !isInPictureInPicture && !showBlackScreen ? (
+        <div
+          data-testid="screen_share_remote_touch_layer"
+          onPointerDown={handleRemotePointerDown}
+          onPointerMove={handleRemotePointerMove}
+          onPointerUp={handleRemotePointerUp}
+          onPointerCancel={() => {
+            touchGestureRef.current = null;
+          }}
+          onClick={(event) => event.stopPropagation()}
+          className="fixed inset-0 z-[10] touch-none cursor-crosshair"
+        />
+      ) : null}
+
+      {touchRipples.map((r) => (
+        <span
+          key={r.id}
+          aria-hidden="true"
+          style={{ left: r.x - 20, top: r.y - 20 }}
+          className="fixed z-[15] w-10 h-10 rounded-full border-2 border-[#5C94FF] bg-[#5C94FF]/20 pointer-events-none animate-ping"
+        />
+      ))}
+
       <video
         ref={videoRef}
         data-pip-video="true"
@@ -736,13 +912,22 @@ export function FullscreenScreenViewer({
         <div
           data-pip-hide="true"
           className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-opacity duration-200 ${
-            controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            controlsVisible || remoteControlActive ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           onClick={(event) => event.stopPropagation()}
         >
           {showCameraControls && controlFeedback ? (
             <p className="max-w-[calc(100vw-2rem)] px-3 py-1 rounded-2xl bg-black/75 border border-white/15 text-[11px] text-[#C5CDDC] text-center break-words [overflow-wrap:anywhere]">
               {controlFeedback}
+            </p>
+          ) : null}
+          {isScreenShare && (remoteControlFeedback || remoteControlActive) ? (
+            <p className="max-w-[calc(100vw-2rem)] px-3 py-1 rounded-2xl bg-black/75 border border-white/15 text-[11px] text-[#C5CDDC] text-center break-words [overflow-wrap:anywhere]">
+              {remoteControlFeedback
+                ? remoteControlFeedback
+                : remoteControlAvailable === false
+                  ? 'Ative "Controle remoto da tela" em Acessibilidade no E.'
+                  : 'Controle por toque ativo'}
             </p>
           ) : null}
 
@@ -773,6 +958,26 @@ export function FullscreenScreenViewer({
                 }`}
               >
                 <MessageSquare className={`w-5 h-5 ${messageOpen ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`} aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {isScreenShare && onSendRemoteTouch ? (
+              <button
+                type="button"
+                data-testid="screen_share_remote_control_toggle"
+                onClick={handleToggleRemoteControl}
+                aria-label={remoteControlActive ? 'Desativar controle por toque' : 'Ativar controle por toque'}
+                aria-pressed={remoteControlActive}
+                title={remoteControlActive ? 'Desativar controle por toque' : 'Controlar tela do E'}
+                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  remoteControlActive
+                    ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                }`}
+              >
+                <RemoteTouchControlIcon
+                  className={`w-5 h-5 ${remoteControlActive ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`}
+                />
               </button>
             ) : null}
 
