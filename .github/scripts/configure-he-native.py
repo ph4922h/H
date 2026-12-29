@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 28
-TARGET_VERSION_NAME = "1.4.5"
+TARGET_VERSION_CODE = 29
+TARGET_VERSION_NAME = "1.4.6"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -145,6 +145,7 @@ public class HeNativeBridgePlugin extends Plugin {
     private int youtubePrevNavBarColor = 0;
     private boolean youtubeSavedBarColors = false;
     private FrameLayout youtubeMiniVisorOverlay = null;
+    private View youtubeMiniVideoSpacer = null;
     private ImageButton youtubeMiniPlayPauseBtn = null;
     private int youtubeMiniVisorBottomPx = -1;
     private int youtubeBrowserNavBottomPx = 0;
@@ -427,12 +428,11 @@ public class HeNativeBridgePlugin extends Plugin {
                     inst.youtubeBrowserContainer.setVisibility(View.VISIBLE);
                     inst.youtubeBrowserContainer.bringToFront();
                 }
-                if (inst.youtubeMiniVisorOverlay != null && inst.youtubePlayerMinimized && inst.youtubePlayerHostVisible) {
-                    inst.youtubeMiniVisorOverlay.setVisibility(View.VISIBLE);
-                    inst.youtubeMiniVisorOverlay.bringToFront();
-                }
-                if (inst.youtubePlayerContainer != null && inst.youtubePlayerMinimized && inst.youtubePlayerHostVisible) {
-                    inst.youtubePlayerContainer.bringToFront();
+                if (inst.youtubePlayerContainer != null && (inst.isYouTubeBrowserVisible() || inst.youtubePlayerMinimized) && !youtubePipActive) {
+                    FrameLayout cfPip = activity.findViewById(android.R.id.content);
+                    if (cfPip != null) {
+                        inst.positionMiniVisorAndPlayer(activity, cfPip);
+                    }
                 }
             }
             if (inst != null && inst.youtubePlayerContainer != null) {
@@ -567,7 +567,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     instance.youtubePlayerContainer.invalidateOutline();
                     instance.youtubePlayerContainer.invalidate();
                 }
-                if (instance.isYouTubeBrowserVisible() && instance.youtubePlayerContainer != null && !youtubePipActive) {
+                if ((instance.isYouTubeBrowserVisible() || instance.youtubePlayerMinimized) && instance.youtubePlayerContainer != null && !youtubePipActive) {
                     FrameLayout cf = activity.findViewById(android.R.id.content);
                     if (cf != null) {
                         instance.positionMiniVisorAndPlayer(activity, cf);
@@ -1319,6 +1319,7 @@ public class HeNativeBridgePlugin extends Plugin {
     private void destroyMiniVisorOverlay() {
         FrameLayout visor = youtubeMiniVisorOverlay;
         youtubeMiniVisorOverlay = null;
+        youtubeMiniVideoSpacer = null;
         youtubeMiniPlayPauseBtn = null;
         youtubeLastMiniBottomSavedPx = -1;
         youtubeLastMiniIconPlaying = -1;
@@ -1350,7 +1351,6 @@ public class HeNativeBridgePlugin extends Plugin {
         final int innerVideoH = visorH - innerPad * 2;
         final int videoW = (int) Math.round(innerVideoH * 16.0d / 9.0d) + innerPad;
         final int btnSize = (int) Math.round(48 * density);
-        final int btnGap = (int) Math.round(14 * density);
 
         final int touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
         final float[] dragState = new float[2];
@@ -1358,20 +1358,27 @@ public class HeNativeBridgePlugin extends Plugin {
         FrameLayout visor = new FrameLayout(activity) {
             @Override
             public boolean onInterceptTouchEvent(MotionEvent ev) {
+                if (ev == null) return false;
                 int action = ev.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
                     dragState[0] = ev.getRawY();
                     Activity act = getActivity();
+                    FrameLayout cf = act != null ? act.findViewById(android.R.id.content) : null;
                     float d = act != null ? act.getResources().getDisplayMetrics().density : density;
-                    int baseBottom = isYouTubeBrowserVisible() ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(act);
+                    int rawNav = isYouTubeBrowserVisible() ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(act);
+                    int padB = cf != null ? cf.getPaddingBottom() : 0;
+                    int effectiveNav = Math.max(0, rawNav - padB);
                     dragState[1] = youtubeMiniVisorBottomPx >= 0
                         ? youtubeMiniVisorBottomPx
-                        : (int) (16 * d) + baseBottom;
+                        : (int) Math.round(16 * d) + effectiveNav;
                     isDragging[0] = false;
                     return false;
                 } else if (action == MotionEvent.ACTION_MOVE) {
                     if (Math.abs(ev.getRawY() - dragState[0]) > touchSlop) {
                         isDragging[0] = true;
+                        if (getParent() != null) {
+                            getParent().requestDisallowInterceptTouchEvent(true);
+                        }
                         return true;
                     }
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -1382,18 +1389,23 @@ public class HeNativeBridgePlugin extends Plugin {
 
             @Override
             public boolean onTouchEvent(MotionEvent event) {
+                if (event == null) return false;
                 Activity act = getActivity();
                 if (act == null) return false;
                 FrameLayout cf = act.findViewById(android.R.id.content);
                 if (cf == null) return false;
                 float d = act.getResources().getDisplayMetrics().density;
-                int baseBottom = isYouTubeBrowserVisible() ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(act);
+                int rawNav = isYouTubeBrowserVisible() ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(act);
+                int padT = cf.getPaddingTop();
+                int padB = cf.getPaddingBottom();
+                int innerH = Math.max(1, cf.getHeight() - padT - padB);
+                int effectiveNav = Math.max(0, rawNav - padB);
                 int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
                     dragState[0] = event.getRawY();
                     dragState[1] = youtubeMiniVisorBottomPx >= 0
                         ? youtubeMiniVisorBottomPx
-                        : (int) (16 * d) + baseBottom;
+                        : (int) Math.round(16 * d) + effectiveNav;
                     isDragging[0] = false;
                     return true;
                 } else if (action == MotionEvent.ACTION_MOVE) {
@@ -1402,8 +1414,11 @@ public class HeNativeBridgePlugin extends Plugin {
                         return true;
                     }
                     isDragging[0] = true;
-                    int minBottom = (int) (16 * d) + baseBottom;
-                    int maxBottom = Math.max(minBottom, cf.getHeight() - visorH - (int) (80 * d));
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    int minBottom = (int) Math.round(16 * d) + effectiveNav;
+                    int maxBottom = Math.max(minBottom, innerH - visorH - (int) Math.round(72 * d));
                     youtubeMiniVisorBottomPx = Math.max(minBottom, Math.min(maxBottom, Math.round(dragState[1] + deltaY)));
                     positionMiniVisorAndPlayer(act, cf);
                     return true;
@@ -1420,6 +1435,7 @@ public class HeNativeBridgePlugin extends Plugin {
         visorBg.setStroke(Math.max(1, (int) density), Color.parseColor("#24FFFFFF"));
         visor.setBackground(visorBg);
         visor.setElevation(18f * density);
+        visor.setAlpha(1f);
         visor.setClickable(true);
         visor.setFocusable(false);
 
@@ -1434,8 +1450,8 @@ public class HeNativeBridgePlugin extends Plugin {
 
         LinearLayout controls = new LinearLayout(activity);
         controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.CENTER);
-        controls.setPadding((int) (8 * density), 0, (int) (8 * density), 0);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls.setPadding((int) Math.round(4 * density), 0, (int) Math.round(4 * density), 0);
 
         GradientDrawable neutralBtnBg = new GradientDrawable();
         neutralBtnBg.setColor(Color.parseColor("#171B24"));
@@ -1484,8 +1500,11 @@ public class HeNativeBridgePlugin extends Plugin {
                 notifyListeners("youtubePlayerEvent", ev, true);
             }
         });
-        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(btnSize, btnSize);
-        controls.addView(playPauseBtn, ppLp);
+        FrameLayout ppCell = new FrameLayout(activity);
+        FrameLayout.LayoutParams ppLp = new FrameLayout.LayoutParams(btnSize, btnSize);
+        ppLp.gravity = Gravity.CENTER;
+        ppCell.addView(playPauseBtn, ppLp);
+        controls.addView(ppCell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         GradientDrawable expandBtnBg = new GradientDrawable();
         expandBtnBg.setColor(Color.parseColor("#171B24"));
@@ -1506,9 +1525,11 @@ public class HeNativeBridgePlugin extends Plugin {
             ev.put("event", "expand_from_browser");
             notifyListeners("youtubePlayerEvent", ev, true);
         });
-        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(btnSize, btnSize);
-        expLp.leftMargin = btnGap;
-        controls.addView(expandBtn, expLp);
+        FrameLayout expCell = new FrameLayout(activity);
+        FrameLayout.LayoutParams expLp = new FrameLayout.LayoutParams(btnSize, btnSize);
+        expLp.gravity = Gravity.CENTER;
+        expCell.addView(expandBtn, expLp);
+        controls.addView(expCell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         GradientDrawable closeBtnBg = new GradientDrawable();
         closeBtnBg.setColor(Color.parseColor("#E6F43F5E"));
@@ -1529,9 +1550,11 @@ public class HeNativeBridgePlugin extends Plugin {
             ev.put("event", "end_session");
             notifyListeners("youtubePlayerEvent", ev, true);
         });
-        LinearLayout.LayoutParams clsLp = new LinearLayout.LayoutParams(btnSize, btnSize);
-        clsLp.leftMargin = btnGap;
-        controls.addView(closeBtn, clsLp);
+        FrameLayout clsCell = new FrameLayout(activity);
+        FrameLayout.LayoutParams clsLp = new FrameLayout.LayoutParams(btnSize, btnSize);
+        clsLp.gravity = Gravity.CENTER;
+        clsCell.addView(closeBtn, clsLp);
+        controls.addView(clsCell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         row.addView(controls, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         visor.addView(row, new FrameLayout.LayoutParams(
@@ -1547,6 +1570,7 @@ public class HeNativeBridgePlugin extends Plugin {
             visorH
         ));
         youtubeMiniVisorOverlay = visor;
+        youtubeMiniVideoSpacer = videoSpacer;
         youtubeMiniPlayPauseBtn = playPauseBtn;
     }
 
@@ -1569,19 +1593,34 @@ public class HeNativeBridgePlugin extends Plugin {
     private void positionMiniVisorAndPlayer(Activity activity, FrameLayout contentFrame) {
         FrameLayout container = youtubePlayerContainer;
         boolean browserVis = isYouTubeBrowserVisible();
-        if (!youtubePlayerMinimized || container == null || youtubePipActive || youtubeKeyboardVisible || (!browserVis && !youtubePlayerHostVisible)) {
+        if (container == null || youtubePipActive) {
             hideMiniVisorOverlay();
-            if (youtubeKeyboardVisible && container != null && !youtubePipActive) {
-                container.setVisibility(View.GONE);
-                lastYtVisible = false;
-            }
             return;
         }
+        if (browserVis) {
+            youtubePlayerMinimized = true;
+            if (youtubeKeyboardVisible) {
+                hideMiniVisorOverlay();
+                container.setVisibility(View.GONE);
+                lastYtVisible = false;
+                return;
+            }
+        } else if (!youtubePlayerMinimized || !youtubePlayerHostVisible) {
+            hideMiniVisorOverlay();
+            return;
+        }
+
         int contentW = contentFrame.getWidth();
         int contentH = contentFrame.getHeight();
-        if (contentW <= 0 || contentH <= 0) {
+        int padL = contentFrame.getPaddingLeft();
+        int padT = contentFrame.getPaddingTop();
+        int padR = contentFrame.getPaddingRight();
+        int padB = contentFrame.getPaddingBottom();
+        int innerW = contentW - padL - padR;
+        int innerH = contentH - padT - padB;
+        if (innerW <= 0 || innerH <= 0) {
             contentFrame.post(() -> {
-                if (youtubePlayerMinimized && youtubePlayerContainer != null && !youtubePipActive) {
+                if (youtubePlayerContainer != null && !youtubePipActive && (isYouTubeBrowserVisible() || youtubePlayerMinimized)) {
                     positionMiniVisorAndPlayer(activity, contentFrame);
                 }
             });
@@ -1592,33 +1631,56 @@ public class HeNativeBridgePlugin extends Plugin {
         if (visor == null) return;
 
         float density = activity.getResources().getDisplayMetrics().density;
-        int sideMargin = (int) Math.round(16 * density);
+        int baseSideMargin = (int) Math.round(16 * density);
+        int compactSideMargin = (int) Math.round(6 * density);
         int maxVisorW = (int) Math.round(448 * density);
-        int visorW = Math.max(200, Math.min(contentW - sideMargin * 2, maxVisorW));
+        int desiredMinW = (int) Math.round(280 * density);
+        int sideMargin = (innerW - baseSideMargin * 2 >= desiredMinW) ? baseSideMargin : compactSideMargin;
+        int visorW = Math.max(200, Math.min(innerW - sideMargin * 2, maxVisorW));
         int visorH = (int) Math.round(76 * density);
         int rightShift = (int) Math.round(10 * density);
-        int minRightGap = (int) Math.round(6 * density);
-        int visorLeft = Math.max(sideMargin, Math.min(contentW - visorW - minRightGap, (contentW - visorW) / 2 + rightShift));
-        int navBottom = browserVis ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(activity);
-        int minBottom = sideMargin + navBottom;
-        int maxBottom = Math.max(minBottom, contentH - visorH - (int) Math.round(80 * density));
+        int minRightGap = Math.max(compactSideMargin, (int) Math.round(6 * density));
+        int maxVisorLeft = Math.max(0, innerW - visorW - minRightGap);
+        int minVisorLeft = Math.min(sideMargin, maxVisorLeft);
+        int visorLeft = Math.max(minVisorLeft, Math.min(maxVisorLeft, (innerW - visorW) / 2 + rightShift));
+
+        int rawNavBottom = browserVis ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(activity);
+        int effectiveNavBottom = Math.max(0, rawNavBottom - padB);
+        int minBottom = (int) Math.round(16 * density) + effectiveNavBottom;
+        int maxBottom = Math.max(minBottom, innerH - visorH - (int) Math.round(72 * density));
         int bottomPx = youtubeMiniVisorBottomPx >= 0
             ? Math.max(minBottom, Math.min(maxBottom, youtubeMiniVisorBottomPx))
             : minBottom;
         youtubeMiniVisorBottomPx = bottomPx;
-        int visorTop = Math.max(0, contentH - bottomPx - visorH);
+        int visorTop = Math.max(0, Math.min(Math.max(0, innerH - visorH), innerH - bottomPx - visorH));
 
         int innerPad = (int) Math.round(4 * density);
         int videoH = Math.max(1, visorH - innerPad * 2);
-        int videoW = (int) Math.round(videoH * 16.0d / 9.0d);
+        int minControlsW = (int) Math.round(148 * density);
+        int maxVideoW = Math.max((int) Math.round(80 * density), visorW - innerPad * 2 - minControlsW);
+        int videoW = Math.min(maxVideoW, (int) Math.round(videoH * 16.0d / 9.0d));
         int videoLeft = visorLeft + innerPad;
         int videoTop = visorTop + innerPad;
+
+        if (youtubeMiniVideoSpacer != null) {
+            ViewGroup.LayoutParams spLp = youtubeMiniVideoSpacer.getLayoutParams();
+            int targetSpacerW = videoW + innerPad;
+            if (spLp != null && spLp.width != targetSpacerW) {
+                spLp.width = targetSpacerW;
+                youtubeMiniVideoSpacer.setLayoutParams(spLp);
+            }
+        }
+
         boolean geomChanged = visor.getVisibility() != View.VISIBLE
             || container.getVisibility() != View.VISIBLE
+            || visor.getParent() != contentFrame
+            || container.getParent() != contentFrame
             || visorW != youtubeLastVisorW
             || visorH != youtubeLastVisorH
             || visorLeft != youtubeLastVisorLeft
             || visorTop != youtubeLastVisorTop
+            || videoLeft != lastYtPxLeft
+            || videoTop != lastYtPxTop
             || videoW != lastYtPxWidth
             || videoH != lastYtPxHeight;
 
@@ -1630,7 +1692,10 @@ public class HeNativeBridgePlugin extends Plugin {
             visorLp.leftMargin = visorLeft;
             visorLp.topMargin = visorTop;
             visor.setLayoutParams(visorLp);
+            visor.setElevation(18f * density);
+            visor.setAlpha(1f);
             visor.setVisibility(View.VISIBLE);
+            visor.requestLayout();
 
             FrameLayout.LayoutParams playerLp = new FrameLayout.LayoutParams(videoW, videoH);
             playerLp.gravity = Gravity.TOP | Gravity.START;
@@ -1638,7 +1703,9 @@ public class HeNativeBridgePlugin extends Plugin {
             playerLp.topMargin = videoTop;
             container.setLayoutParams(playerLp);
             container.setElevation(22f * density);
+            container.setAlpha(1f);
             container.setVisibility(View.VISIBLE);
+            container.requestLayout();
             applyCornerOutline(container, activity, 0.0d);
             if (youtubeCornerMaskView != null) {
                 youtubeCornerMaskView.setVisibility(View.VISIBLE);
@@ -1694,10 +1761,7 @@ public class HeNativeBridgePlugin extends Plugin {
             return false;
         }
         String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
-        if ("/feed/library".equals(path) || path.startsWith("/feed/library/")
-                || "/feed/you".equals(path) || path.startsWith("/feed/you/")
-                || "/feed/history".equals(path) || path.startsWith("/feed/history/")
-                || "/feed/playlists".equals(path) || path.startsWith("/feed/playlists/")) {
+        if ("/feed/playlists".equals(path) || path.startsWith("/feed/playlists/")) {
             return true;
         }
         if (("/playlist".equals(path) || path.startsWith("/playlist/")) && uri.getQueryParameter("v") == null) {
@@ -1749,11 +1813,11 @@ public class HeNativeBridgePlugin extends Plugin {
             + "};"
             + "}"
             + "var isShortsHref=function(h){if(!h)return false;try{var u=new URL(h,location.href);var p=(u.pathname||'').toLowerCase();return p==='/shorts'||p.indexOf('/shorts/')===0;}catch(e){return (''+h).toLowerCase().indexOf('/shorts')!==-1;}};"
-            + "var isBlockedLibraryOrPlaylistHref=function(h){if(!h)return false;try{var u=new URL(h,location.href);var p=(u.pathname||'').toLowerCase();if(p==='/feed/library'||p.indexOf('/feed/library/')===0||p==='/feed/you'||p.indexOf('/feed/you/')===0||p==='/feed/history'||p.indexOf('/feed/history/')===0||p==='/feed/playlists'||p.indexOf('/feed/playlists/')===0)return true;if((p==='/playlist'||p.indexOf('/playlist/')===0)&&!u.searchParams.get('v'))return true;var l=u.searchParams.get('list');if(l==='WL'||l==='LL'||l==='LM')return true;return false;}catch(e){var s=(''+h).toLowerCase();return s.indexOf('/feed/library')!==-1||s.indexOf('/feed/you')!==-1||s.indexOf('/playlist')!==-1;}};"
+            + "var isBlockedLibraryOrPlaylistHref=function(h){if(!h)return false;try{var u=new URL(h,location.href);var p=(u.pathname||'').toLowerCase();if(p==='/feed/playlists'||p.indexOf('/feed/playlists/')===0)return true;if((p==='/playlist'||p.indexOf('/playlist/')===0)&&!u.searchParams.get('v'))return true;var l=u.searchParams.get('list');if(l==='WL'||l==='LL'||l==='LM')return true;return false;}catch(e){var s=(''+h).toLowerCase();return s.indexOf('/feed/playlists')!==-1||s.indexOf('/playlist')!==-1||s.indexOf('list=wl')!==-1||s.indexOf('list=ll')!==-1||s.indexOf('list=lm')!==-1;}};"
             + "var styleId='he-block-shorts-style';"
             + "if(!document.getElementById(styleId)){"
             + "var st=document.createElement('style');st.id=styleId;"
-            + "st.textContent='a[href^=\\\"/shorts\\\"],a[href*=\\\"/shorts/\\\"],a[href^=\\\"/feed/library\\\"],a[href^=\\\"/feed/you\\\"],a[href^=\\\"/feed/history\\\"],a[href^=\\\"/feed/playlists\\\"],a[href^=\\\"/playlist\\\"],a[href*=\\\"/playlist?\\\"],a[href*=\\\"list=WL\\\"],a[href*=\\\"list=LL\\\"],a[href*=\\\"list=LM\\\"],ytm-compact-playlist-renderer,ytm-playlist-renderer,ytm-grid-playlist-renderer,ytm-playlist-card-renderer,ytd-playlist-renderer,ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]{pointer-events:none!important;opacity:0.25!important;}ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]{display:none!important;}';"
+            + "st.textContent='a[href^=\\\"/shorts\\\"],a[href*=\\\"/shorts/\\\"],a[href^=\\\"/feed/playlists\\\"],a[href^=\\\"/playlist\\\"],a[href*=\\\"/playlist?\\\"],a[href*=\\\"list=WL\\\"],a[href*=\\\"list=LL\\\"],a[href*=\\\"list=LM\\\"],ytm-compact-playlist-renderer,ytm-playlist-renderer,ytm-grid-playlist-renderer,ytm-playlist-card-renderer,ytd-playlist-renderer,ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]{pointer-events:none!important;opacity:0.25!important;}ytm-reel-shelf-renderer,ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]{display:none!important;}';"
             + "if(document.head)document.head.appendChild(st);"
             + "}"
             + "if(!document.getElementById('he-no-scrollbar')){"
@@ -1777,8 +1841,7 @@ public class HeNativeBridgePlugin extends Plugin {
             + "var tag=(el.tagName||'').toUpperCase();"
             + "var isPivot=tag.indexOf('PIVOT-BAR-ITEM')!==-1;"
             + "var isPlaylistCard=tag==='YTM-COMPACT-PLAYLIST-RENDERER'||tag==='YTM-PLAYLIST-RENDERER'||tag==='YTM-GRID-PLAYLIST-RENDERER'||tag==='YTM-PLAYLIST-CARD-RENDERER'||tag==='YTD-PLAYLIST-RENDERER';"
-            + "var isLibNav=txt==='biblioteca'||lbl==='biblioteca'||txt==='library'||lbl==='library'||txt==='você'||lbl==='você'||txt==='voce'||lbl==='voce'||txt==='you'||lbl==='you'||(isPivot&&(txt.indexOf('biblioteca')!==-1||txt.indexOf('library')!==-1||txt.indexOf('você')!==-1||txt.indexOf('voce')!==-1||txt==='you'));"
-            + "if(isShortsHref(href)||isBlockedLibraryOrPlaylistHref(href)||isPlaylistCard||isLibNav||txt==='shorts'||lbl==='shorts'||(isPivot&&txt.indexOf('shorts')!==-1)){"
+            + "if(isShortsHref(href)||isBlockedLibraryOrPlaylistHref(href)||isPlaylistCard||txt==='shorts'||lbl==='shorts'||(isPivot&&txt.indexOf('shorts')!==-1)){"
             + "el.style.pointerEvents='none';el.style.opacity='0.3';el.setAttribute('aria-disabled','true');el.setAttribute('data-he-shorts-disabled','true');"
             + "}}};"
             + "window.__heApplyShortsBlock=disableItems;"
@@ -1922,7 +1985,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     topBar.setPadding(padH, topInset + baseExtraTop, padH, padBottom);
                     Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
                     Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-                    boolean imeOpen = ime.bottom > Math.max(nav.bottom, (int) (40 * density));
+                    boolean imeOpen = ime.bottom > Math.max(nav.bottom + (int) (24 * density), (int) (120 * density));
                     youtubeKeyboardVisible = imeOpen;
                     youtubeBrowserNavBottomPx = nav.bottom;
                     int rawBottom = Math.max(nav.bottom, ime.bottom);
@@ -1932,7 +1995,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         : rawBottom;
                     int clampedBottom = Math.min(rawBottom, maxSafeBottom);
                     root.setPadding(bars.left, 0, bars.right, clampedBottom);
-                    if (youtubePlayerMinimized && youtubePlayerContainer != null && !youtubePipActive) {
+                    if ((isYouTubeBrowserVisible() || youtubePlayerMinimized) && youtubePlayerContainer != null && !youtubePipActive) {
                         positionMiniVisorAndPlayer(activity, contentFrame);
                     }
                     return insets;
@@ -2704,6 +2767,8 @@ public class HeNativeBridgePlugin extends Plugin {
                     youtubeLastVisorTop = Integer.MIN_VALUE;
                     youtubeLastVisorW = -1;
                     youtubeLastVisorH = -1;
+                    lastYtPxLeft = Integer.MIN_VALUE;
+                    lastYtPxTop = Integer.MIN_VALUE;
                     positionMiniVisorAndPlayer(act, cfAfter);
                 }
             } else {
@@ -3253,8 +3318,83 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "      var listId = '" + safeListId + "';");
         appendHtmlLine(sb, "      var listIndexZeroBased = " + (listIndexZeroBased >= 0 ? listIndexZeroBased : -1) + ";");
         appendHtmlLine(sb, "      var playlistPositioned = false;");
-        appendHtmlLine(sb, "      var awaitingPlaylistTargetId = (listId && videoId) ? videoId : '';");
+        appendHtmlLine(sb, "      var cachedPlaylist = [];");
+        appendHtmlLine(sb, "      var awaitingPlaylistTargetId = (listId && videoId && listIndexZeroBased < 0) ? videoId : '';");
+        appendHtmlLine(sb, "      var awaitingDeadlineMs = awaitingPlaylistTargetId ? (Date.now() + 4000) : 0;");
+        appendHtmlLine(sb, "      var lastAutoAdvanceMs = 0;");
         appendHtmlLine(sb, "      var lastTrackId = videoId;");
+        appendHtmlLine(sb, "      function clearExpiredAwait() { if (awaitingPlaylistTargetId && awaitingDeadlineMs > 0 && Date.now() > awaitingDeadlineMs) { awaitingPlaylistTargetId = ''; awaitingDeadlineMs = 0; } }");
+        appendHtmlLine(sb, "      function refreshPlaylistCache(target) { try { var plNow = target && target.getPlaylist ? target.getPlaylist() : null; if (plNow && plNow.length) { cachedPlaylist = plNow.slice(); } } catch (e) {} return cachedPlaylist; }");
+        appendHtmlLine(sb, "      function tryPositionPlaylist(target) {");
+        appendHtmlLine(sb, "        if (!listId || !videoId || listIndexZeroBased >= 0 || playlistPositioned) return;");
+        appendHtmlLine(sb, "        var pl = refreshPlaylistCache(target);");
+        appendHtmlLine(sb, "        if (!pl || !pl.length) return;");
+        appendHtmlLine(sb, "        playlistPositioned = true;");
+        appendHtmlLine(sb, "        var foundIdx = pl.indexOf(videoId);");
+        appendHtmlLine(sb, "        if (foundIdx > 0 && target && typeof target.cuePlaylist === 'function') {");
+        appendHtmlLine(sb, "          suppressUntilMs = Date.now() + 2500;");
+        appendHtmlLine(sb, "          awaitingPlaylistTargetId = videoId;");
+        appendHtmlLine(sb, "          awaitingDeadlineMs = Date.now() + 4000;");
+        appendHtmlLine(sb, "          target.cuePlaylist({ listType: 'playlist', list: listId, index: foundIdx });");
+        appendHtmlLine(sb, "        } else {");
+        appendHtmlLine(sb, "          awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "          awaitingDeadlineMs = 0;");
+        appendHtmlLine(sb, "          var actualId = (foundIdx === 0) ? pl[0] : '';");
+        appendHtmlLine(sb, "          try { var cv = target && target.getVideoData && target.getVideoData(); if (!actualId && cv && cv.video_id) actualId = cv.video_id; } catch (e) {}");
+        appendHtmlLine(sb, "          if (actualId) { lastTrackId = actualId; emit({ event: 'video_changed', videoId: actualId, title: '' }); }");
+        appendHtmlLine(sb, "        }");
+        appendHtmlLine(sb, "      }");
+        appendHtmlLine(sb, "      function emitTrackIfChanged(target) {");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          clearExpiredAwait();");
+        appendHtmlLine(sb, "          var vd = target && target.getVideoData && target.getVideoData();");
+        appendHtmlLine(sb, "          if (!vd || !vd.video_id) return;");
+        appendHtmlLine(sb, "          if (awaitingPlaylistTargetId) {");
+        appendHtmlLine(sb, "            if (vd.video_id === awaitingPlaylistTargetId) {");
+        appendHtmlLine(sb, "              awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "              awaitingDeadlineMs = 0;");
+        appendHtmlLine(sb, "              lastTrackId = vd.video_id;");
+        appendHtmlLine(sb, "              emit({ event: 'video_changed', videoId: vd.video_id, title: vd.title || '' });");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "          } else if (vd.video_id !== lastTrackId) {");
+        appendHtmlLine(sb, "            lastTrackId = vd.video_id;");
+        appendHtmlLine(sb, "            emit({ event: 'video_changed', videoId: vd.video_id, title: vd.title || '' });");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      }");
+        appendHtmlLine(sb, "      function advancePlaylistOnEnded(target) {");
+        appendHtmlLine(sb, "        if (!listId || !target) return false;");
+        appendHtmlLine(sb, "        if (Date.now() - lastAutoAdvanceMs < 800) return true;");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          var plArr = refreshPlaylistCache(target);");
+        appendHtmlLine(sb, "          var plIdx = -1;");
+        appendHtmlLine(sb, "          try { plIdx = typeof target.getPlaylistIndex === 'function' ? target.getPlaylistIndex() : -1; } catch (e) {}");
+        appendHtmlLine(sb, "          if (plArr && plArr.length && (plIdx < 0 || plIdx >= plArr.length)) { plIdx = plArr.indexOf(lastTrackId); }");
+        appendHtmlLine(sb, "          if (plArr && plArr.length && plIdx >= 0) {");
+        appendHtmlLine(sb, "            if (plIdx + 1 < plArr.length) {");
+        appendHtmlLine(sb, "              var nextIdx = plIdx + 1;");
+        appendHtmlLine(sb, "              var nextId = plArr[nextIdx];");
+        appendHtmlLine(sb, "              lastAutoAdvanceMs = Date.now();");
+        appendHtmlLine(sb, "              awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "              awaitingDeadlineMs = 0;");
+        appendHtmlLine(sb, "              lastTrackId = nextId;");
+        appendHtmlLine(sb, "              if (typeof target.playVideoAt === 'function') { target.playVideoAt(nextIdx); }");
+        appendHtmlLine(sb, "              else if (typeof target.nextVideo === 'function') { target.nextVideo(); }");
+        appendHtmlLine(sb, "              if (nextId) { emit({ event: 'video_changed', videoId: nextId, title: '' }); }");
+        appendHtmlLine(sb, "              return true;");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "            return false;");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "          if (typeof target.nextVideo === 'function') {");
+        appendHtmlLine(sb, "            lastAutoAdvanceMs = Date.now();");
+        appendHtmlLine(sb, "            awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "            awaitingDeadlineMs = 0;");
+        appendHtmlLine(sb, "            target.nextVideo();");
+        appendHtmlLine(sb, "            return true;");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) { try { if (typeof target.nextVideo === 'function') { lastAutoAdvanceMs = Date.now(); target.nextVideo(); return true; } } catch (e2) {} }");
+        appendHtmlLine(sb, "        return false;");
+        appendHtmlLine(sb, "      }");
         appendHtmlLine(sb, "      var preferredQuality = '" + safeQuality + "';");
         appendHtmlLine(sb, "      var embedOrigin = '" + embedOrigin + "';");
         appendHtmlLine(sb, "      var embedReferrer = '" + embedReferrer + "';");
@@ -3337,6 +3477,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "        try {");
         appendHtmlLine(sb, "          suppressUntilMs = Date.now() + 2500;");
         appendHtmlLine(sb, "          awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "          awaitingDeadlineMs = 0;");
         appendHtmlLine(sb, "          lastTrackId = nextVideoId;");
         appendHtmlLine(sb, "          if (listId && typeof player.getPlaylist === 'function' && typeof player.playVideoAt === 'function') {");
         appendHtmlLine(sb, "            var pl = player.getPlaylist();");
@@ -3381,25 +3522,12 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                hardenIframe(ev.target);");
         appendHtmlLine(sb, "                collectDiag('onReady');");
         appendHtmlLine(sb, "                try {");
+        appendHtmlLine(sb, "                  refreshPlaylistCache(ev.target);");
         appendHtmlLine(sb, "                  if (listId && videoId && listIndexZeroBased < 0 && !playlistPositioned) {");
-        appendHtmlLine(sb, "                    var pl = ev.target.getPlaylist && ev.target.getPlaylist();");
-        appendHtmlLine(sb, "                    if (pl && pl.length) {");
-        appendHtmlLine(sb, "                      var foundIdx = pl.indexOf(videoId);");
-        appendHtmlLine(sb, "                      playlistPositioned = true;");
-        appendHtmlLine(sb, "                      if (foundIdx > 0 && ev.target.cuePlaylist) {");
-        appendHtmlLine(sb, "                        suppressUntilMs = Date.now() + 2500;");
-        appendHtmlLine(sb, "                        awaitingPlaylistTargetId = videoId;");
-        appendHtmlLine(sb, "                        ev.target.cuePlaylist({ listType: 'playlist', list: listId, index: foundIdx });");
-        appendHtmlLine(sb, "                      } else if (foundIdx === 0) {");
-        appendHtmlLine(sb, "                        awaitingPlaylistTargetId = '';");
-        appendHtmlLine(sb, "                      } else if (ev.target.cueVideoById) {");
-        appendHtmlLine(sb, "                        suppressUntilMs = Date.now() + 2500;");
-        appendHtmlLine(sb, "                        awaitingPlaylistTargetId = videoId;");
-        appendHtmlLine(sb, "                        ev.target.cueVideoById({ videoId: videoId, startSeconds: 0 });");
-        appendHtmlLine(sb, "                      }");
-        appendHtmlLine(sb, "                    }");
+        appendHtmlLine(sb, "                    tryPositionPlaylist(ev.target);");
         appendHtmlLine(sb, "                  } else if (listId && videoId && listIndexZeroBased >= 0) {");
         appendHtmlLine(sb, "                    awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "                    awaitingDeadlineMs = 0;");
         appendHtmlLine(sb, "                  }");
         appendHtmlLine(sb, "                } catch (e) {}");
         appendHtmlLine(sb, "                try { ev.target.setPlaybackQuality(preferredQuality); } catch (e) {}");
@@ -3411,8 +3539,10 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                  if (listId) {");
         appendHtmlLine(sb, "                    var initVd = ev.target.getVideoData && ev.target.getVideoData();");
         appendHtmlLine(sb, "                    if (initVd && initVd.video_id) {");
+        appendHtmlLine(sb, "                      clearExpiredAwait();");
         appendHtmlLine(sb, "                      if (!awaitingPlaylistTargetId || initVd.video_id === awaitingPlaylistTargetId) {");
         appendHtmlLine(sb, "                        awaitingPlaylistTargetId = '';");
+        appendHtmlLine(sb, "                        awaitingDeadlineMs = 0;");
         appendHtmlLine(sb, "                        lastTrackId = initVd.video_id;");
         appendHtmlLine(sb, "                        emit({ event: 'video_changed', videoId: initVd.video_id, title: initVd.title || '' });");
         appendHtmlLine(sb, "                      }");
@@ -3423,7 +3553,9 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                progressTimer = setInterval(function() {");
         appendHtmlLine(sb, "                  if (!player || !player.getCurrentTime) return;");
         appendHtmlLine(sb, "                  try {");
-        appendHtmlLine(sb, "                    try { var vdTick = player.getVideoData && player.getVideoData(); if (vdTick && vdTick.video_id) { if (awaitingPlaylistTargetId) { if (vdTick.video_id === awaitingPlaylistTargetId) { awaitingPlaylistTargetId = ''; lastTrackId = vdTick.video_id; emit({ event: 'video_changed', videoId: vdTick.video_id, title: vdTick.title || '' }); } } else if (vdTick.video_id !== lastTrackId) { lastTrackId = vdTick.video_id; emit({ event: 'video_changed', videoId: vdTick.video_id, title: vdTick.title || '' }); } } } catch (e) {}");
+        appendHtmlLine(sb, "                    refreshPlaylistCache(player);");
+        appendHtmlLine(sb, "                    if (listId && !playlistPositioned && listIndexZeroBased < 0) { tryPositionPlaylist(player); }");
+        appendHtmlLine(sb, "                    emitTrackIfChanged(player);");
         appendHtmlLine(sb, "                    var t = Number(player.getCurrentTime() || 0);");
         appendHtmlLine(sb, "                    var d = 0; try { d = Number(player.getDuration() || 0); } catch (e) {}");
         appendHtmlLine(sb, "                    var isPl = !!(player.getPlayerState && player.getPlayerState() === 1);");
@@ -3433,30 +3565,26 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "              },");
         appendHtmlLine(sb, "              onStateChange: function(ev) {");
         appendHtmlLine(sb, "                try { var q = ev.target.getPlaybackQuality && ev.target.getPlaybackQuality(); if (q) emit({ event: 'quality', quality: q }); } catch (e) {}");
+        appendHtmlLine(sb, "                refreshPlaylistCache(ev.target);");
         appendHtmlLine(sb, "                if (ev.data === 1 || ev.data === 3) {");
-        appendHtmlLine(sb, "                  try { var vd = ev.target.getVideoData && ev.target.getVideoData(); if (vd && vd.video_id) { if (awaitingPlaylistTargetId) { if (vd.video_id === awaitingPlaylistTargetId) { awaitingPlaylistTargetId = ''; lastTrackId = vd.video_id; emit({ event: 'video_changed', videoId: vd.video_id, title: vd.title || '' }); } } else if (vd.video_id !== lastTrackId) { lastTrackId = vd.video_id; emit({ event: 'video_changed', videoId: vd.video_id, title: vd.title || '' }); } } } catch (e) {}");
+        appendHtmlLine(sb, "                  if (listId && !playlistPositioned && listIndexZeroBased < 0) { tryPositionPlaylist(ev.target); }");
+        appendHtmlLine(sb, "                  emitTrackIfChanged(ev.target);");
         appendHtmlLine(sb, "                }");
-        appendHtmlLine(sb, "                if (Date.now() < suppressUntilMs) return;");
+        appendHtmlLine(sb, "                if (ev.data === 5 && lastAutoAdvanceMs > 0 && Date.now() - lastAutoAdvanceMs < 3500) {");
+        appendHtmlLine(sb, "                  try { if (typeof ev.target.playVideo === 'function') ev.target.playVideo(); } catch (e) {}");
+        appendHtmlLine(sb, "                }");
         appendHtmlLine(sb, "                var pos = 0; try { pos = Number(ev.target.getCurrentTime() || 0); } catch (e) {}");
         appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
+        appendHtmlLine(sb, "                if (ev.data === 0) {");
+        appendHtmlLine(sb, "                  var advanced = advancePlaylistOnEnded(ev.target);");
+        appendHtmlLine(sb, "                  if (!advanced) { emit({ event: 'ended', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
+        appendHtmlLine(sb, "                  return;");
+        appendHtmlLine(sb, "                }");
+        appendHtmlLine(sb, "                if (Date.now() < suppressUntilMs) return;");
         appendHtmlLine(sb, "                if (ev.data === 1) {");
         appendHtmlLine(sb, "                  emit({ event: 'play', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 });");
         appendHtmlLine(sb, "                }");
         appendHtmlLine(sb, "                else if (ev.data === 2) { emit({ event: 'pause', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
-        appendHtmlLine(sb, "                else if (ev.data === 0) {");
-        appendHtmlLine(sb, "                  var advanced = false;");
-        appendHtmlLine(sb, "                  if (listId && player && typeof player.nextVideo === 'function') {");
-        appendHtmlLine(sb, "                    try {");
-        appendHtmlLine(sb, "                      var plArr = player.getPlaylist ? player.getPlaylist() : null;");
-        appendHtmlLine(sb, "                      var plIdx = player.getPlaylistIndex ? player.getPlaylistIndex() : -1;");
-        appendHtmlLine(sb, "                      if (!plArr || !plArr.length || plIdx < 0 || plIdx + 1 < plArr.length) {");
-        appendHtmlLine(sb, "                        player.nextVideo();");
-        appendHtmlLine(sb, "                        advanced = true;");
-        appendHtmlLine(sb, "                      }");
-        appendHtmlLine(sb, "                    } catch (e) { try { player.nextVideo(); advanced = true; } catch (e2) {} }");
-        appendHtmlLine(sb, "                  }");
-        appendHtmlLine(sb, "                  if (!advanced) { emit({ event: 'ended', positionSec: pos, durationSec: isFinite(dur) && dur > 0 ? dur : 0 }); }");
-        appendHtmlLine(sb, "                }");
         appendHtmlLine(sb, "              },");
         appendHtmlLine(sb, "              onPlaybackQualityChange: function(ev) { if (ev && ev.data) emit({ event: 'quality', quality: ev.data }); },");
         appendHtmlLine(sb, "              onError: function(ev) {");

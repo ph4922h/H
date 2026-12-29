@@ -14,8 +14,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   const appSrc = read('src/App.tsx');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 28/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.5"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 29/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.6"/);
 
   // Fullscreen & initial controls
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -27,7 +27,7 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
 
   // Playlist autoplay & listId support
   assert.match(nativePy, /YT_LIST_ID_PATTERN/);
-  assert.match(nativePy, /player\.nextVideo\(\)/);
+  assert.match(nativePy, /target\.nextVideo\(\)/);
   assert.match(nativePy, /payload\.put\("videoId", json\.optString\("videoId", ""\)\)/);
   assert.match(nativePy, /payload\.put\("title", json\.optString\("title", ""\)\)/);
 
@@ -149,18 +149,22 @@ test('v1.4.5 invariants: Erros 1-9 (no Tempo esgotado/error popup, playlist orde
   assert.match(nativePy, /createHomeDrawable/);
   assert.match(nativePy, /backBtn\.setImageDrawable\(createHomeDrawable/);
 
-  // Erro 4: Home-screen minimized visor unified with native overlay
+  // Erro 4: Home-screen minimized visor unified with native overlay while keeping playerHostRef mounted
   assert.match(nativePy, /youtubePlayerHostVisible/);
   assert.match(nativePy, /\(isYouTubeBrowserVisible\(\) \|\| youtubePlayerMinimized\) && !youtubePipActive/);
   assert.match(playerView, /if \(useNativePlayer && isMinimized && !isInPip\)/);
+  assert.match(playerView, /w-0 h-0 overflow-hidden opacity-0 pointer-events-none/);
+  assert.match(nativePy, /if \(browserVis\) \{\s*youtubePlayerMinimized = true;/);
 
   // Erro 5: SOFT_INPUT_ADJUST_NOTHING + clamped bottom padding so WebView never collapses
   assert.match(nativePy, /SOFT_INPUT_ADJUST_NOTHING/);
   assert.match(nativePy, /maxSafeBottom/);
 
-  // Erro 6: Library and playlists blocked like Shorts
+  // Erro 6: "You" / Library tab allowed, only playlists inside it blocked
   assert.match(nativePy, /isYouTubeLibraryOrPlaylistUri/);
   assert.match(nativePy, /isBlockedLibraryOrPlaylistHref/);
+  assert.doesNotMatch(nativePy, /"\/feed\/you"\.equals/);
+  assert.doesNotMatch(nativePy, /isLibNav=/);
 
   // Erro 8: Visor shifted right + drag allowed even from buttons
   assert.match(nativePy, /rightShift = \(int\) Math\.round\(10 \* density\)/);

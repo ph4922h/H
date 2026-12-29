@@ -741,7 +741,28 @@ export function YouTubePlayerView({
           }
         }
         let playlistPositioned = false;
+        let cachedPlaylist: string[] = [];
+        let lastTrackId = video.videoId;
+        let lastAutoAdvanceMs = 0;
         let awaitingPlaylistTargetId = video.listId && video.videoId && !video.listIndex ? video.videoId : '';
+        let awaitingDeadlineMs = awaitingPlaylistTargetId ? Date.now() + 4000 : 0;
+        const clearExpiredAwait = () => {
+          if (awaitingPlaylistTargetId && awaitingDeadlineMs > 0 && Date.now() > awaitingDeadlineMs) {
+            awaitingPlaylistTargetId = '';
+            awaitingDeadlineMs = 0;
+          }
+        };
+        const refreshPlaylistCache = (target: YTPlayerInstance): string[] => {
+          try {
+            const plNow = (target as unknown as { getPlaylist?: () => string[] }).getPlaylist?.();
+            if (Array.isArray(plNow) && plNow.length > 0) {
+              cachedPlaylist = plNow.slice();
+            }
+          } catch {
+            // ignore
+          }
+          return cachedPlaylist;
+        };
         const playerConfig: {
           videoId?: string;
           playerVars: Record<string, string | number>;
@@ -765,24 +786,26 @@ export function YouTubePlayerView({
                 }
                 if (video.listId && video.videoId && !video.listIndex && !playlistPositioned) {
                   const rawTarget = event.target as unknown as {
-                    getPlaylist?: () => string[];
                     cuePlaylist?: (cfg: { listType: string; list: string; index: number }) => void;
-                    cueVideoById?: (cfg: { videoId: string; startSeconds: number }) => void;
+                    getVideoData?: () => { video_id?: string; title?: string };
                   };
-                  const list = rawTarget.getPlaylist?.();
-                  if (Array.isArray(list) && list.length > 0) {
+                  const list = refreshPlaylistCache(event.target);
+                  if (list.length > 0) {
                     const idx = list.indexOf(video.videoId);
                     playlistPositioned = true;
                     if (idx > 0 && rawTarget.cuePlaylist) {
                       suppressLocalUntilRef.current = Date.now() + 2500;
                       awaitingPlaylistTargetId = video.videoId;
+                      awaitingDeadlineMs = Date.now() + 4000;
                       rawTarget.cuePlaylist({ listType: 'playlist', list: video.listId, index: idx });
-                    } else if (idx === 0) {
+                    } else {
                       awaitingPlaylistTargetId = '';
-                    } else if (rawTarget.cueVideoById) {
-                      suppressLocalUntilRef.current = Date.now() + 2500;
-                      awaitingPlaylistTargetId = video.videoId;
-                      rawTarget.cueVideoById({ videoId: video.videoId, startSeconds: 0 });
+                      awaitingDeadlineMs = 0;
+                      const actualId = idx === 0 ? list[0] : rawTarget.getVideoData?.()?.video_id;
+                      if (actualId) {
+                        lastTrackId = actualId;
+                        onLocalVideoChangedRef.current?.(actualId, rawTarget.getVideoData?.()?.title);
+                      }
                     }
                   }
                 }
@@ -801,25 +824,81 @@ export function YouTubePlayerView({
               const q = event.target.getPlaybackQuality?.();
               if (q) onLocalQualityRef.current(q);
 
-              if (Date.now() < suppressLocalUntilRef.current) {
-                return;
-              }
-              const pos = Number(event.target.getCurrentTime?.() ?? 0);
               const stateCode = event.data;
               const PLAYING = YT.PlayerState?.PLAYING ?? 1;
               const PAUSED = YT.PlayerState?.PAUSED ?? 2;
               const ENDED = YT.PlayerState?.ENDED ?? 0;
+              const CUED = YT.PlayerState?.CUED ?? 5;
+              const rawTarget = event.target as unknown as {
+                getVideoData?: () => { video_id?: string; title?: string };
+                getPlaylistIndex?: () => number;
+                playVideoAt?: (index: number) => void;
+                nextVideo?: () => void;
+              };
+              refreshPlaylistCache(event.target);
+              if (stateCode === CUED && lastAutoAdvanceMs > 0 && Date.now() - lastAutoAdvanceMs < 3500) {
+                try {
+                  event.target.playVideo();
+                } catch {
+                  // ignore
+                }
+              }
+              if (stateCode === ENDED) {
+                if (video.listId && Date.now() - lastAutoAdvanceMs >= 800) {
+                  try {
+                    const plArr = refreshPlaylistCache(event.target);
+                    let plIdx = typeof rawTarget.getPlaylistIndex === 'function' ? rawTarget.getPlaylistIndex() : -1;
+                    if (plArr.length > 0 && (plIdx < 0 || plIdx >= plArr.length)) {
+                      plIdx = plArr.indexOf(lastTrackId);
+                    }
+                    if (plArr.length > 0 && plIdx >= 0 && plIdx + 1 < plArr.length) {
+                      const nextIdx = plIdx + 1;
+                      const nextId = plArr[nextIdx];
+                      lastAutoAdvanceMs = Date.now();
+                      awaitingPlaylistTargetId = '';
+                      awaitingDeadlineMs = 0;
+                      lastTrackId = nextId;
+                      if (typeof rawTarget.playVideoAt === 'function') {
+                        rawTarget.playVideoAt(nextIdx);
+                      } else {
+                        rawTarget.nextVideo?.();
+                      }
+                      onLocalVideoChangedRef.current?.(nextId, undefined);
+                    } else if (plArr.length === 0 || plIdx < 0) {
+                      lastAutoAdvanceMs = Date.now();
+                      awaitingPlaylistTargetId = '';
+                      awaitingDeadlineMs = 0;
+                      rawTarget.nextVideo?.();
+                    }
+                  } catch {
+                    try {
+                      rawTarget.nextVideo?.();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }
+                return;
+              }
+              if (Date.now() < suppressLocalUntilRef.current) {
+                return;
+              }
+              const pos = Number(event.target.getCurrentTime?.() ?? 0);
 
               if (stateCode === PLAYING) {
                 try {
-                  const vData = (event.target as unknown as { getVideoData?: () => { video_id?: string; title?: string } }).getVideoData?.();
+                  clearExpiredAwait();
+                  const vData = rawTarget.getVideoData?.();
                   if (vData?.video_id) {
                     if (awaitingPlaylistTargetId) {
                       if (vData.video_id === awaitingPlaylistTargetId) {
                         awaitingPlaylistTargetId = '';
+                        awaitingDeadlineMs = 0;
+                        lastTrackId = vData.video_id;
                         onLocalVideoChangedRef.current?.(vData.video_id, vData.title);
                       }
-                    } else {
+                    } else if (vData.video_id !== lastTrackId) {
+                      lastTrackId = vData.video_id;
                       onLocalVideoChangedRef.current?.(vData.video_id, vData.title);
                     }
                   }
@@ -829,14 +908,6 @@ export function YouTubePlayerView({
                 onLocalPlayRef.current(pos);
               } else if (stateCode === PAUSED) {
                 onLocalPauseRef.current(pos);
-              } else if (stateCode === ENDED) {
-                if (video.listId) {
-                  try {
-                    (event.target as unknown as { nextVideo?: () => void }).nextVideo?.();
-                  } catch {
-                    // ignore
-                  }
-                }
               }
             },
             onPlaybackQualityChange: (event) => {
@@ -1249,14 +1320,19 @@ export function YouTubePlayerView({
     );
   }
 
-    // No Android nativo, o visor minimizado na tela inicial usa o mesmo overlay nativo do navegador YouTube (sem tela preta)
+  // No Android nativo, o visor minimizado usa o mesmo overlay nativo do navegador YouTube (sem tela preta),
+  // mantendo playerHostRef montado para não perder/derrubar a instância durante trocas de faixa ou minimização.
   if (useNativePlayer && isMinimized && !isInPip) {
     return (
       <div
         data-testid="youtube_player_minimized"
-        className="hidden"
+        className="fixed bottom-0 left-0 w-0 h-0 overflow-hidden opacity-0 pointer-events-none"
         aria-hidden="true"
-      />
+      >
+        <div ref={playerSlotWrapperRef} className="w-0 h-0 overflow-hidden">
+          <div ref={playerHostRef} className="w-0 h-0" />
+        </div>
+      </div>
     );
   }
 

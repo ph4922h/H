@@ -1063,6 +1063,7 @@ export function useYouTubeSession({
       selectedVideoRef.current = nextVideo;
       if (cur.videoId !== cleanId) {
         lastLocalSeekAtMsRef.current = Date.now();
+        lastLocalUserPauseAtMsRef.current = 0;
         localPositionRef.current = 0;
         setCurrentPositionSec(0);
       }
