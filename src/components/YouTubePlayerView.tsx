@@ -134,7 +134,7 @@ function loadOfficialYouTubeIframeApi(): Promise<YTNamespace> {
     const existingScript = document.getElementById('yt-official-iframe-api');
     const timeout = window.setTimeout(() => {
       ytApiLoadPromise = null;
-      reject(new Error('Tempo esgotado ao carregar a API oficial do YouTube.'));
+      reject(new Error('Não foi possível carregar a API oficial do YouTube.'));
     }, 15_000);
 
     const prevReady = window.onYouTubeIframeAPIReady;
@@ -320,7 +320,9 @@ export function YouTubePlayerView({
     pointerId: number;
     startY: number;
     startBottomPx: number;
+    moved: boolean;
   } | null>(null);
+  const suppressMiniClickRef = useRef(false);
   const fullscreenHistoryPushedRef = useRef(false);
   const miniplayerNoticeTimerRef = useRef<number | null>(null);
 
@@ -383,6 +385,20 @@ export function YouTubePlayerView({
         visible: shouldMountPlayer && viewportWidth > 0 && viewportHeight > 0,
         cornerRadiusDp: 0,
         isMinimized: false,
+        isFullscreen: false,
+      };
+    }
+    if (useNativePlayer && isMinimized && !isInPip) {
+      return {
+        left: 0,
+        top: 0,
+        width: 10,
+        height: 10,
+        viewportWidth,
+        viewportHeight,
+        visible: shouldMountPlayer,
+        cornerRadiusDp: 12,
+        isMinimized: true,
         isFullscreen: false,
       };
     }
@@ -725,6 +741,7 @@ export function YouTubePlayerView({
           }
         }
         let playlistPositioned = false;
+        let awaitingPlaylistTargetId = video.listId && video.videoId && !video.listIndex ? video.videoId : '';
         const playerConfig: {
           videoId?: string;
           playerVars: Record<string, string | number>;
@@ -750,13 +767,22 @@ export function YouTubePlayerView({
                   const rawTarget = event.target as unknown as {
                     getPlaylist?: () => string[];
                     cuePlaylist?: (cfg: { listType: string; list: string; index: number }) => void;
+                    cueVideoById?: (cfg: { videoId: string; startSeconds: number }) => void;
                   };
                   const list = rawTarget.getPlaylist?.();
-                  if (Array.isArray(list)) {
+                  if (Array.isArray(list) && list.length > 0) {
                     const idx = list.indexOf(video.videoId);
+                    playlistPositioned = true;
                     if (idx > 0 && rawTarget.cuePlaylist) {
-                      playlistPositioned = true;
+                      suppressLocalUntilRef.current = Date.now() + 2500;
+                      awaitingPlaylistTargetId = video.videoId;
                       rawTarget.cuePlaylist({ listType: 'playlist', list: video.listId, index: idx });
+                    } else if (idx === 0) {
+                      awaitingPlaylistTargetId = '';
+                    } else if (rawTarget.cueVideoById) {
+                      suppressLocalUntilRef.current = Date.now() + 2500;
+                      awaitingPlaylistTargetId = video.videoId;
+                      rawTarget.cueVideoById({ videoId: video.videoId, startSeconds: 0 });
                     }
                   }
                 }
@@ -788,7 +814,14 @@ export function YouTubePlayerView({
                 try {
                   const vData = (event.target as unknown as { getVideoData?: () => { video_id?: string; title?: string } }).getVideoData?.();
                   if (vData?.video_id) {
-                    onLocalVideoChangedRef.current?.(vData.video_id, vData.title);
+                    if (awaitingPlaylistTargetId) {
+                      if (vData.video_id === awaitingPlaylistTargetId) {
+                        awaitingPlaylistTargetId = '';
+                        onLocalVideoChangedRef.current?.(vData.video_id, vData.title);
+                      }
+                    } else {
+                      onLocalVideoChangedRef.current?.(vData.video_id, vData.title);
+                    }
                   }
                 } catch {
                   // ignore
@@ -1048,20 +1081,19 @@ export function YouTubePlayerView({
     return null;
   }
 
-  // Estados de pré-reprodução: aguardando confirmação, recusado, expirado ou erro
-  if (
-    phase === 'waiting_auth' ||
-    phase === 'rejected' ||
-    phase === 'expired' ||
-    phase === 'error'
-  ) {
+  // Nunca exibir pop-up/mensagem para erro ou tempo esgotado (Erros 1 e 7)
+  if (phase === 'expired' || phase === 'error') {
+    return null;
+  }
+
+  // Estados de pré-reprodução: aguardando confirmação ou recusado
+  if (phase === 'waiting_auth' || phase === 'rejected') {
     if (suppressStatusModal) {
       return null;
     }
 
     const isWaitingAuth = phase === 'waiting_auth';
-    const isRetryable =
-      phase === 'expired' || phase === 'rejected' || phase === 'error';
+    const isRetryable = phase === 'rejected';
     const handleCancelOrBack = () => {
       if (isWaitingAuth) {
         if (onCancelPendingAuth) {
@@ -1083,8 +1115,8 @@ export function YouTubePlayerView({
     );
     const barAnimKey = authExpiresAtMs ?? 'default';
 
-    // Para erros técnicos de carregamento do player (fora do fluxo de espera), exibe diagnóstico
-    const showErrorDetails = phase === 'error' && Boolean(debugInfo || errorMessage);
+    // Erros técnicos/tempo esgotado nunca exibem modal (Erros 1 e 7)
+    const showErrorDetails = false;
 
     return (
       <div
@@ -1107,22 +1139,12 @@ export function YouTubePlayerView({
 
           <div className="flex flex-col items-center justify-center gap-2">
             <h2
-              data-testid={
-                phase === 'expired'
-                  ? 'youtube_expired_message'
-                  : phase === 'error'
-                    ? 'youtube_error_message'
-                    : 'youtube_waiting_message'
-              }
+              data-testid="youtube_waiting_message"
               className="text-base font-semibold text-[#5C94FF] leading-snug"
             >
-              {phase === 'error'
-                ? 'Vídeo indisponível'
-                : phase === 'rejected'
-                  ? 'Solicitação recusada'
-                  : phase === 'expired'
-                    ? 'Tempo esgotado'
-                    : 'Aguardando Confirmação'}
+              {phase === 'rejected'
+                ? 'Solicitação recusada'
+                : 'Aguardando Confirmação'}
             </h2>
 
             {showErrorDetails && errorMessage ? (
@@ -1132,7 +1154,7 @@ export function YouTubePlayerView({
             ) : null}
           </div>
 
-          {phase === 'error' && useNativePlayer && debugInfo ? (
+          {false && useNativePlayer && debugInfo ? (
             <div className="text-left space-y-2">
               <button
                 type="button"
@@ -1227,7 +1249,18 @@ export function YouTubePlayerView({
     );
   }
 
-    // Player oficial do YouTube (casinha minimiza dentro do H; botão Miniplayer ativa PiP oficial na tela inicial)
+    // No Android nativo, o visor minimizado na tela inicial usa o mesmo overlay nativo do navegador YouTube (sem tela preta)
+  if (useNativePlayer && isMinimized && !isInPip) {
+    return (
+      <div
+        data-testid="youtube_player_minimized"
+        className="hidden"
+        aria-hidden="true"
+      />
+    );
+  }
+
+  // Player oficial do YouTube (casinha minimiza dentro do H; botão Miniplayer ativa PiP oficial na tela inicial)
   return (
     <div
       data-testid={
@@ -1251,6 +1284,7 @@ export function YouTubePlayerView({
         isMinimized
           ? {
               bottom: `calc(${miniBottomPx}px + env(safe-area-inset-bottom))`,
+              transform: 'translateX(10px)',
               touchAction: 'none',
             }
           : !isFullscreenLandscape && !isInPip
@@ -1260,38 +1294,52 @@ export function YouTubePlayerView({
               }
             : undefined
       }
+      onClickCapture={(e) => {
+        if (suppressMiniClickRef.current) {
+          suppressMiniClickRef.current = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
       onPointerDown={(e) => {
         if (!isMinimized) return;
-        const target = e.target as HTMLElement | null;
-        if (target?.closest('button')) return;
+        suppressMiniClickRef.current = false;
         miniDragRef.current = {
           pointerId: e.pointerId,
           startY: e.clientY,
           startBottomPx: miniBottomPx,
+          moved: false,
         };
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore if capture is unavailable
-        }
       }}
       onPointerMove={(e) => {
         if (!isMinimized || !miniDragRef.current || miniDragRef.current.pointerId !== e.pointerId) {
           return;
         }
         const deltaY = miniDragRef.current.startY - e.clientY;
+        if (!miniDragRef.current.moved) {
+          if (Math.abs(deltaY) <= 8) return;
+          miniDragRef.current.moved = true;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore if capture is unavailable
+          }
+        }
         const maxBottom = Math.max(16, window.innerHeight - 136);
         const nextBottom = Math.max(16, Math.min(maxBottom, miniDragRef.current.startBottomPx + deltaY));
         setMiniBottomPx(nextBottom);
       }}
       onPointerUp={(e) => {
         if (miniDragRef.current?.pointerId === e.pointerId) {
-          miniDragRef.current = null;
-          try {
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          } catch {
-            // ignore
+          if (miniDragRef.current.moved) {
+            suppressMiniClickRef.current = true;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
           }
+          miniDragRef.current = null;
         }
       }}
       onPointerCancel={(e) => {
@@ -1466,12 +1514,7 @@ export function YouTubePlayerView({
             </div>
           ) : (
             <div data-pip-hide="true" className="w-full max-w-3xl mx-auto space-y-3">
-              {connectionWarning && connectionWarning !== errorMessage && !connectionWarning.toLowerCase().includes("sincronizar") ? (
-                <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-200">
-                  <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{connectionWarning}</span>
-                </div>
-              ) : null}
+              {/* Avisos de erro/tempo esgotado suprimidos durante a reprodução (Erros 1 e 7) */}
 
 
               {/* Controles abaixo do vídeo: Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}

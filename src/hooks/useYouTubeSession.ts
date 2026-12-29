@@ -724,13 +724,10 @@ export function useYouTubeSession({
           return;
         }
 
-        // 4. Erro reportado pelo E (se for Timeout durante o vídeo, não fecha o vídeo no H)
+        // 4. Erro ou timeout reportado pelo E: nunca exibe pop-up, aviso ou fecha H (Erros 1 e 7)
         if (signal.status === 'error') {
-          const errCode = (signal.errorCode || '').toLowerCase();
-          const errMsg = signal.errorMessage || '';
-          const isTimeoutErr =
-            errCode.includes('timeout') ||
-            /timeout|tempo esgotado/i.test(errMsg);
+          setErrorMessage(null);
+          setConnectionWarning(null);
           const hasActiveVideo =
             Boolean(selectedVideoRef.current) &&
             (startedPlaybackOnceRef.current ||
@@ -739,16 +736,9 @@ export function useYouTubeSession({
               phaseRef.current === 'playing' ||
               phaseRef.current === 'paused' ||
               phaseRef.current === 'syncing');
-          if (isTimeoutErr && hasActiveVideo) {
-            setConnectionWarning(
-              errMsg || 'Tempo limite de conexão atingido — o vídeo permanece aberto.',
-            );
-            return;
+          if (!hasActiveVideo) {
+            resetLocalState('idle');
           }
-          setErrorMessage(
-            errMsg || 'Ocorreu um erro de reprodução no dispositivo E.',
-          );
-          setPhase('error');
           return;
         }
 
@@ -1103,10 +1093,9 @@ export function useYouTubeSession({
 
   const reportPlayerError = useCallback(
     async (code: string, message: string) => {
-      const normalizedCode = (code || '').toLowerCase();
-      const isTimeoutErr =
-        normalizedCode.includes('timeout') ||
-        /timeout|tempo esgotado/i.test(message || '');
+      // Nunca fecha H nem exibe pop-up ou aviso em erro/vídeo indisponível/timeout (Erros 1 e 7)
+      setErrorMessage(null);
+      setConnectionWarning(null);
       const hasActiveVideo =
         Boolean(selectedVideoRef.current) &&
         (startedPlaybackOnceRef.current ||
@@ -1115,21 +1104,17 @@ export function useYouTubeSession({
           phaseRef.current === 'playing' ||
           phaseRef.current === 'paused' ||
           phaseRef.current === 'syncing');
-      if (hasActiveVideo && (isTimeoutErr || normalizedCode === 'api_load_failed')) {
-        setConnectionWarning(
-          message || 'Tempo limite durante o vídeo — o player permanece aberto.',
-        );
+      if (hasActiveVideo) {
         return;
       }
-      setErrorMessage(message);
-      setPhase('error');
+      resetLocalState('idle');
       await pushSignal('error', {
         errorCode: code,
         errorMessage: message,
         hPlaying: false,
-      });
+      }).catch(() => {});
     },
-    [pushSignal],
+    [pushSignal, resetLocalState],
   );
 
   // Heartbeat periódico enviado como 'syncing' (NUNCA como um novo comando PLAY)

@@ -905,7 +905,15 @@ export function useHeRtcSession({
         }
         markCameraRecoveryTimedOut(false);
       } else {
+        const hadPendingOutgoing = Boolean(
+          callPcRef.current &&
+          callSignal.fromUid === userUid &&
+          !userEndedCallRef.current
+        );
         cleanupCallMedia();
+        if (callSignal.status === 'rejected' && hadPendingOutgoing) {
+          setCallError('Não foi possível iniciar a chamada no aparelho E.');
+        }
       }
     }
   }, [callSignal, cleanupCallMedia, clearCallTimeout, markCameraRecoveryTimedOut, userUid]);

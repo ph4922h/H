@@ -14,8 +14,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   const appSrc = read('src/App.tsx');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 27/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.4"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 28/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.5"/);
 
   // Fullscreen & initial controls
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -52,7 +52,7 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   assert.match(nativePy, /isEditableOrSearch/);
   assert.match(nativePy, /isNonVideoUiNode/);
   assert.match(nativePy, /VIDEO_CARD_TAGS/);
-  assert.match(nativePy, /SOFT_INPUT_ADJUST_RESIZE/);
+  assert.match(nativePy, /SOFT_INPUT_ADJUST_NOTHING/);
   assert.match(nativePy, /youtubeKeyboardVisible/);
   assert.match(nativePy, /dialogRoot\.setFocusableInTouchMode\(false\)/);
   assert.doesNotMatch(nativePy, /'https:\/\/www\.youtube\.com\/watch\?list='/);
@@ -67,8 +67,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   // Timeout during active video keeps video & app open
   assert.doesNotMatch(sessionHook, /errorCode: 'preparing_timeout'/);
   assert.match(sessionHook, /if \(phaseRef\.current !== 'waiting_auth' && phaseRef\.current !== 'idle'\)/);
-  assert.match(sessionHook, /if \(isTimeoutErr && hasActiveVideo\)/);
-  assert.match(sessionHook, /if \(hasActiveVideo && \(isTimeoutErr \|\| normalizedCode === 'api_load_failed'\)\)/);
+  assert.match(sessionHook, /if \(!hasActiveVideo\)/);
+  assert.match(sessionHook, /if \(hasActiveVideo\)/);
 
   // Tap highlight removal & touch reinit
   assert.match(nativePy, /he-no-tap-highlight/);
@@ -123,4 +123,52 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   assert.match(nativePy, /postDelayed\(\(\) -> \{\s*try \{\s*wv\.destroy\(\);/);
   assert.match(nativePy, /handleYouTubePipDismissedOnStop/);
   assert.match(nativePy, /wasInYouTubePip/);
+});
+
+test('v1.4.5 invariants: Erros 1-9 (no Tempo esgotado/error popup, playlist order guard, Home icon, unified visor, IME safe resize, library block, drag from buttons, call rejection feedback)', () => {
+  const nativePy = read('.github/scripts/configure-he-native.py');
+  const playerView = read('src/components/YouTubePlayerView.tsx');
+  const browserView = read('src/components/YouTubeBrowserView.tsx');
+  const sessionHook = read('src/hooks/useYouTubeSession.ts');
+  const rtcHook = read('src/hooks/useHeRtcSession.ts');
+
+  // Erro 1 & 7: Zero "Tempo esgotado" / "Vídeo indisponível" overlay/modal and silent render process recovery
+  assert.doesNotMatch(nativePy, /Tempo esgotado/);
+  assert.doesNotMatch(nativePy, /Vídeo indisponível/);
+  assert.doesNotMatch(playerView, /'Tempo esgotado'/);
+  assert.doesNotMatch(playerView, /'Vídeo indisponível'/);
+  assert.match(browserView, /phase === 'expired' \|\| phase === 'error'/);
+  assert.match(playerView, /if \(phase === 'expired' \|\| phase === 'error'\)/);
+  assert.doesNotMatch(nativePy, /O player do YouTube falhou ao reproduzir/);
+
+  // Erro 2: Playlist positioning never emits premature index 0 video_changed
+  assert.match(nativePy, /awaitingPlaylistTargetId/);
+  assert.match(playerView, /awaitingPlaylistTargetId/);
+
+  // Erro 3: House icon replaces back arrow inside YouTube browser
+  assert.match(nativePy, /createHomeDrawable/);
+  assert.match(nativePy, /backBtn\.setImageDrawable\(createHomeDrawable/);
+
+  // Erro 4: Home-screen minimized visor unified with native overlay
+  assert.match(nativePy, /youtubePlayerHostVisible/);
+  assert.match(nativePy, /\(isYouTubeBrowserVisible\(\) \|\| youtubePlayerMinimized\) && !youtubePipActive/);
+  assert.match(playerView, /if \(useNativePlayer && isMinimized && !isInPip\)/);
+
+  // Erro 5: SOFT_INPUT_ADJUST_NOTHING + clamped bottom padding so WebView never collapses
+  assert.match(nativePy, /SOFT_INPUT_ADJUST_NOTHING/);
+  assert.match(nativePy, /maxSafeBottom/);
+
+  // Erro 6: Library and playlists blocked like Shorts
+  assert.match(nativePy, /isYouTubeLibraryOrPlaylistUri/);
+  assert.match(nativePy, /isBlockedLibraryOrPlaylistHref/);
+
+  // Erro 8: Visor shifted right + drag allowed even from buttons
+  assert.match(nativePy, /rightShift = \(int\) Math\.round\(10 \* density\)/);
+  assert.match(nativePy, /public boolean onInterceptTouchEvent\(MotionEvent ev\)/);
+  assert.doesNotMatch(playerView, /if \(target\?\.closest\('button'\)\) return;/);
+  assert.match(playerView, /onClickCapture=/);
+
+  // Erro 9: Surface rejected call feedback instead of silent disappearance
+  assert.match(rtcHook, /hadPendingOutgoing/);
+  assert.match(sessionHook, /setErrorMessage\(null\)/);
 });

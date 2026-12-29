@@ -476,16 +476,24 @@ export function MediaModalBody({
 
   const handleStartClick = async (direction: MediaCallDirection) => {
     setIsSubmitting(true);
+    let failed = false;
     try {
       await onStartCall(isVideo ? 'video_call' : 'audio_call', direction);
+    } catch {
+      failed = true;
     } finally {
       if (submitTimerRef.current !== null) {
         window.clearTimeout(submitTimerRef.current);
-      }
-      submitTimerRef.current = window.setTimeout(() => {
-        setIsSubmitting(false);
         submitTimerRef.current = null;
-      }, 600);
+      }
+      if (failed) {
+        setIsSubmitting(false);
+      } else {
+        submitTimerRef.current = window.setTimeout(() => {
+          setIsSubmitting(false);
+          submitTimerRef.current = null;
+        }, 400);
+      }
     }
   };
 

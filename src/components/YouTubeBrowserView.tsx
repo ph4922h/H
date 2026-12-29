@@ -141,8 +141,10 @@ export function YouTubeBrowserView({
         remainingMs,
         totalMs: YOUTUBE_AUTH_TIMEOUT_MS,
       });
-    } else if (phase === 'expired' || phase === 'rejected' || phase === 'error') {
-      void updateNativeYouTubeAuthOverlay({ state: phase });
+    } else if (phase === 'rejected') {
+      void updateNativeYouTubeAuthOverlay({ state: 'rejected' });
+    } else if (phase === 'expired' || phase === 'error') {
+      void updateNativeYouTubeAuthOverlay({ state: 'hidden' });
     } else if (phase === 'idle' || phase === 'ending' || phase === 'ended') {
       void updateNativeYouTubeAuthOverlay({ state: 'hidden' });
     }
