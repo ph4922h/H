@@ -14,8 +14,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   const appSrc = read('src/App.tsx');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 30/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.7"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 31/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.8"/);
 
   // Fullscreen & initial controls
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -167,7 +167,7 @@ test('v1.4.5 invariants: Erros 1-9 (no Tempo esgotado/error popup, playlist orde
   assert.doesNotMatch(nativePy, /isLibNav=/);
 
   // Erro 8: Visor shifted right + drag allowed even from buttons
-  assert.match(nativePy, /rightShift = \(int\) Math\.round\(10 \* density\)/);
+  assert.match(nativePy, /int visorLeft = 0;/);
   assert.match(nativePy, /public boolean onInterceptTouchEvent\(MotionEvent ev\)/);
   assert.doesNotMatch(playerView, /if \(target\?\.closest\('button'\)\) return;/);
   assert.match(playerView, /onClickCapture=/);
@@ -204,4 +204,39 @@ test('v1.4.7 invariants: remote screen touch control icon + DataChannel, Home vi
   assert.match(nativePy, /resolveAndPlayFirstPlaylistVideo/);
   assert.match(browserView, /null,\s*null,/);
   assert.doesNotMatch(sessionHook, /extractYouTubeListId/);
+});
+
+test('v1.4.8 invariants: keyboard message box offset, no touch ripples/phrases, 3-button Android nav bar, PiP retention, flush-left visor with #11141B mask', () => {
+  const nativePy = read('.github/scripts/configure-he-native.py');
+  const viewer = read('src/components/FullscreenScreenViewer.tsx');
+  const rtcHook = read('src/hooks/useHeRtcSession.ts');
+
+  // 1. Message box rises above native Android IME keyboard via WindowInsets + visualViewport
+  assert.match(nativePy, /WindowInsetsCompat\.Type\.ime\(\)/);
+  assert.match(nativePy, /window\.__heImeOffsetPx=/);
+  assert.match(viewer, /he:keyboard/);
+  assert.match(viewer, /keyboardOffsetPx > 0/);
+
+  // 2. Huge blue touch ripple circle removed + "Controle por toque ativo" phrase removed
+  assert.doesNotMatch(viewer, /touchRipples|animate-ping/);
+  assert.doesNotMatch(viewer, /Controle por toque ativo/);
+
+  // 3. New upright hand+concentric rings icon + 3-button Android nav bar without background/gray press states
+  assert.match(viewer, /data-testid="screen_share_android_nav_bar"/);
+  assert.match(viewer, /data-testid="remote_nav_back"/);
+  assert.match(viewer, /data-testid="remote_nav_home"/);
+  assert.match(viewer, /data-testid="remote_nav_recents"/);
+  assert.match(viewer, /bg-transparent border-0 shadow-none/);
+  assert.match(viewer, /remote_nav/);
+  assert.match(rtcHook, /type: 'remote_nav'/);
+
+  // 4. Leaving app during screen share keeps WebRTC live in native Android PiP
+  assert.doesNotMatch(rtcHook, /bgScreenRetryPendingRef\.current = true;[\s\S]{0,80}markScreenRecoveryTimedOut\(\);[\s\S]{0,40}\}, \[markScreenRecoveryTimedOut\]\);/);
+  assert.match(nativePy, /boolean screenPipActive = HeNativeBridgePlugin\.isScreenSharePipEnabled\(\);/);
+
+  // 5. Visor extends flush-left with right-only rounding, video shifted right, and #11141B paper-mat mask
+  assert.match(nativePy, /int visorLeft = 0;/);
+  assert.match(nativePy, /int videoLeftPad = \(int\) Math\.round\(12 \* density\);/);
+  assert.match(nativePy, /setCornerRadii/);
+  assert.match(nativePy, /maskInsetPx = 2f \* maskDensity/);
 });

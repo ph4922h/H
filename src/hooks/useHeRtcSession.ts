@@ -714,12 +714,8 @@ export function useHeRtcSession({
   );
 
   const handleAppLeftDuringScreenShare = useCallback(() => {
-    if (userStoppedScreenRef.current || !screenViewOpenRef.current) return;
-    if (screenRecoveryStateRef.current === 'timed_out') return;
-    // Marca reconexão automática pendente caso o app saia de primeiro plano
-    bgScreenRetryPendingRef.current = true;
-    markScreenRecoveryTimedOut();
-  }, [markScreenRecoveryTimedOut]);
+    // Ao sair do aplicativo durante a transmissão de tela, mantém a conexão ativa em PiP nativo sem cortar o WebRTC
+  }, []);
 
   const handleAppReturnedDuringScreenShare = useCallback(() => {
     if (bgScreenRetryTimerRef.current !== null) {
@@ -2397,7 +2393,8 @@ export function useHeRtcSession({
     (payload:
       | { type: 'remote_control_ping' }
       | { type: 'remote_tap'; x: number; y: number }
-      | { type: 'remote_swipe'; points: Array<[number, number]>; durationMs: number },
+      | { type: 'remote_swipe'; points: Array<[number, number]>; durationMs: number }
+      | { type: 'remote_nav'; action: 'back' | 'home' | 'recents' },
     ): boolean => {
       const dc = screenDataChannelRef.current;
       if (!dc || dc.readyState !== 'open') {

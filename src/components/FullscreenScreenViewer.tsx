@@ -57,24 +57,20 @@ export function RemoteTouchControlIcon({ className = 'w-5 h-5' }: { className?: 
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.85"
+      strokeWidth="1.8"
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
       aria-hidden="true"
     >
-      {/* Celular na ponta do dedo indicador (à esquerda) */}
-      <rect x="2.2" y="4.2" width="6.4" height="15.6" rx="1.4" />
-      <line x1="4.7" y1="6.4" x2="6.1" y2="6.4" strokeWidth="1.4" />
-      <line x1="4.6" y1="17.6" x2="6.2" y2="17.6" strokeWidth="1.4" />
-      {/* Ponto de toque na tela do celular */}
-      <circle cx="8.6" cy="10.4" r="0.9" fill="currentColor" stroke="none" />
-      {/* Mão com o dedo indicador estendido para a esquerda */}
-      <path d="M15.8 9.2H10.2a1.3 1.3 0 0 0 0 2.6h4.2" />
-      <path d="M14.4 11.8h-1.8a1.25 1.25 0 0 0 0 2.5h1.9" />
-      <path d="M14.5 14.3h-1.2a1.2 1.2 0 0 0 0 2.4h2.1" />
-      <path d="M15.4 16.7h.8a4.2 4.2 0 0 0 4.2-4.2v-.8a4 4 0 0 0-3.2-3.9l-1.4-.3a1.35 1.35 0 0 0-1.6 1.3v.4" />
-      <path d="M15.8 9.2V8.1a1.1 1.1 0 0 1 1.1-1.1" />
+      {/* Dois anéis concêntricos de toque ao redor da ponta do indicador */}
+      <path d="M 8.5 8.1 A 2.9 2.9 0 1 1 12.5 8.1" />
+      <path d="M 8.4 10.6 A 4.9 4.9 0 1 1 12.6 10.6" />
+      {/* Indicador apontando para cima + polegar à esquerda + dedos dobrados e palma */}
+      <path d="M9.2 14.8V6.5a1.3 1.3 0 0 1 2.6 0v5.1" />
+      <path d="M11.8 11.4a1.2 1.2 0 0 1 2.4.1v1.4" />
+      <path d="M14.2 12.3a1.2 1.2 0 0 1 2.4.1v1.3" />
+      <path d="M16.6 13.2a1.15 1.15 0 0 1 2.3.2v3.3c0 3.1-2.2 5.3-5.2 5.3-2.4 0-4.2-1.2-5.4-3.4l-2.3-4.1a1.25 1.25 0 0 1 2.15-1.25l1.05 1.55" />
     </svg>
   );
 }
@@ -120,7 +116,8 @@ interface FullscreenScreenViewerProps {
     payload:
       | { type: 'remote_control_ping' }
       | { type: 'remote_tap'; x: number; y: number }
-      | { type: 'remote_swipe'; points: Array<[number, number]>; durationMs: number },
+      | { type: 'remote_swipe'; points: Array<[number, number]>; durationMs: number }
+      | { type: 'remote_nav'; action: 'back' | 'home' | 'recents' },
   ) => boolean;
   onExit: () => void;
 }
@@ -160,7 +157,7 @@ export function FullscreenScreenViewer({
   torchPending = false,
   onToggleTorch,
   onSwitchCamera,
-  remoteControlAvailable = null,
+  remoteControlAvailable: _remoteControlAvailable = null,
   remoteControlFeedback = null,
   onSendRemoteTouch,
   onExit,
@@ -172,8 +169,6 @@ export function FullscreenScreenViewer({
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [remoteControlActive, setRemoteControlActive] = useState(false);
-  const [touchRipples, setTouchRipples] = useState<Array<{ id: number; x: number; y: number }>>([]);
-  const rippleIdRef = useRef(0);
   const touchGestureRef = useRef<{
     pointerId: number;
     startTime: number;
@@ -360,21 +355,43 @@ export function FullscreenScreenViewer({
   }, [isInPictureInPicture, stream]);
 
   useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const syncKeyboardOffset = () => {
-      const hiddenBottom = Math.max(
-        0,
-        window.innerHeight - vv.height - vv.offsetTop,
-      );
-      setKeyboardOffsetPx(hiddenBottom);
+    const w = window as Window & { __heImeOffsetPx?: number };
+    let vvOffset = 0;
+    let nativeOffset = typeof w.__heImeOffsetPx === 'number' && Number.isFinite(w.__heImeOffsetPx)
+      ? Math.max(0, w.__heImeOffsetPx)
+      : 0;
+
+    const applyCombined = () => {
+      setKeyboardOffsetPx(Math.max(vvOffset, nativeOffset));
     };
-    syncKeyboardOffset();
-    vv.addEventListener('resize', syncKeyboardOffset);
-    vv.addEventListener('scroll', syncKeyboardOffset);
+
+    const vv = window.visualViewport;
+    const syncVv = () => {
+      if (!vv) {
+        vvOffset = 0;
+      } else {
+        vvOffset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      }
+      applyCombined();
+    };
+
+    const handleNativeKeyboard = (event: Event) => {
+      const detail = (event as CustomEvent<{ offsetPx?: number; visible?: boolean }>).detail;
+      const raw = typeof detail?.offsetPx === 'number' && Number.isFinite(detail.offsetPx)
+        ? Math.max(0, detail.offsetPx)
+        : 0;
+      nativeOffset = detail?.visible === false ? 0 : raw;
+      applyCombined();
+    };
+
+    syncVv();
+    vv?.addEventListener('resize', syncVv);
+    vv?.addEventListener('scroll', syncVv);
+    window.addEventListener('he:keyboard', handleNativeKeyboard);
     return () => {
-      vv.removeEventListener('resize', syncKeyboardOffset);
-      vv.removeEventListener('scroll', syncKeyboardOffset);
+      vv?.removeEventListener('resize', syncVv);
+      vv?.removeEventListener('scroll', syncVv);
+      window.removeEventListener('he:keyboard', handleNativeKeyboard);
     };
   }, []);
 
@@ -522,14 +539,6 @@ export function FullscreenScreenViewer({
     return [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
   };
 
-  const spawnTouchRipple = (clientX: number, clientY: number) => {
-    const id = ++rippleIdRef.current;
-    setTouchRipples((prev) => [...prev.slice(-4), { id, x: clientX, y: clientY }]);
-    window.setTimeout(() => {
-      setTouchRipples((prev) => prev.filter((item) => item.id !== id));
-    }, 450);
-  };
-
   const handleRemotePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!remoteControlActive || !isScreenShare || isInPictureInPicture || showBlackScreen || !onSendRemoteTouch) {
       return;
@@ -581,7 +590,6 @@ export function FullscreenScreenViewer({
       // ignore
     }
     const endNorm = mapClientToVideoNorm(event.clientX, event.clientY) ?? g.points[g.points.length - 1];
-    spawnTouchRipple(event.clientX, event.clientY);
     if (!onSendRemoteTouch || !endNorm) return;
     if (g.movedPx < 10) {
       onSendRemoteTouch({ type: 'remote_tap', x: endNorm[0], y: endNorm[1] });
@@ -638,15 +646,6 @@ export function FullscreenScreenViewer({
           className="fixed inset-0 z-[10] touch-none cursor-crosshair"
         />
       ) : null}
-
-      {touchRipples.map((r) => (
-        <span
-          key={r.id}
-          aria-hidden="true"
-          style={{ left: r.x - 20, top: r.y - 20 }}
-          className="fixed z-[15] w-10 h-10 rounded-full border-2 border-[#5C94FF] bg-[#5C94FF]/20 pointer-events-none animate-ping"
-        />
-      ))}
 
       <video
         ref={videoRef}
@@ -841,69 +840,123 @@ export function FullscreenScreenViewer({
         </div>
       ) : null}
 
-      {/* Caixa compacta de mensagem durante a transmissão de tela (sem cartão externo) */}
-      {isScreenShare && messageOpen && !isInPictureInPicture && !isTimedOut ? (
+      {/* Botões de navegação Android (no modo toque) + caixa de mensagem (acima do teclado quando aberto) */}
+      {isScreenShare && !isInPictureInPicture && !isTimedOut && (messageOpen || (remoteControlActive && !showBlackScreen)) ? (
         <div
           style={{
-            bottom: `calc(${keyboardOffsetPx}px + max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem)))`,
+            bottom: keyboardOffsetPx > 0
+              ? `${keyboardOffsetPx + 8}px`
+              : 'max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem))',
           }}
           data-pip-hide="true"
-          className="fixed inset-x-4 z-30 flex flex-col items-center gap-1.5 pointer-events-auto"
-          onClick={(event) => event.stopPropagation()}
+          className="fixed inset-x-4 z-30 flex flex-col items-center gap-2 pointer-events-none"
         >
-          {messageError ? (
-            <p className="w-fit max-w-[min(100%,28rem)] max-h-24 overflow-y-auto text-[11px] leading-snug text-amber-300 bg-[#11141B]/95 px-3.5 py-1.5 rounded-2xl text-center break-words [overflow-wrap:anywhere]">
-              {messageError}
-            </p>
-          ) : canCancelPending ? (
-            <button
-              type="button"
-              disabled={cancelingMessage}
-              onClick={() => void handleCancelPending()}
-              aria-label="Remover mensagem"
-              className="min-h-[36px] bg-[#11141B]/95 px-3.5 py-1 rounded-full text-[11px] font-medium text-red-500 hover:text-red-400 cursor-pointer disabled:opacity-50 shadow-lg transition-colors"
+          {remoteControlActive && !showBlackScreen ? (
+            <div
+              data-testid="screen_share_android_nav_bar"
+              className="flex items-center justify-center gap-9 pointer-events-auto"
+              onClick={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
             >
-              Remover mensagem
-            </button>
+              <button
+                type="button"
+                data-testid="remote_nav_back"
+                onClick={() => onSendRemoteTouch?.({ type: 'remote_nav', action: 'back' })}
+                aria-label="Voltar no dispositivo E"
+                className="min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
+                style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+                  <path d="M16.5 4.8 L6.2 12 L16.5 19.2 Z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-testid="remote_nav_home"
+                onClick={() => onSendRemoteTouch?.({ type: 'remote_nav', action: 'home' })}
+                aria-label="Tela inicial do dispositivo E"
+                className="min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
+                style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="7.2" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-testid="remote_nav_recents"
+                onClick={() => onSendRemoteTouch?.({ type: 'remote_nav', action: 'recents' })}
+                aria-label="Apps recentes do dispositivo E"
+                className="min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
+                style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+                  <rect x="5" y="5" width="14" height="14" rx="2.4" />
+                </svg>
+              </button>
+            </div>
           ) : null}
 
-          <form
-            onSubmit={(event) => void handleMessageSubmit(event)}
-            className="w-full max-w-md flex items-center gap-2"
-          >
-            <input
-              ref={messageInputRef}
-              type="text"
-              autoFocus
-                    value={messageText}
-              onPaste={handleMessagePaste}
-              onChange={(event) => {
-                setMessageText(event.target.value);
-                if (messageError) setMessageError(null);
-              }}
-              placeholder="Digite aqui…"
-              disabled={sendingMessage}
-              className="flex-1 min-w-0 min-h-[48px] rounded-full bg-[#11141B] px-4 text-sm text-[#F2F4F8] placeholder:text-[#7C879C] focus:outline-none shadow-xl"
-            />
-            <button
-              type="submit"
-              disabled={!messageText.trim() || sendingMessage}
-              aria-label="Enviar mensagem"
-              title="Enviar mensagem"
-              className="min-h-[48px] min-w-[48px] rounded-full bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xl"
+          {messageOpen ? (
+            <div
+              className="w-full flex flex-col items-center gap-1.5 pointer-events-auto"
+              onClick={(event) => event.stopPropagation()}
             >
-              <Send className="w-5 h-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setMessageOpen(false)}
-              aria-label="Fechar campo de mensagem"
-              title="Fechar"
-              className="min-h-[48px] min-w-[48px] rounded-full bg-[#11141B] text-[#C5CDDC] hover:text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xl"
-            >
-              <X className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-            </button>
-          </form>
+              {messageError ? (
+                <p className="w-fit max-w-[min(100%,28rem)] max-h-24 overflow-y-auto text-[11px] leading-snug text-amber-300 bg-[#11141B]/95 px-3.5 py-1.5 rounded-2xl text-center break-words [overflow-wrap:anywhere]">
+                  {messageError}
+                </p>
+              ) : canCancelPending ? (
+                <button
+                  type="button"
+                  disabled={cancelingMessage}
+                  onClick={() => void handleCancelPending()}
+                  aria-label="Remover mensagem"
+                  className="min-h-[36px] bg-[#11141B]/95 px-3.5 py-1 rounded-full text-[11px] font-medium text-red-500 hover:text-red-400 cursor-pointer disabled:opacity-50 shadow-lg transition-colors"
+                >
+                  Remover mensagem
+                </button>
+              ) : null}
+
+              <form
+                onSubmit={(event) => void handleMessageSubmit(event)}
+                className="w-full max-w-md flex items-center gap-2"
+              >
+                <input
+                  ref={messageInputRef}
+                  type="text"
+                  autoFocus
+                  value={messageText}
+                  onPaste={handleMessagePaste}
+                  onChange={(event) => {
+                    setMessageText(event.target.value);
+                    if (messageError) setMessageError(null);
+                  }}
+                  placeholder="Digite aqui…"
+                  disabled={sendingMessage}
+                  className="flex-1 min-w-0 min-h-[48px] rounded-full bg-[#11141B] px-4 text-sm text-[#F2F4F8] placeholder:text-[#7C879C] focus:outline-none shadow-xl"
+                />
+                <button
+                  type="submit"
+                  disabled={!messageText.trim() || sendingMessage}
+                  aria-label="Enviar mensagem"
+                  title="Enviar mensagem"
+                  className="min-h-[48px] min-w-[48px] rounded-full bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xl"
+                >
+                  <Send className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMessageOpen(false)}
+                  aria-label="Fechar campo de mensagem"
+                  title="Fechar"
+                  className="min-h-[48px] min-w-[48px] rounded-full bg-[#11141B] text-[#C5CDDC] hover:text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xl"
+                >
+                  <X className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+                </button>
+              </form>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -921,13 +974,9 @@ export function FullscreenScreenViewer({
               {controlFeedback}
             </p>
           ) : null}
-          {isScreenShare && (remoteControlFeedback || remoteControlActive) ? (
+          {isScreenShare && remoteControlFeedback ? (
             <p className="max-w-[calc(100vw-2rem)] px-3 py-1 rounded-2xl bg-black/75 border border-white/15 text-[11px] text-[#C5CDDC] text-center break-words [overflow-wrap:anywhere]">
-              {remoteControlFeedback
-                ? remoteControlFeedback
-                : remoteControlAvailable === false
-                  ? 'Ative "Controle remoto da tela" em Acessibilidade no E.'
-                  : 'Controle por toque ativo'}
+              {remoteControlFeedback}
             </p>
           ) : null}
 
@@ -971,13 +1020,11 @@ export function FullscreenScreenViewer({
                 title={remoteControlActive ? 'Desativar controle por toque' : 'Controlar tela do E'}
                 className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
                   remoteControlActive
-                    ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
-                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                    ? 'bg-[#5C94FF]/20 border-[#5C94FF] text-[var(--color-accent)]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-[var(--color-accent)]'
                 }`}
               >
-                <RemoteTouchControlIcon
-                  className={`w-5 h-5 ${remoteControlActive ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`}
-                />
+                <RemoteTouchControlIcon className="w-5 h-5 text-[var(--color-accent)]" />
               </button>
             ) : null}
 

@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 30
-TARGET_VERSION_NAME = "1.4.7"
+TARGET_VERSION_CODE = 31
+TARGET_VERSION_NAME = "1.4.8"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -1431,7 +1431,13 @@ public class HeNativeBridgePlugin extends Plugin {
         };
         GradientDrawable visorBg = new GradientDrawable();
         visorBg.setColor(Color.parseColor("#11141B"));
-        visorBg.setCornerRadius(16f * density);
+        float visorRadiusPx = 16f * density;
+        visorBg.setCornerRadii(new float[] {
+            0f, 0f,
+            visorRadiusPx, visorRadiusPx,
+            visorRadiusPx, visorRadiusPx,
+            0f, 0f
+        });
         visorBg.setStroke(Math.max(1, (int) density), Color.parseColor("#24FFFFFF"));
         visor.setBackground(visorBg);
         visor.setElevation(18f * density);
@@ -1631,18 +1637,11 @@ public class HeNativeBridgePlugin extends Plugin {
         if (visor == null) return;
 
         float density = activity.getResources().getDisplayMetrics().density;
-        int baseSideMargin = (int) Math.round(16 * density);
-        int compactSideMargin = (int) Math.round(6 * density);
-        int maxVisorW = (int) Math.round(448 * density);
-        int desiredMinW = (int) Math.round(280 * density);
-        int sideMargin = (innerW - baseSideMargin * 2 >= desiredMinW) ? baseSideMargin : compactSideMargin;
-        int visorW = Math.max(200, Math.min(innerW - sideMargin * 2, maxVisorW));
+        int rightMargin = (int) Math.round(10 * density);
+        int maxVisorW = (int) Math.round(520 * density);
+        int visorW = Math.max(220, Math.min(innerW - rightMargin, maxVisorW));
         int visorH = (int) Math.round(76 * density);
-        int rightShift = (int) Math.round(10 * density);
-        int minRightGap = Math.max(compactSideMargin, (int) Math.round(6 * density));
-        int maxVisorLeft = Math.max(0, innerW - visorW - minRightGap);
-        int minVisorLeft = Math.min(sideMargin, maxVisorLeft);
-        int visorLeft = Math.max(minVisorLeft, Math.min(maxVisorLeft, (innerW - visorW) / 2 + rightShift));
+        int visorLeft = 0;
 
         int rawNavBottom = browserVis ? youtubeBrowserNavBottomPx : resolveNavBarFallbackPx(activity);
         int effectiveNavBottom = Math.max(0, rawNavBottom - padB);
@@ -1655,16 +1654,17 @@ public class HeNativeBridgePlugin extends Plugin {
         int visorTop = Math.max(0, Math.min(Math.max(0, innerH - visorH), innerH - bottomPx - visorH));
 
         int innerPad = (int) Math.round(4 * density);
+        int videoLeftPad = (int) Math.round(12 * density);
         int videoH = Math.max(1, visorH - innerPad * 2);
         int minControlsW = (int) Math.round(148 * density);
-        int maxVideoW = Math.max((int) Math.round(80 * density), visorW - innerPad * 2 - minControlsW);
+        int maxVideoW = Math.max((int) Math.round(80 * density), visorW - videoLeftPad - innerPad - minControlsW);
         int videoW = Math.min(maxVideoW, (int) Math.round(videoH * 16.0d / 9.0d));
-        int videoLeft = visorLeft + innerPad;
+        int videoLeft = visorLeft + videoLeftPad;
         int videoTop = visorTop + innerPad;
 
         if (youtubeMiniVideoSpacer != null) {
             ViewGroup.LayoutParams spLp = youtubeMiniVideoSpacer.getLayoutParams();
-            int targetSpacerW = videoW + innerPad;
+            int targetSpacerW = (videoLeft - visorLeft) + videoW;
             if (spLp != null && spLp.width != targetSpacerW) {
                 spLp.width = targetSpacerW;
                 youtubeMiniVideoSpacer.setLayoutParams(spLp);
@@ -1728,6 +1728,10 @@ public class HeNativeBridgePlugin extends Plugin {
         } else {
             visor.bringToFront();
             container.bringToFront();
+            if (youtubeCornerMaskView != null) {
+                youtubeCornerMaskView.setVisibility(View.VISIBLE);
+                youtubeCornerMaskView.bringToFront();
+            }
         }
         if (youtubePlayerWebView != null) {
             youtubePlayerWebView.setVisibility(View.VISIBLE);
@@ -3841,7 +3845,9 @@ public class HeNativeBridgePlugin extends Plugin {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ));
 
-                final float maskRadiusPx = 12f * activity.getResources().getDisplayMetrics().density;
+                final float maskDensity = activity.getResources().getDisplayMetrics().density;
+                final float maskRadiusPx = 12f * maskDensity;
+                final float maskInsetPx = 2f * maskDensity;
                 final Paint cornerMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 cornerMaskPaint.setColor(Color.parseColor("#11141B"));
                 cornerMaskPaint.setStyle(Paint.Style.FILL);
@@ -3853,14 +3859,18 @@ public class HeNativeBridgePlugin extends Plugin {
                         int w = getWidth();
                         int h = getHeight();
                         if (w <= 0 || h <= 0) return;
-                        float r = Math.min(maskRadiusPx, Math.min(w, h) / 2f);
+                        float inset = Math.min(maskInsetPx, Math.min(w, h) / 6f);
+                        float r = Math.min(maskRadiusPx, Math.max(2f, (Math.min(w, h) - inset * 2f) / 2f));
                         cornerMaskPath.reset();
                         cornerMaskPath.setFillType(Path.FillType.EVEN_ODD);
                         cornerMaskPath.addRect(0f, 0f, (float) w, (float) h, Path.Direction.CW);
-                        cornerMaskPath.addRoundRect(0f, 0f, (float) w, (float) h, r, r, Path.Direction.CW);
+                        cornerMaskPath.addRoundRect(inset, inset, (float) w - inset, (float) h - inset, r, r, Path.Direction.CW);
                         canvas.drawPath(cornerMaskPath, cornerMaskPaint);
                     }
                 };
+                cornerMaskView.setClickable(false);
+                cornerMaskView.setFocusable(false);
+                cornerMaskView.setTranslationZ(2f * maskDensity);
                 cornerMaskView.setVisibility(View.GONE);
                 container.addView(cornerMaskView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4724,15 +4734,23 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private int lastImeOffsetCss = -1;
+    private boolean lastImeVisible = false;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(HeNativeBridgePlugin.class);
@@ -4772,6 +4790,47 @@ public class MainActivity extends BridgeActivity {
             webView.setScaleY(1f);
             webView.scrollTo(0, 0);
         }
+        final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
+        final ViewGroup contentRoot = findViewById(android.R.id.content);
+        if (decorView != null && contentRoot != null && webView != null) {
+            View imeTrackerView = new View(this);
+            imeTrackerView.setClickable(false);
+            imeTrackerView.setFocusable(false);
+            imeTrackerView.setAlpha(0f);
+            contentRoot.addView(imeTrackerView, new FrameLayout.LayoutParams(1, 1));
+            ViewCompat.setOnApplyWindowInsetsListener(imeTrackerView, (v, insets) -> {
+                final Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+                final Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
+                webView.post(() -> {
+                    try {
+                        float density = Math.max(1f, getResources().getDisplayMetrics().density);
+                        boolean visible = ime.bottom > Math.max(nav.bottom + (int) (24 * density), (int) (100 * density));
+                        int offsetCss = 0;
+                        if (visible) {
+                            int[] rootLoc = new int[2];
+                            decorView.getLocationInWindow(rootLoc);
+                            int rootBottom = rootLoc[1] + decorView.getHeight();
+                            int[] wvLoc = new int[2];
+                            webView.getLocationInWindow(wvLoc);
+                            int wvBottom = wvLoc[1] + webView.getHeight();
+                            int obscuredPx = Math.max(0, ime.bottom - Math.max(0, rootBottom - wvBottom));
+                            offsetCss = (int) Math.ceil(obscuredPx / density);
+                        }
+                        if (visible != lastImeVisible || offsetCss != lastImeOffsetCss) {
+                            lastImeVisible = visible;
+                            lastImeOffsetCss = offsetCss;
+                            String js = "(function(){window.__heImeOffsetPx=" + offsetCss
+                                + ";window.dispatchEvent(new CustomEvent('he:keyboard',{detail:{offsetPx:" + offsetCss
+                                + ",visible:" + (visible ? "true" : "false") + "}}));})();";
+                            webView.evaluateJavascript(js, null);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                });
+                return insets;
+            });
+            ViewCompat.requestApplyInsets(imeTrackerView);
+        }
     }
 
     @Override
@@ -4806,8 +4865,9 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
         }
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
-        HeNativeBridgePlugin.notifyAppPaused(inPip);
-        if (inPip) {
+        boolean screenPipActive = HeNativeBridgePlugin.isScreenSharePipEnabled();
+        HeNativeBridgePlugin.notifyAppPaused(inPip || screenPipActive);
+        if (inPip || screenPipActive) {
             WebView webView = bridge != null ? bridge.getWebView() : null;
             if (webView != null) {
                 webView.onResume();
@@ -4823,13 +4883,18 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
         }
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
+        boolean screenPipActive = HeNativeBridgePlugin.isScreenSharePipEnabled();
         WebView webView = bridge != null ? bridge.getWebView() : null;
         if (!inPip && !isChangingConfigurations()) {
             if (!HeNativeBridgePlugin.handleYouTubePipDismissedOnStop(webView)) {
-                HeNativeBridgePlugin.notifyAppPaused(false);
+                HeNativeBridgePlugin.notifyAppPaused(screenPipActive);
             }
         }
         super.onStop();
+        if ((inPip || screenPipActive) && webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
     }
 
     @Override
