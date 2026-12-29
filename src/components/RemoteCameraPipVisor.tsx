@@ -152,32 +152,90 @@ export function RemoteCameraPipVisor({
     const el = videoRef.current;
     if (!el) return;
 
-    const hasVideo = Boolean(
-      stream?.getVideoTracks().some((t) => t.readyState === 'live'),
-    );
-    if (!stream || !hasVideo) {
-      el.srcObject = stream;
-      setHasFirstFrame(false);
-      return;
-    }
+    let framePollTimer: number | null = null;
+    let attachedTrackListeners: Array<{
+      track: MediaStreamTrack;
+      onEnded: () => void;
+      onUnmute: () => void;
+    }> = [];
 
-    el.srcObject = stream;
-    el.muted = true;
+    const clearFramePoll = () => {
+      if (framePollTimer !== null) {
+        window.clearInterval(framePollTimer);
+        framePollTimer = null;
+      }
+    };
+
+    const detachTrackListeners = () => {
+      attachedTrackListeners.forEach(({ track, onEnded, onUnmute }) => {
+        track.removeEventListener('ended', onEnded);
+        track.removeEventListener('unmute', onUnmute);
+      });
+      attachedTrackListeners = [];
+    };
 
     const handleFrameReady = () => {
       if (el.videoWidth > 0 && el.videoHeight > 0) {
         setHasFirstFrame(true);
+        clearFramePoll();
       }
     };
 
-    const handleTrackEnded = () => {
-      setHasFirstFrame(false);
+    const ensurePlaybackBound = () => {
+      const videoTracks =
+        stream?.getVideoTracks().filter((t) => t.readyState !== 'ended') ?? [];
+      if (!stream || videoTracks.length === 0) {
+        if (el.srcObject !== stream) {
+          el.srcObject = stream;
+        }
+        setHasFirstFrame(false);
+        detachTrackListeners();
+        clearFramePoll();
+        return;
+      }
+
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
+      el.muted = true;
+      el.autoplay = true;
+      el.playsInline = true;
+
+      if (el.videoWidth > 0 && el.videoHeight > 0) {
+        setHasFirstFrame(true);
+        clearFramePoll();
+      } else if (framePollTimer === null) {
+        framePollTimer = window.setInterval(() => {
+          if (el.videoWidth > 0 && el.videoHeight > 0) {
+            setHasFirstFrame(true);
+            clearFramePoll();
+            return;
+          }
+          if (el.paused) {
+            void el.play().catch(() => {});
+          }
+        }, 200);
+      }
+      void el.play().catch(() => {});
+
+      detachTrackListeners();
+      videoTracks.forEach((track) => {
+        const onEnded = () => {
+          setHasFirstFrame(false);
+        };
+        const onUnmute = () => {
+          void el.play().catch(() => {});
+          handleFrameReady();
+        };
+        track.addEventListener('ended', onEnded);
+        track.addEventListener('unmute', onUnmute);
+        attachedTrackListeners.push({ track, onEnded, onUnmute });
+      });
     };
 
-    if (el.videoWidth > 0 && el.videoHeight > 0) {
-      setHasFirstFrame(true);
-    }
-    void el.play().catch(() => {});
+    const handleStreamTracksChanged = () => {
+      ensurePlaybackBound();
+    };
 
     el.addEventListener('loadedmetadata', handleFrameReady);
     el.addEventListener('loadeddata', handleFrameReady);
@@ -186,23 +244,26 @@ export function RemoteCameraPipVisor({
     el.addEventListener('resize', handleFrameReady);
     el.addEventListener('timeupdate', handleFrameReady);
 
-    const videoTracks = stream.getVideoTracks();
-    videoTracks.forEach((track) => {
-      track.addEventListener('ended', handleTrackEnded);
-      track.addEventListener('unmute', handleFrameReady);
-    });
+    if (stream) {
+      stream.addEventListener('addtrack', handleStreamTracksChanged);
+      stream.addEventListener('removetrack', handleStreamTracksChanged);
+    }
+
+    ensurePlaybackBound();
 
     return () => {
+      clearFramePoll();
+      detachTrackListeners();
       el.removeEventListener('loadedmetadata', handleFrameReady);
       el.removeEventListener('loadeddata', handleFrameReady);
       el.removeEventListener('canplay', handleFrameReady);
       el.removeEventListener('playing', handleFrameReady);
       el.removeEventListener('resize', handleFrameReady);
       el.removeEventListener('timeupdate', handleFrameReady);
-      videoTracks.forEach((track) => {
-        track.removeEventListener('ended', handleTrackEnded);
-        track.removeEventListener('unmute', handleFrameReady);
-      });
+      if (stream) {
+        stream.removeEventListener('addtrack', handleStreamTracksChanged);
+        stream.removeEventListener('removetrack', handleStreamTracksChanged);
+      }
     };
   }, [active, hiddenForPip, stream]);
 

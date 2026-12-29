@@ -1410,6 +1410,7 @@ export function useHeRtcSession({
         pc.ontrack = (event) => {
           if (callSessionNonceRef.current !== sessionNonce) return;
           const tracks = event.streams[0]?.getTracks() ?? [event.track];
+          let addedNewTrack = false;
           tracks.forEach((track) => {
             if (isScreenMicSessionRef.current && track.kind === 'audio') {
               track.enabled = false;
@@ -1417,14 +1418,21 @@ export function useHeRtcSession({
             if (isScreenCameraSessionRef.current && track.kind === 'audio') {
               track.enabled = false;
             }
+            if (track.kind === 'video') {
+              track.enabled = true;
+            }
             if (!inbound.getTrackById(track.id)) {
               inbound.addTrack(track);
+              addedNewTrack = true;
             }
           });
           if (isScreenMicSessionRef.current || isScreenCameraSessionRef.current) {
             inbound.getAudioTracks().forEach((track) => {
               track.enabled = false;
             });
+          }
+          if (addedNewTrack) {
+            setRemoteCallStream(new MediaStream(inbound.getTracks()));
           }
           if (type === 'video_call' && inbound.getVideoTracks().length > 0) {
             setCameraStreamReady(true);
@@ -1549,11 +1557,16 @@ export function useHeRtcSession({
       setRemoteCallStream(inbound);
       pc.ontrack = (event) => {
         const tracks = event.streams[0]?.getTracks() ?? [event.track];
+        let addedNewTrack = false;
         tracks.forEach((track) => {
           if (!inbound.getTrackById(track.id)) {
             inbound.addTrack(track);
+            addedNewTrack = true;
           }
         });
+        if (addedNewTrack) {
+          setRemoteCallStream(new MediaStream(inbound.getTracks()));
+        }
         if (
           callSignal.type === 'video_call' &&
           inbound.getVideoTracks().length > 0
@@ -1770,11 +1783,16 @@ export function useHeRtcSession({
       pc.ontrack = (event) => {
         if (callSessionNonceRef.current !== sessionNonce) return;
         const tracks = event.streams[0]?.getTracks() ?? [event.track];
+        let addedNewTrack = false;
         tracks.forEach((track) => {
           if (!inbound.getTrackById(track.id)) {
             inbound.addTrack(track);
+            addedNewTrack = true;
           }
         });
+        if (addedNewTrack) {
+          setRemoteCallStream(new MediaStream(inbound.getTracks()));
+        }
         if (inbound.getVideoTracks().length > 0) {
           setCameraStreamReady(true);
           inbound.getVideoTracks().forEach((vt) => {

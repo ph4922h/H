@@ -104,6 +104,16 @@ describe('local camera visor geometry and interactions', () => {
     assert.match(viewerSrc, /screen_share_mic_toggle/);
     assert.match(viewerSrc, /screen_share_camera_toggle/);
     assert.match(viewerSrc, /screen_share_camera_switch/);
+    const remotePipSrc = fs.readFileSync(
+      new URL('../src/components/RemoteCameraPipVisor.tsx', import.meta.url),
+      'utf8',
+    );
+    const rtcCheckSrc = fs.readFileSync(
+      new URL('../src/hooks/useHeRtcSession.ts', import.meta.url),
+      'utf8',
+    );
+    assert.match(remotePipSrc, /addtrack/);
+    assert.match(rtcCheckSrc, /setRemoteCallStream\(new MediaStream\(inbound\.getTracks\(\)\)\)/);
     assert.match(viewerSrc, /RemoteCameraPipVisor/);
     assert.match(viewerSrc, /Volume2/);
     assert.match(viewerSrc, /VolumeX/);
