@@ -20,6 +20,10 @@ REQUIRED_PERMISSIONS = [
     "android.permission.RECORD_AUDIO",
     "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.POST_NOTIFICATIONS",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.WAKE_LOCK",
 ]
 
 OPTIONAL_FEATURES = [
@@ -113,6 +117,45 @@ def configure_youtube_share_and_queries(root: ET.Element, name_attr: str) -> lis
     return changes
 
 
+def configure_audio_call_service(root: ET.Element, name_attr: str) -> list[str]:
+    changes: list[str] = []
+    app_el = root.find("application")
+    if app_el is None:
+        return changes
+
+    exported_attr = f"{{{ANDROID_NS}}}exported"
+    fgs_type_attr = f"{{{ANDROID_NS}}}foregroundServiceType"
+    target_service_name = ".HeAudioCallService"
+    target_fgs_type = "mediaPlayback|microphone"
+
+    existing_service = None
+    for service in app_el.findall("service"):
+        svc_name = service.attrib.get(name_attr, "")
+        if svc_name == target_service_name or svc_name.endswith(".HeAudioCallService"):
+            existing_service = service
+            break
+
+    if existing_service is None:
+        svc_el = ET.Element(
+            "service",
+            {
+                name_attr: target_service_name,
+                exported_attr: "false",
+                fgs_type_attr: target_fgs_type,
+            },
+        )
+        app_el.append(svc_el)
+        changes.append("service:.HeAudioCallService")
+    else:
+        if existing_service.attrib.get(exported_attr) != "false":
+            existing_service.attrib[exported_attr] = "false"
+            changes.append("service:exported=false")
+        if existing_service.attrib.get(fgs_type_attr) != target_fgs_type:
+            existing_service.attrib[fgs_type_attr] = target_fgs_type
+            changes.append("service:foregroundServiceType")
+    return changes
+
+
 def main() -> int:
     if not MANIFEST_PATH.exists():
         print(f"::error::{MANIFEST_PATH} not found.", file=sys.stderr)
@@ -160,6 +203,7 @@ def main() -> int:
 
     pip_changes = configure_main_activity_pip(root, name_attr)
     yt_manifest_changes = configure_youtube_share_and_queries(root, name_attr)
+    service_changes = configure_audio_call_service(root, name_attr)
 
     ET.indent(tree, space="    ")
     tree.write(MANIFEST_PATH, encoding="utf-8", xml_declaration=True)
@@ -186,7 +230,8 @@ def main() -> int:
         f"AndroidManifest.xml verified. Added permissions: {added_perms or 'none'}. "
         f"Added optional features: {added_features or 'none'}. "
         f"MainActivity updates: {pip_changes or 'none'}. "
-        f"YouTube manifest updates: {yt_manifest_changes or 'none'}."
+        f"YouTube manifest updates: {yt_manifest_changes or 'none'}. "
+        f"Service updates: {service_changes or 'none'}."
     )
 
     he_native_script = Path(__file__).with_name("configure-he-native.py")

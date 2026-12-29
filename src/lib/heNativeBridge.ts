@@ -59,6 +59,10 @@ export interface HeNativeBridgePlugin {
     aspectWidth?: number;
     aspectHeight?: number;
   }): Promise<{ supported: boolean; screenSharePipActive: boolean }>;
+  setBackgroundAudioState(options: {
+    active: boolean;
+    mode?: 'listen' | 'call';
+  }): Promise<{ active: boolean; mode: string }>;
   enterPictureInPicture(options?: {
     aspectWidth?: number;
     aspectHeight?: number;
@@ -716,5 +720,19 @@ export async function addNativeYouTubeAuthOverlayActionListener(
     });
   } catch {
     return null;
+  }
+}
+
+
+export async function setNativeBackgroundAudioState(options: {
+  active: boolean;
+  mode?: 'listen' | 'call';
+}): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await NativePlugin.setBackgroundAudioState(options);
+    return Boolean(res?.active);
+  } catch {
+    return false;
   }
 }

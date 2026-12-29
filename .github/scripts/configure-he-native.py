@@ -10,10 +10,11 @@ import sys
 
 PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin.java")
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
+AUDIO_CALL_SERVICE_PATH = Path("android/app/src/main/java/br/familia/he/HeAudioCallService.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 33
-TARGET_VERSION_NAME = "1.4.10"
+TARGET_VERSION_CODE = 34
+TARGET_VERSION_NAME = "1.4.11"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -134,6 +135,8 @@ public class HeNativeBridgePlugin extends Plugin {
 
     private static volatile WeakReference<HeNativeBridgePlugin> activeInstance = new WeakReference<>(null);
     private static volatile boolean screenSharePipEnabled = false;
+    private static volatile boolean backgroundAudioEnabled = false;
+    private static volatile String backgroundAudioMode = "listen";
     private static volatile boolean youtubeSessionActive = false;
     private static volatile boolean youtubePipActive = false;
     private static volatile int pipAspectWidth = 9;
@@ -246,6 +249,18 @@ public class HeNativeBridgePlugin extends Plugin {
 
     public static boolean isScreenSharePipEnabled() {
         return screenSharePipEnabled && !youtubeSessionActive;
+    }
+
+    public static boolean isBackgroundAudioEnabled() {
+        return backgroundAudioEnabled;
+    }
+
+    public static void clearBackgroundAudioState(Context ctx) {
+        backgroundAudioEnabled = false;
+        backgroundAudioMode = "listen";
+        if (ctx != null) {
+            HeAudioCallService.stop(ctx);
+        }
     }
 
     public static boolean isYouTubeSessionActive() {
@@ -792,6 +807,31 @@ public class HeNativeBridgePlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("supported", isPipSupported());
         res.put("screenSharePipActive", screenSharePipEnabled && !youtubeSessionActive);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setBackgroundAudioState(PluginCall call) {
+        boolean active = Boolean.TRUE.equals(call.getBoolean("active", false));
+        String mode = call.getString("mode", "listen");
+        if (!"call".equals(mode)) {
+            mode = "listen";
+        }
+        backgroundAudioEnabled = active;
+        backgroundAudioMode = mode;
+
+        Context ctx = getContext();
+        if (ctx != null) {
+            if (active) {
+                HeAudioCallService.startOrUpdate(ctx, mode);
+            } else {
+                HeAudioCallService.stop(ctx);
+            }
+        }
+
+        JSObject res = new JSObject();
+        res.put("active", backgroundAudioEnabled);
+        res.put("mode", backgroundAudioMode);
         call.resolve(res);
     }
 
@@ -4894,8 +4934,9 @@ public class MainActivity extends BridgeActivity {
         }
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
         boolean screenPipActive = HeNativeBridgePlugin.isScreenSharePipEnabled();
-        HeNativeBridgePlugin.notifyAppPaused(inPip || screenPipActive);
-        if (inPip || screenPipActive) {
+        boolean bgAudioActive = HeNativeBridgePlugin.isBackgroundAudioEnabled();
+        HeNativeBridgePlugin.notifyAppPaused(inPip || screenPipActive || bgAudioActive);
+        if (inPip || screenPipActive || bgAudioActive) {
             WebView webView = bridge != null ? bridge.getWebView() : null;
             if (webView != null) {
                 webView.onResume();
@@ -4912,14 +4953,15 @@ public class MainActivity extends BridgeActivity {
         }
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode();
         boolean screenPipActive = HeNativeBridgePlugin.isScreenSharePipEnabled();
+        boolean bgAudioActive = HeNativeBridgePlugin.isBackgroundAudioEnabled();
         WebView webView = bridge != null ? bridge.getWebView() : null;
         if (!inPip && !isChangingConfigurations()) {
             if (!HeNativeBridgePlugin.handleYouTubePipDismissedOnStop(webView)) {
-                HeNativeBridgePlugin.notifyAppPaused(screenPipActive);
+                HeNativeBridgePlugin.notifyAppPaused(screenPipActive || bgAudioActive);
             }
         }
         super.onStop();
-        if ((inPip || screenPipActive) && webView != null) {
+        if ((inPip || screenPipActive || bgAudioActive) && webView != null) {
             webView.onResume();
             webView.resumeTimers();
         }
@@ -4946,7 +4988,8 @@ public class MainActivity extends BridgeActivity {
                     HeNativeBridgePlugin.notifyPipChanged(false);
                 }
             }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        } else if (!HeNativeBridgePlugin.isBackgroundAudioEnabled()
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !isInPictureInPictureMode()) {
             HeNativeBridgePlugin.tryAutoEnterYouTubePip(this);
         }
@@ -4974,8 +5017,225 @@ public class MainActivity extends BridgeActivity {
         }
         if (!isChangingConfigurations()) {
             HeNativeBridgePlugin.clearScreenSharePipState();
+            HeNativeBridgePlugin.clearBackgroundAudioState(this);
         }
         super.onDestroy();
+    }
+}
+"""
+
+
+
+HE_AUDIO_CALL_SERVICE_JAVA = """package br.familia.he;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+public class HeAudioCallService extends Service {
+    public static final String ACTION_START = "br.familia.he.action.AUDIO_CALL_START";
+    public static final String ACTION_STOP = "br.familia.he.action.AUDIO_CALL_STOP";
+    public static final String EXTRA_MODE = "audio_mode";
+
+    private static final String CHANNEL_ID = "he_audio_call";
+    private static final String CHANNEL_NAME = "Áudio em segundo plano";
+    private static final int NOTIFICATION_ID = 4401;
+    private static final long WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L;
+
+    private static volatile boolean running = false;
+    private PowerManager.WakeLock wakeLock = null;
+
+    public static boolean isRunning() {
+        return running;
+    }
+
+    public static void startOrUpdate(Context context, String mode) {
+        if (context == null) return;
+        Context appCtx = context.getApplicationContext();
+        Intent intent = new Intent(appCtx, HeAudioCallService.class);
+        intent.setAction(ACTION_START);
+        intent.putExtra(EXTRA_MODE, "call".equals(mode) ? "call" : "listen");
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(appCtx, intent);
+            } else {
+                appCtx.startService(intent);
+            }
+        } catch (Exception ignored) {
+            // Avoid crashing on strict background launch restrictions
+        }
+    }
+
+    public static void stop(Context context) {
+        if (context == null || !running) return;
+        Context appCtx = context.getApplicationContext();
+        Intent intent = new Intent(appCtx, HeAudioCallService.class);
+        intent.setAction(ACTION_STOP);
+        try {
+            appCtx.stopService(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : null;
+        if (ACTION_STOP.equals(action)) {
+            releaseWakeLock();
+            running = false;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } else {
+                    stopForeground(true);
+                }
+            } catch (Exception ignored) {
+            }
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        String mode = intent != null ? intent.getStringExtra(EXTRA_MODE) : "listen";
+        if (!"call".equals(mode)) {
+            mode = "listen";
+        }
+
+        ensureChannel();
+        Notification notification = buildNotification(mode);
+        startForegroundSafely(notification, mode);
+        acquireWakeLock();
+        running = true;
+        return START_NOT_STICKY;
+    }
+
+    private void ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                channel.setDescription("Mantém o áudio da escuta ou ligação ativo em segundo plano");
+                channel.setSound(null, null);
+                channel.enableVibration(false);
+                channel.setShowBadge(false);
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private Notification buildNotification(String mode) {
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent contentIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        int iconRes = getApplicationInfo().icon != 0
+            ? getApplicationInfo().icon
+            : android.R.drawable.ic_btn_speak_now;
+
+        String title = "call".equals(mode) ? "Ligação de áudio ativa" : "Ouvindo áudio do aparelho";
+        String body = "Toque para voltar ao aplicativo.";
+
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(iconRes)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(contentIntent)
+            .build();
+    }
+
+    private void startForegroundSafely(Notification notification, String mode) {
+        boolean hasMicPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED;
+        boolean wantMicType = "call".equals(mode) && hasMicPerm;
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+                if (wantMicType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                }
+                startForeground(NOTIFICATION_ID, notification, fgsType);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Exception firstErr) {
+            if (wantMicType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HeApp::AudioCallWakeLock");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        releaseWakeLock();
+        super.onDestroy();
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
     }
 }
 """
@@ -5019,6 +5279,7 @@ def main() -> int:
         return 1
 
     PLUGIN_PATH.write_text(HE_NATIVE_BRIDGE_JAVA, encoding="utf-8")
+    AUDIO_CALL_SERVICE_PATH.write_text(HE_AUDIO_CALL_SERVICE_JAVA, encoding="utf-8")
     MAIN_ACTIVITY_PATH.write_text(MAIN_ACTIVITY_JAVA, encoding="utf-8")
     gradle_status = update_app_build_gradle()
 
@@ -5027,7 +5288,7 @@ def main() -> int:
         return 1
 
     print(
-        f"HeNativeBridgePlugin.java and MainActivity.java configured. "
+        f"HeNativeBridgePlugin.java, HeAudioCallService.java and MainActivity.java configured. "
         f"app/build.gradle: {gradle_status}."
     )
     return 0

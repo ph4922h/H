@@ -7,6 +7,7 @@ import {
 } from 'react';
 import {
   Bell,
+  BellOff,
   Camera,
   Loader2,
   Mic,
@@ -395,6 +396,9 @@ interface MediaModalBodyProps {
   onEndCall: () => Promise<void>;
   onToggleMic: () => void;
   onToggleCamera: () => void;
+  useExternalAudioElement?: boolean;
+  externalAudioBlocked?: boolean;
+  onUnlockExternalAudio?: () => void;
 }
 
 export function MediaModalBody({
@@ -418,6 +422,9 @@ export function MediaModalBody({
   onEndCall,
   onToggleMic,
   onToggleCamera,
+  useExternalAudioElement = false,
+  externalAudioBlocked = false,
+  onUnlockExternalAudio,
 }: MediaModalBodyProps) {
   const remoteRef = useRef<HTMLAudioElement | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -443,7 +450,7 @@ export function MediaModalBody({
 
   useEffect(() => {
     const el = remoteRef.current;
-    if (isVideo || !el) return;
+    if (isVideo || useExternalAudioElement || !el) return;
     el.srcObject = remoteStream;
     if (remoteStream && remoteStream.getAudioTracks().length > 0) {
       void el.play().then(
@@ -453,9 +460,17 @@ export function MediaModalBody({
     } else {
       setAudioBlocked(false);
     }
-  }, [isVideo, remoteStream]);
+  }, [isVideo, remoteStream, useExternalAudioElement]);
+
+  const effectiveAudioBlocked = useExternalAudioElement
+    ? externalAudioBlocked
+    : audioBlocked;
 
   const handleUnlockAudio = () => {
+    if (useExternalAudioElement) {
+      onUnlockExternalAudio?.();
+      return;
+    }
     const el = remoteRef.current;
     if (!el) return;
     void el.play().then(
@@ -506,7 +521,7 @@ export function MediaModalBody({
   return (
     <div className="space-y-4">
 
-      {!isVideo && remoteStream ? (
+      {!isVideo && !useExternalAudioElement && remoteStream ? (
         <audio ref={remoteRef} autoPlay playsInline className="hidden" />
       ) : null}
 
@@ -546,7 +561,7 @@ export function MediaModalBody({
                 : describeRtcPhaseLabel(connPhase)}
             </span>
 
-            {!isVideo && audioBlocked ? (
+            {!isVideo && effectiveAudioBlocked ? (
               <button
                 type="button"
                 onClick={handleUnlockAudio}
@@ -807,6 +822,7 @@ interface NotificationsModalBodyProps {
   loading?: boolean;
   error?: string | null;
   onDelete: (id: string) => Promise<void>;
+  onBlockApp?: (appName: string) => void;
 }
 
 export function NotificationsModalBody({
@@ -815,6 +831,7 @@ export function NotificationsModalBody({
   loading = false,
   error = null,
   onDelete,
+  onBlockApp,
 }: NotificationsModalBodyProps) {
   if (loading && items.length === 0) {
     return (
@@ -893,16 +910,150 @@ export function NotificationsModalBody({
             ) : null}
           </div>
 
-          <button
-            type="button"
-            onClick={() => void onDelete(item.id)}
-            aria-label="Remover notificação"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-[#F2F4F8] hover:bg-white/[0.06] shrink-0 cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {onBlockApp ? (
+              <button
+                type="button"
+                data-testid="notif_block_button"
+                onClick={() => onBlockApp(item.appName)}
+                aria-label={`Bloquear notificações de ${item.appName || 'este app'}`}
+                title="Bloquear este tipo de notificação"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-amber-300 hover:bg-white/[0.06] shrink-0 cursor-pointer"
+              >
+                <BellOff className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => void onDelete(item.id)}
+              aria-label="Remover notificação"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-[#F2F4F8] hover:bg-white/[0.06] shrink-0 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+            </button>
+          </div>
         </article>
       ))}
+    </div>
+  );
+}
+
+interface BlockedNotificationsBodyProps {
+  blockedApps: string[];
+  silencedItems: DeviceNotificationDoc[];
+  onUnblockApp: (appName: string) => void;
+  onDelete: (id: string) => Promise<void>;
+}
+
+export function BlockedNotificationsBody({
+  blockedApps,
+  silencedItems,
+  onUnblockApp,
+  onDelete,
+}: BlockedNotificationsBodyProps) {
+  if (blockedApps.length === 0 && silencedItems.length === 0) {
+    return (
+      <div className="h-full min-h-[260px] flex items-center justify-center">
+        <div className="w-full rounded-xl bg-[#0D1017] border border-white/[0.06] py-9 px-4 text-center space-y-2.5">
+          <BellOff className="w-6 h-6 text-[var(--color-accent)] mx-auto" aria-hidden="true" />
+          <p className="text-sm font-medium text-[#E2E6EF]">
+            Nenhuma notificação bloqueada
+          </p>
+          <p className="text-xs text-[#8D98AD] leading-relaxed">
+            Use o ícone de bloqueio ao lado da lixeira para silenciar um tipo de notificação.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {blockedApps.length > 0 ? (
+        <section aria-label="Apps bloqueados" className="space-y-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[#7C879C] px-0.5">
+            Apps silenciados
+          </h3>
+          <div className="space-y-2">
+            {blockedApps.map((appName) => (
+              <div
+                key={appName}
+                className="rounded-xl bg-[#0D1017] border border-white/[0.07] px-3.5 py-2 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <BellOff className="w-4 h-4 text-[#7C879C] shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-medium text-[#E2E6EF] truncate">
+                    {appName}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="notif_unblock_button"
+                  onClick={() => onUnblockApp(appName)}
+                  aria-label={`Desbloquear notificações de ${appName}`}
+                  className="min-h-[44px] px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-[#7AA8FF] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Desbloquear</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section aria-label="Histórico de notificações silenciadas" className="space-y-2">
+        <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[#7C879C] px-0.5">
+          Silenciadas
+        </h3>
+        {silencedItems.length === 0 ? (
+          <div className="rounded-xl bg-[#0D1017] border border-white/[0.06] py-6 px-4 text-center">
+            <p className="text-xs text-[#8D98AD]">
+              Nenhuma mensagem silenciada recebida ainda.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {silencedItems.map((item) => (
+              <article
+                key={item.id}
+                className="rounded-xl bg-[#0D1017] border border-white/[0.07] p-3.5 flex items-start justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-[11px] text-[#7C879C]">
+                    <span className="font-medium text-[#9AA5B8] truncate">
+                      {item.appName}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums whitespace-nowrap">
+                      {formatFirestoreTimestamp(item.receivedAt)}
+                    </span>
+                  </div>
+                  {item.title ? (
+                    <p className="text-xs font-semibold text-[#E2E6EF] break-words">
+                      {item.title}
+                    </p>
+                  ) : null}
+                  {item.body ? (
+                    <p className="text-xs text-[#8D98AD] leading-relaxed break-words">
+                      {item.body}
+                    </p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onDelete(item.id)}
+                  aria-label="Remover notificação silenciada"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#7C879C] hover:text-[#F2F4F8] hover:bg-white/[0.06] shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

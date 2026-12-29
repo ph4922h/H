@@ -8,6 +8,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
   Bell,
+  BellOff,
   Camera,
   Check,
   Copy,
@@ -26,6 +27,7 @@ import { FullscreenScreenViewer } from './components/FullscreenScreenViewer';
 import { LocationScreen } from './components/LocationScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import {
+  BlockedNotificationsBody,
   MediaModalBody,
   MessageModalBody,
   NotificationsModalBody,
@@ -67,6 +69,7 @@ import {
   getNativePipState,
   isNativeAndroid,
   openNativeAppSettings,
+  setNativeBackgroundAudioState,
   setNativeScreenSharePipState,
   setNativeYouTubeSessionActive,
 } from './lib/heNativeBridge';
@@ -74,6 +77,19 @@ import {
   buildSelectedVideoFromUrlOrId,
   type YouTubeSelectedVideo,
 } from './lib/youtubeHelpers';
+import {
+  addBlockedNotificationApp,
+  countUnreadNotifications,
+  isNotificationAppBlocked,
+  loadBlockedNotificationApps,
+  loadSeenNotificationState,
+  markNotificationsAsSeen,
+  partitionNotifications,
+  removeBlockedNotificationApp,
+  saveBlockedNotificationApps,
+  saveSeenNotificationState,
+  type SeenNotificationState,
+} from './lib/blockedNotifications';
 import {
   dismissNotificationPrompt,
   getNotificationPermission,
@@ -165,15 +181,25 @@ export default function App() {
 
   const notificationsOpen = activeModal === 'notifications';
   const locationOpen = activeModal === 'location';
+  const [showBlockedNotifications, setShowBlockedNotifications] = useState(false);
+  const notificationsOpenRef = useRef(notificationsOpen);
+  notificationsOpenRef.current = notificationsOpen;
+  const prevNotificationsOpenRef = useRef(notificationsOpen);
 
   useEffect(() => {
     if (!notificationsOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setActiveModal(null);
+      if (event.key === 'Escape') {
+        if (showBlockedNotifications) {
+          setShowBlockedNotifications(false);
+        } else {
+          setActiveModal(null);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [notificationsOpen]);
+  }, [notificationsOpen, showBlockedNotifications]);
 
   // Firebase Auth e sala privada (H e E)
   const [authReady, setAuthReady] = useState(false);
@@ -216,6 +242,14 @@ export default function App() {
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const seenNotificationIdsRef = useRef<Set<string> | null>(null);
+  const [blockedNotifApps, setBlockedNotifApps] = useState<string[]>([]);
+  const blockedNotifAppsRef = useRef<string[]>([]);
+  blockedNotifAppsRef.current = blockedNotifApps;
+  const [seenNotifState, setSeenNotifState] = useState<SeenNotificationState | null>(null);
+  const seenNotifStateRef = useRef<SeenNotificationState | null>(null);
+  seenNotifStateRef.current = seenNotifState;
+  const bgAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [bgAudioBlocked, setBgAudioBlocked] = useState(false);
 
   const [notifPermission, setNotifPermission] =
     useState<LocalNotificationPermission>(() => getNotificationPermission());
@@ -863,6 +897,22 @@ export default function App() {
 
   // Inscrição em telemetria, sinais e notificações quando pareado
   useEffect(() => {
+    if (!roomCode) {
+      setBlockedNotifApps([]);
+      blockedNotifAppsRef.current = [];
+      setSeenNotifState(null);
+      seenNotifStateRef.current = null;
+      return;
+    }
+    const loadedBlocked = loadBlockedNotificationApps(roomCode);
+    setBlockedNotifApps(loadedBlocked);
+    blockedNotifAppsRef.current = loadedBlocked;
+    const loadedSeen = loadSeenNotificationState(roomCode);
+    setSeenNotifState(loadedSeen);
+    seenNotifStateRef.current = loadedSeen;
+  }, [roomCode]);
+
+  useEffect(() => {
     if (!authReady || !user || !roomCode || !isPaired) {
       rtc.cleanupAllMedia();
       setTelemetry(null);
@@ -872,6 +922,7 @@ export default function App() {
       setNotifications([]);
       setNotificationsLoading(false);
       setNotificationsError(null);
+      setShowBlockedNotifications(false);
       seenNotificationIdsRef.current = null;
       return;
     }
@@ -912,6 +963,24 @@ export default function App() {
         setNotifications(items);
         setNotificationsLoading(false);
         setNotificationsError(null);
+        const { visible: nonBlockedItems } = partitionNotifications(
+          items,
+          blockedNotifAppsRef.current,
+        );
+        if (seenNotifStateRef.current === null) {
+          const initialSeen = markNotificationsAsSeen(nonBlockedItems, null);
+          seenNotifStateRef.current = initialSeen;
+          setSeenNotifState(initialSeen);
+          saveSeenNotificationState(roomCode, initialSeen);
+        } else if (notificationsOpenRef.current) {
+          const updatedSeen = markNotificationsAsSeen(
+            nonBlockedItems,
+            seenNotifStateRef.current,
+          );
+          seenNotifStateRef.current = updatedSeen;
+          setSeenNotifState(updatedSeen);
+          saveSeenNotificationState(roomCode, updatedSeen);
+        }
         if (seenNotificationIdsRef.current === null) {
           seenNotificationIdsRef.current = new Set(items.map((item) => item.id));
           return;
@@ -923,6 +992,9 @@ export default function App() {
           .slice()
           .reverse()
           .forEach((item) => {
+            if (isNotificationAppBlocked(item.appName, blockedNotifAppsRef.current)) {
+              return;
+            }
             void showIncomingDeviceNotification(item);
           });
       },
@@ -945,6 +1017,116 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user, roomCode, isPaired]);
+
+  const { visible: visibleNotifications, silenced: silencedNotifications } = useMemo(
+    () => partitionNotifications(notifications, blockedNotifApps),
+    [notifications, blockedNotifApps],
+  );
+
+  const unreadNotifCount = useMemo(
+    () => countUnreadNotifications(visibleNotifications, seenNotifState),
+    [visibleNotifications, seenNotifState],
+  );
+
+  useEffect(() => {
+    const wasOpen = prevNotificationsOpenRef.current;
+    prevNotificationsOpenRef.current = notificationsOpen;
+    if (!notificationsOpen && wasOpen) {
+      setShowBlockedNotifications(false);
+    }
+    if (!roomCode) return;
+    if (notificationsOpen || wasOpen) {
+      const nextSeen = markNotificationsAsSeen(
+        visibleNotifications,
+        seenNotifStateRef.current,
+      );
+      const prevIds = seenNotifStateRef.current?.seenIds ?? [];
+      const changed =
+        seenNotifStateRef.current === null ||
+        nextSeen.lastSeenMs !== seenNotifStateRef.current.lastSeenMs ||
+        nextSeen.seenIds.length !== prevIds.length ||
+        nextSeen.seenIds.some((id, idx) => id !== prevIds[idx]);
+      if (changed) {
+        seenNotifStateRef.current = nextSeen;
+        setSeenNotifState(nextSeen);
+        saveSeenNotificationState(roomCode, nextSeen);
+      }
+    }
+  }, [notificationsOpen, roomCode, visibleNotifications]);
+
+  const handleBlockNotificationApp = useCallback(
+    (appName: string) => {
+      const next = addBlockedNotificationApp(blockedNotifAppsRef.current, appName);
+      blockedNotifAppsRef.current = next;
+      setBlockedNotifApps(next);
+      saveBlockedNotificationApps(roomCode, next);
+    },
+    [roomCode],
+  );
+
+  const handleUnblockNotificationApp = useCallback(
+    (appName: string) => {
+      const next = removeBlockedNotificationApp(blockedNotifAppsRef.current, appName);
+      blockedNotifAppsRef.current = next;
+      setBlockedNotifApps(next);
+      saveBlockedNotificationApps(roomCode, next);
+    },
+    [roomCode],
+  );
+
+  const isAudioCallSessionActive = Boolean(
+    callSignal?.type === 'audio_call' &&
+      (callSignal.status === 'accepted' ||
+        (callSignal.status === 'ringing' && callSignal.fromUid === user?.uid)) &&
+      !isCameraViewOpen &&
+      !rtc.screenShareCameraActive,
+  );
+  const bgAudioMode: 'listen' | 'call' = rtc.localCallStream?.getAudioTracks().length
+    ? 'call'
+    : 'listen';
+
+  useEffect(() => {
+    void setNativeBackgroundAudioState({
+      active: isAudioCallSessionActive,
+      mode: bgAudioMode,
+    });
+  }, [isAudioCallSessionActive, bgAudioMode]);
+
+  useEffect(() => {
+    const el = bgAudioRef.current;
+    if (!el) return;
+    const shouldAttach =
+      callSignal?.type === 'audio_call' &&
+      !isCameraViewOpen &&
+      !rtc.screenShareCameraActive &&
+      Boolean(rtc.remoteCallStream);
+    const targetStream = shouldAttach ? rtc.remoteCallStream : null;
+    if (el.srcObject !== targetStream) {
+      el.srcObject = targetStream;
+    }
+    if (targetStream && targetStream.getAudioTracks().length > 0) {
+      void el.play().then(
+        () => setBgAudioBlocked(false),
+        () => setBgAudioBlocked(true),
+      );
+    } else {
+      setBgAudioBlocked(false);
+    }
+  }, [
+    callSignal?.type,
+    isCameraViewOpen,
+    rtc.remoteCallStream,
+    rtc.screenShareCameraActive,
+  ]);
+
+  const handleUnlockBgAudio = useCallback(() => {
+    const el = bgAudioRef.current;
+    if (!el) return;
+    void el.play().then(
+      () => setBgAudioBlocked(false),
+      () => setBgAudioBlocked(true),
+    );
+  }, []);
 
   const presence = useMemo(
     () =>
@@ -1228,8 +1410,8 @@ export default function App() {
                 aria-label={
                   notificationsOpen
                     ? 'Fechar notificações do dispositivo conectado'
-                    : notifications.length > 0
-                      ? `Ver ${notifications.length} notificações do dispositivo conectado`
+                    : unreadNotifCount > 0
+                      ? `Ver ${unreadNotifCount} notificações não lidas`
                       : 'Ver notificações do dispositivo conectado'
                 }
                 title="Notificações"
@@ -1243,9 +1425,12 @@ export default function App() {
                   className="w-4 h-4 text-[var(--color-accent)]"
                   aria-hidden="true"
                 />
-                {notifications.length > 0 ? (
-                  <span className="font-mono tabular-nums text-[11px] text-[#7AA8FF]">
-                    {notifications.length}
+                {unreadNotifCount > 0 ? (
+                  <span
+                    data-testid="notif_unread_badge"
+                    className="font-mono tabular-nums text-[11px] text-[#7AA8FF]"
+                  >
+                    {unreadNotifCount}
                   </span>
                 ) : null}
               </button>
@@ -1271,6 +1456,31 @@ export default function App() {
                   aria-hidden="true"
                 />
               </button>
+
+              {notificationsOpen ? (
+                <button
+                  type="button"
+                  data-testid="blocked_notifications_button"
+                  onClick={() => setShowBlockedNotifications((prev) => !prev)}
+                  aria-pressed={showBlockedNotifications}
+                  aria-label={
+                    showBlockedNotifications
+                      ? 'Voltar para notificações recebidas'
+                      : 'Ver notificações bloqueadas e silenciadas'
+                  }
+                  title="Notificações bloqueadas"
+                  className={`relative min-h-[44px] min-w-[44px] rounded-full border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                    showBlockedNotifications
+                      ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
+                      : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
+                  }`}
+                >
+                  <BellOff
+                    className="w-4 h-4 text-[var(--color-accent)]"
+                    aria-hidden="true"
+                  />
+                </button>
+              ) : null}
             </div>
 
             <div
@@ -1422,28 +1632,52 @@ export default function App() {
               aria-label="Notificações"
               className="flex-1 flex flex-col min-h-0 rounded-2xl bg-[#11141B] border border-white/[0.08] overflow-hidden"
             >
-              <div className="px-3 py-2 border-b border-white/[0.07] shrink-0 flex items-center">
+              <div className="px-3 py-2 border-b border-white/[0.07] shrink-0 flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setActiveModal(null)}
+                  onClick={() => {
+                    if (showBlockedNotifications) {
+                      setShowBlockedNotifications(false);
+                    } else {
+                      setActiveModal(null);
+                    }
+                  }}
                   aria-label="Voltar"
                   title="Voltar"
                   className="min-h-[44px] min-w-[44px] rounded-xl text-[#C5CDDC] hover:text-[#F2F4F8] hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
+                {showBlockedNotifications ? (
+                  <span className="text-xs font-semibold text-[#E2E6EF]">
+                    Notificações bloqueadas
+                  </span>
+                ) : null}
               </div>
               <div className="flex-1 overflow-y-auto p-4">
-                <NotificationsModalBody
-                  isPaired={isPaired}
-                  items={notifications}
-                  loading={notificationsLoading}
-                  error={notificationsError}
-                  onDelete={async (id) => {
-                    if (!roomCode) return;
-                    await deleteNotificationItem(roomCode, id);
-                  }}
-                />
+                {showBlockedNotifications ? (
+                  <BlockedNotificationsBody
+                    blockedApps={blockedNotifApps}
+                    silencedItems={silencedNotifications}
+                    onUnblockApp={handleUnblockNotificationApp}
+                    onDelete={async (id) => {
+                      if (!roomCode) return;
+                      await deleteNotificationItem(roomCode, id);
+                    }}
+                  />
+                ) : (
+                  <NotificationsModalBody
+                    isPaired={isPaired}
+                    items={visibleNotifications}
+                    loading={notificationsLoading}
+                    error={notificationsError}
+                    onBlockApp={handleBlockNotificationApp}
+                    onDelete={async (id) => {
+                      if (!roomCode) return;
+                      await deleteNotificationItem(roomCode, id);
+                    }}
+                  />
+                )}
               </div>
             </section>
           ) : (
@@ -1880,6 +2114,9 @@ export default function App() {
             onEndCall={rtc.handleEndCall}
             onToggleMic={rtc.handleToggleMic}
             onToggleCamera={rtc.handleToggleCamera}
+            useExternalAudioElement={activeModal === 'mic'}
+            externalAudioBlocked={bgAudioBlocked}
+            onUnlockExternalAudio={handleUnlockBgAudio}
           />
         </SimpleModal>
       ) : null}
@@ -2088,6 +2325,14 @@ export default function App() {
         onLocalProgress={yt.reportLocalProgress}
         onLocalQuality={yt.reportLocalQuality}
         onPlayerError={(code, message) => void yt.reportPlayerError(code, message)}
+      />
+
+      <audio
+        ref={bgAudioRef}
+        autoPlay
+        playsInline
+        data-testid="persistent_audio_call_element"
+        className="hidden"
       />
 
       <OfflineBanner />
