@@ -2398,14 +2398,6 @@ export function useHeRtcSession({
     ): boolean => {
       const dc = screenDataChannelRef.current;
       if (!dc || dc.readyState !== 'open') {
-        setRemoteControlFeedback('Canal de controle indisponível no momento.');
-        if (remoteControlFeedbackTimerRef.current !== null) {
-          window.clearTimeout(remoteControlFeedbackTimerRef.current);
-        }
-        remoteControlFeedbackTimerRef.current = window.setTimeout(() => {
-          remoteControlFeedbackTimerRef.current = null;
-          setRemoteControlFeedback(null);
-        }, 2500);
         return false;
       }
       try {

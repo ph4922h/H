@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 31
-TARGET_VERSION_NAME = "1.4.8"
+TARGET_VERSION_CODE = 32
+TARGET_VERSION_NAME = "1.4.9"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -1431,13 +1431,7 @@ public class HeNativeBridgePlugin extends Plugin {
         };
         GradientDrawable visorBg = new GradientDrawable();
         visorBg.setColor(Color.parseColor("#11141B"));
-        float visorRadiusPx = 16f * density;
-        visorBg.setCornerRadii(new float[] {
-            0f, 0f,
-            visorRadiusPx, visorRadiusPx,
-            visorRadiusPx, visorRadiusPx,
-            0f, 0f
-        });
+        visorBg.setCornerRadius(16f * density);
         visorBg.setStroke(Math.max(1, (int) density), Color.parseColor("#24FFFFFF"));
         visor.setBackground(visorBg);
         visor.setElevation(18f * density);
@@ -4732,10 +4726,12 @@ MAIN_ACTIVITY_JAVA = """package br.familia.he;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -4745,12 +4741,50 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity {
     private int lastImeOffsetCss = -1;
     private boolean lastImeVisible = false;
+    private ViewTreeObserver.OnGlobalLayoutListener imeGlobalLayoutListener = null;
+
+    private void syncImeKeyboardToWebView(View decorView, WebView webView, WindowInsetsCompat overrideInsets) {
+        if (decorView == null || webView == null) return;
+        try {
+            WindowInsetsCompat rootInsets = overrideInsets != null ? overrideInsets : ViewCompat.getRootWindowInsets(decorView);
+            int imeBottom = rootInsets != null ? rootInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+            int navBottom = rootInsets != null ? rootInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom : 0;
+            Rect visibleRect = new Rect();
+            decorView.getWindowVisibleDisplayFrame(visibleRect);
+            int[] decorScreenLoc = new int[2];
+            decorView.getLocationOnScreen(decorScreenLoc);
+            int decorBottom = decorScreenLoc[1] + decorView.getHeight();
+            int[] wvScreenLoc = new int[2];
+            webView.getLocationOnScreen(wvScreenLoc);
+            int wvBottom = wvScreenLoc[1] + webView.getHeight();
+            int frameBottomGap = Math.max(0, decorBottom - visibleRect.bottom);
+            int effectiveBottom = Math.max(imeBottom, frameBottomGap);
+            float density = Math.max(1f, getResources().getDisplayMetrics().density);
+            boolean visible = effectiveBottom > Math.max(navBottom + (int) (24 * density), (int) (100 * density));
+            int offsetCss = 0;
+            if (visible) {
+                int obscuredPx = Math.max(0, effectiveBottom - Math.max(0, decorBottom - wvBottom));
+                offsetCss = (int) Math.ceil(obscuredPx / density);
+            }
+            if (visible != lastImeVisible || offsetCss != lastImeOffsetCss) {
+                lastImeVisible = visible;
+                lastImeOffsetCss = offsetCss;
+                String js = "(function(){window.__heImeOffsetPx=" + offsetCss
+                    + ";window.dispatchEvent(new CustomEvent('he:keyboard',{detail:{offsetPx:" + offsetCss
+                    + ",visible:" + (visible ? "true" : "false") + "}}));})();";
+                webView.evaluateJavascript(js, null);
+            }
+        } catch (Exception ignored) {
+        }
+    }
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(HeNativeBridgePlugin.class);
@@ -4797,38 +4831,32 @@ public class MainActivity extends BridgeActivity {
             imeTrackerView.setClickable(false);
             imeTrackerView.setFocusable(false);
             imeTrackerView.setAlpha(0f);
-            contentRoot.addView(imeTrackerView, new FrameLayout.LayoutParams(1, 1));
+            contentRoot.addView(imeTrackerView, 0, new FrameLayout.LayoutParams(1, 1));
             ViewCompat.setOnApplyWindowInsetsListener(imeTrackerView, (v, insets) -> {
-                final Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-                final Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-                webView.post(() -> {
-                    try {
-                        float density = Math.max(1f, getResources().getDisplayMetrics().density);
-                        boolean visible = ime.bottom > Math.max(nav.bottom + (int) (24 * density), (int) (100 * density));
-                        int offsetCss = 0;
-                        if (visible) {
-                            int[] rootLoc = new int[2];
-                            decorView.getLocationInWindow(rootLoc);
-                            int rootBottom = rootLoc[1] + decorView.getHeight();
-                            int[] wvLoc = new int[2];
-                            webView.getLocationInWindow(wvLoc);
-                            int wvBottom = wvLoc[1] + webView.getHeight();
-                            int obscuredPx = Math.max(0, ime.bottom - Math.max(0, rootBottom - wvBottom));
-                            offsetCss = (int) Math.ceil(obscuredPx / density);
-                        }
-                        if (visible != lastImeVisible || offsetCss != lastImeOffsetCss) {
-                            lastImeVisible = visible;
-                            lastImeOffsetCss = offsetCss;
-                            String js = "(function(){window.__heImeOffsetPx=" + offsetCss
-                                + ";window.dispatchEvent(new CustomEvent('he:keyboard',{detail:{offsetPx:" + offsetCss
-                                + ",visible:" + (visible ? "true" : "false") + "}}));})();";
-                            webView.evaluateJavascript(js, null);
-                        }
-                    } catch (Exception ignored) {
-                    }
-                });
+                webView.post(() -> syncImeKeyboardToWebView(decorView, webView, insets));
                 return insets;
             });
+            ViewCompat.setWindowInsetsAnimationCallback(
+                decorView,
+                new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    @NonNull
+                    @Override
+                    public WindowInsetsCompat onProgress(
+                            @NonNull WindowInsetsCompat insets,
+                            @NonNull List<WindowInsetsAnimationCompat> runningAnimations
+                    ) {
+                        syncImeKeyboardToWebView(decorView, webView, insets);
+                        return insets;
+                    }
+
+                    @Override
+                    public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
+                        webView.post(() -> syncImeKeyboardToWebView(decorView, webView, null));
+                    }
+                }
+            );
+            imeGlobalLayoutListener = () -> syncImeKeyboardToWebView(decorView, webView, null);
+            decorView.getViewTreeObserver().addOnGlobalLayoutListener(imeGlobalLayoutListener);
             ViewCompat.requestApplyInsets(imeTrackerView);
         }
     }
@@ -4937,6 +4965,13 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (imeGlobalLayoutListener != null && getWindow() != null && getWindow().getDecorView() != null) {
+            try {
+                getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(imeGlobalLayoutListener);
+            } catch (Exception ignored) {
+            }
+            imeGlobalLayoutListener = null;
+        }
         if (!isChangingConfigurations()) {
             HeNativeBridgePlugin.clearScreenSharePipState();
         }

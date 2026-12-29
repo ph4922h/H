@@ -14,8 +14,8 @@ test('v1.4.4 invariants: search/chips/library fixes, floating Playlist badge, li
   const appSrc = read('src/App.tsx');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 31/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.8"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 32/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.9"/);
 
   // Fullscreen & initial controls
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -214,7 +214,7 @@ test('v1.4.8 invariants: keyboard message box offset, no touch ripples/phrases, 
   // 1. Message box rises above native Android IME keyboard via WindowInsets + visualViewport
   assert.match(nativePy, /WindowInsetsCompat\.Type\.ime\(\)/);
   assert.match(nativePy, /window\.__heImeOffsetPx=/);
-  assert.match(viewer, /he:keyboard/);
+  assert.match(viewer, /useKeyboardOffset/);
   assert.match(viewer, /keyboardOffsetPx > 0/);
 
   // 2. Huge blue touch ripple circle removed + "Controle por toque ativo" phrase removed
@@ -237,6 +237,23 @@ test('v1.4.8 invariants: keyboard message box offset, no touch ripples/phrases, 
   // 5. Visor extends flush-left with right-only rounding, video shifted right, and #11141B paper-mat mask
   assert.match(nativePy, /int visorLeft = 0;/);
   assert.match(nativePy, /int videoLeftPad = \(int\) Math\.round\(12 \* density\);/);
-  assert.match(nativePy, /setCornerRadii/);
+  assert.match(nativePy, /visorBg\.setCornerRadius\(16f \* density\)/);
   assert.match(nativePy, /maskInsetPx = 2f \* maskDensity/);
+});
+
+test('v1.4.9 invariants: SimpleModal keyboard lift, isolated screen-share input lift, rounded-left visor, matching touch button colors, no unavailable control banner', () => {
+  const nativePy = read('.github/scripts/configure-he-native.py');
+  const viewer = read('src/components/FullscreenScreenViewer.tsx');
+  const modals = read('src/components/SimpleActionModals.tsx');
+  const rtcHook = read('src/hooks/useHeRtcSession.ts');
+  const kbHook = read('src/lib/useKeyboardOffset.ts');
+
+  assert.match(kbHook, /he:keyboard/);
+  assert.match(modals, /useKeyboardOffset/);
+  assert.match(modals, /paddingBottom: `\$\{keyboardOffsetPx\}px`/);
+  assert.match(nativePy, /WindowInsetsAnimationCompat\.Callback/);
+  assert.match(nativePy, /visorBg\.setCornerRadius\(16f \* density\)/);
+  assert.doesNotMatch(rtcHook, /Canal de controle indisponível no momento\./);
+  assert.match(viewer, /data-testid="screen_share_android_nav_bar"/);
+  assert.match(viewer, /screen_share_remote_control_toggle[\s\S]*?bg-\[#5C94FF\] border-\[#7AA8FF\] text-\[#070A10\]/);
 });

@@ -25,6 +25,7 @@ import {
 } from '../lib/rtcHelpers';
 import type { SignalDoc } from '../services/webrtcService';
 import { formatSafeFirebaseError } from '../lib/firebase';
+import { useKeyboardOffset } from '../lib/useKeyboardOffset';
 import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
 import { LocalCameraPipVisor, PersonCameraOutlineIcon } from './LocalCameraPipVisor';
 
@@ -186,7 +187,7 @@ export function FullscreenScreenViewer({
   const [sendingMessage, setSendingMessage] = useState(false);
   const [cancelingMessage, setCancelingMessage] = useState(false);
   const [messageError, setMessageError] = useState<string | null>(null);
-  const [keyboardOffsetPx, setKeyboardOffsetPx] = useState(0);
+  const keyboardOffsetPx = useKeyboardOffset();
 
   const onFramesConfirmedRef = useRef(onFramesConfirmed);
   const onGetInboundFramesDecodedRef = useRef(onGetInboundFramesDecoded);
@@ -354,46 +355,7 @@ export function FullscreenScreenViewer({
     }
   }, [isInPictureInPicture, stream]);
 
-  useEffect(() => {
-    const w = window as Window & { __heImeOffsetPx?: number };
-    let vvOffset = 0;
-    let nativeOffset = typeof w.__heImeOffsetPx === 'number' && Number.isFinite(w.__heImeOffsetPx)
-      ? Math.max(0, w.__heImeOffsetPx)
-      : 0;
 
-    const applyCombined = () => {
-      setKeyboardOffsetPx(Math.max(vvOffset, nativeOffset));
-    };
-
-    const vv = window.visualViewport;
-    const syncVv = () => {
-      if (!vv) {
-        vvOffset = 0;
-      } else {
-        vvOffset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      }
-      applyCombined();
-    };
-
-    const handleNativeKeyboard = (event: Event) => {
-      const detail = (event as CustomEvent<{ offsetPx?: number; visible?: boolean }>).detail;
-      const raw = typeof detail?.offsetPx === 'number' && Number.isFinite(detail.offsetPx)
-        ? Math.max(0, detail.offsetPx)
-        : 0;
-      nativeOffset = detail?.visible === false ? 0 : raw;
-      applyCombined();
-    };
-
-    syncVv();
-    vv?.addEventListener('resize', syncVv);
-    vv?.addEventListener('scroll', syncVv);
-    window.addEventListener('he:keyboard', handleNativeKeyboard);
-    return () => {
-      vv?.removeEventListener('resize', syncVv);
-      vv?.removeEventListener('scroll', syncVv);
-      window.removeEventListener('he:keyboard', handleNativeKeyboard);
-    };
-  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -840,8 +802,71 @@ export function FullscreenScreenViewer({
         </div>
       ) : null}
 
-      {/* Botões de navegação Android (no modo toque) + caixa de mensagem (acima do teclado quando aberto) */}
-      {isScreenShare && !isInPictureInPicture && !isTimedOut && (messageOpen || (remoteControlActive && !showBlackScreen)) ? (
+      {/* Botões de navegação Android no modo toque (ficam fixos no lugar mesmo quando o teclado sobe; acima da caixa de mensagem quando ambos estão visíveis sem teclado) */}
+      {isScreenShare && remoteControlActive && !isInPictureInPicture && !isTimedOut && !showBlackScreen ? (
+        <div
+          style={{
+            bottom: messageOpen && keyboardOffsetPx === 0
+              ? 'max(9.25rem, calc(env(safe-area-inset-bottom) + 8.5rem))'
+              : 'max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem))',
+          }}
+          data-pip-hide="true"
+          data-testid="screen_share_android_nav_bar"
+          className="fixed inset-x-4 z-25 flex items-center justify-center gap-9 pointer-events-none"
+        >
+          <button
+            type="button"
+            data-testid="remote_nav_back"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSendRemoteTouch?.({ type: 'remote_nav', action: 'back' });
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-label="Voltar no dispositivo E"
+            className="pointer-events-auto min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
+            style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+              <path d="M16.5 4.8 L6.2 12 L16.5 19.2 Z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            data-testid="remote_nav_home"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSendRemoteTouch?.({ type: 'remote_nav', action: 'home' });
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-label="Tela inicial do dispositivo E"
+            className="pointer-events-auto min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
+            style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+              <circle cx="12" cy="12" r="7.2" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            data-testid="remote_nav_recents"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSendRemoteTouch?.({ type: 'remote_nav', action: 'recents' });
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-label="Apps recentes do dispositivo E"
+            className="pointer-events-auto min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
+            style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+              <rect x="5" y="5" width="14" height="14" rx="2.4" />
+            </svg>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Somente o campo de mensagem (+ enviar e X) sobe para ficar visível acima do teclado */}
+      {isScreenShare && messageOpen && !isInPictureInPicture && !isTimedOut ? (
         <div
           style={{
             bottom: keyboardOffsetPx > 0
@@ -849,114 +874,62 @@ export function FullscreenScreenViewer({
               : 'max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem))',
           }}
           data-pip-hide="true"
-          className="fixed inset-x-4 z-30 flex flex-col items-center gap-2 pointer-events-none"
+          className="fixed inset-x-4 z-30 flex flex-col items-center gap-1.5 pointer-events-auto"
+          onClick={(event) => event.stopPropagation()}
         >
-          {remoteControlActive && !showBlackScreen ? (
-            <div
-              data-testid="screen_share_android_nav_bar"
-              className="flex items-center justify-center gap-9 pointer-events-auto"
-              onClick={(event) => event.stopPropagation()}
-              onPointerDown={(event) => event.stopPropagation()}
+          {messageError ? (
+            <p className="w-fit max-w-[min(100%,28rem)] max-h-24 overflow-y-auto text-[11px] leading-snug text-amber-300 bg-[#11141B]/95 px-3.5 py-1.5 rounded-2xl text-center break-words [overflow-wrap:anywhere]">
+              {messageError}
+            </p>
+          ) : canCancelPending ? (
+            <button
+              type="button"
+              disabled={cancelingMessage}
+              onClick={() => void handleCancelPending()}
+              aria-label="Remover mensagem"
+              className="min-h-[36px] bg-[#11141B]/95 px-3.5 py-1 rounded-full text-[11px] font-medium text-red-500 hover:text-red-400 cursor-pointer disabled:opacity-50 shadow-lg transition-colors"
             >
-              <button
-                type="button"
-                data-testid="remote_nav_back"
-                onClick={() => onSendRemoteTouch?.({ type: 'remote_nav', action: 'back' })}
-                aria-label="Voltar no dispositivo E"
-                className="min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
-                style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" className="w-6 h-6 pointer-events-none" aria-hidden="true">
-                  <path d="M16.5 4.8 L6.2 12 L16.5 19.2 Z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-testid="remote_nav_home"
-                onClick={() => onSendRemoteTouch?.({ type: 'remote_nav', action: 'home' })}
-                aria-label="Tela inicial do dispositivo E"
-                className="min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
-                style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="w-6 h-6 pointer-events-none" aria-hidden="true">
-                  <circle cx="12" cy="12" r="7.2" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-testid="remote_nav_recents"
-                onClick={() => onSendRemoteTouch?.({ type: 'remote_nav', action: 'recents' })}
-                aria-label="Apps recentes do dispositivo E"
-                className="min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none hover:bg-transparent active:bg-transparent focus:bg-transparent focus:outline-none focus-visible:!outline-none transition-none active:scale-100 active:opacity-100 hover:opacity-100 text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none"
-                style={{ WebkitTapHighlightColor: 'transparent', outline: 'none', boxShadow: 'none' }}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="w-6 h-6 pointer-events-none" aria-hidden="true">
-                  <rect x="5" y="5" width="14" height="14" rx="2.4" />
-                </svg>
-              </button>
-            </div>
+              Remover mensagem
+            </button>
           ) : null}
 
-          {messageOpen ? (
-            <div
-              className="w-full flex flex-col items-center gap-1.5 pointer-events-auto"
-              onClick={(event) => event.stopPropagation()}
+          <form
+            onSubmit={(event) => void handleMessageSubmit(event)}
+            className="w-full max-w-md flex items-center gap-2"
+          >
+            <input
+              ref={messageInputRef}
+              type="text"
+              autoFocus
+              value={messageText}
+              onPaste={handleMessagePaste}
+              onChange={(event) => {
+                setMessageText(event.target.value);
+                if (messageError) setMessageError(null);
+              }}
+              placeholder="Digite aqui…"
+              disabled={sendingMessage}
+              className="flex-1 min-w-0 min-h-[48px] rounded-full bg-[#11141B] px-4 text-sm text-[#F2F4F8] placeholder:text-[#7C879C] focus:outline-none shadow-xl"
+            />
+            <button
+              type="submit"
+              disabled={!messageText.trim() || sendingMessage}
+              aria-label="Enviar mensagem"
+              title="Enviar mensagem"
+              className="min-h-[48px] min-w-[48px] rounded-full bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xl"
             >
-              {messageError ? (
-                <p className="w-fit max-w-[min(100%,28rem)] max-h-24 overflow-y-auto text-[11px] leading-snug text-amber-300 bg-[#11141B]/95 px-3.5 py-1.5 rounded-2xl text-center break-words [overflow-wrap:anywhere]">
-                  {messageError}
-                </p>
-              ) : canCancelPending ? (
-                <button
-                  type="button"
-                  disabled={cancelingMessage}
-                  onClick={() => void handleCancelPending()}
-                  aria-label="Remover mensagem"
-                  className="min-h-[36px] bg-[#11141B]/95 px-3.5 py-1 rounded-full text-[11px] font-medium text-red-500 hover:text-red-400 cursor-pointer disabled:opacity-50 shadow-lg transition-colors"
-                >
-                  Remover mensagem
-                </button>
-              ) : null}
-
-              <form
-                onSubmit={(event) => void handleMessageSubmit(event)}
-                className="w-full max-w-md flex items-center gap-2"
-              >
-                <input
-                  ref={messageInputRef}
-                  type="text"
-                  autoFocus
-                  value={messageText}
-                  onPaste={handleMessagePaste}
-                  onChange={(event) => {
-                    setMessageText(event.target.value);
-                    if (messageError) setMessageError(null);
-                  }}
-                  placeholder="Digite aqui…"
-                  disabled={sendingMessage}
-                  className="flex-1 min-w-0 min-h-[48px] rounded-full bg-[#11141B] px-4 text-sm text-[#F2F4F8] placeholder:text-[#7C879C] focus:outline-none shadow-xl"
-                />
-                <button
-                  type="submit"
-                  disabled={!messageText.trim() || sendingMessage}
-                  aria-label="Enviar mensagem"
-                  title="Enviar mensagem"
-                  className="min-h-[48px] min-w-[48px] rounded-full bg-[#5C94FF] hover:bg-[#407EF5] text-[#070A10] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xl"
-                >
-                  <Send className="w-5 h-5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMessageOpen(false)}
-                  aria-label="Fechar campo de mensagem"
-                  title="Fechar"
-                  className="min-h-[48px] min-w-[48px] rounded-full bg-[#11141B] text-[#C5CDDC] hover:text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xl"
-                >
-                  <X className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-                </button>
-              </form>
-            </div>
-          ) : null}
+              <Send className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMessageOpen(false)}
+              aria-label="Fechar campo de mensagem"
+              title="Fechar"
+              className="min-h-[48px] min-w-[48px] rounded-full bg-[#11141B] text-[#C5CDDC] hover:text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xl"
+            >
+              <X className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+            </button>
+          </form>
         </div>
       ) : null}
 
@@ -1020,11 +993,13 @@ export function FullscreenScreenViewer({
                 title={remoteControlActive ? 'Desativar controle por toque' : 'Controlar tela do E'}
                 className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
                   remoteControlActive
-                    ? 'bg-[#5C94FF]/20 border-[#5C94FF] text-[var(--color-accent)]'
-                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-[var(--color-accent)]'
+                    ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
                 }`}
               >
-                <RemoteTouchControlIcon className="w-5 h-5 text-[var(--color-accent)]" />
+                <RemoteTouchControlIcon
+                  className={`w-5 h-5 ${remoteControlActive ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`}
+                />
               </button>
             ) : null}
 

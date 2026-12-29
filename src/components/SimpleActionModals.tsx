@@ -37,6 +37,7 @@ import {
   type DeviceRole,
 } from '../services/roomService';
 import { formatSafeFirebaseError } from '../lib/firebase';
+import { useKeyboardOffset } from '../lib/useKeyboardOffset';
 import type { SignalDoc } from '../services/webrtcService';
 
 export type ActiveModalType =
@@ -68,6 +69,7 @@ export function SimpleModal({
   const closeTimerRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const keyboardOffsetPx = useKeyboardOffset();
 
   useEffect(() => {
     dragOffsetRef.current = 0;
@@ -144,6 +146,7 @@ export function SimpleModal({
 
   return (
     <div
+      style={keyboardOffsetPx > 0 ? { paddingBottom: `${keyboardOffsetPx}px` } : undefined}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-5"
       role="dialog"
       aria-modal="true"
@@ -151,14 +154,17 @@ export function SimpleModal({
     >
       <div
         ref={sheetRef}
-        style={
-          draggableSheet
+        style={{
+          ...(draggableSheet
             ? {
                 transform: `translate3d(0, ${dragOffsetY}px, 0)`,
                 transition: isDragging ? 'none' : 'transform 180ms ease-out',
               }
-            : undefined
-        }
+            : undefined),
+          ...(keyboardOffsetPx > 0
+            ? { maxHeight: `calc(100dvh - ${keyboardOffsetPx + 12}px)` }
+            : undefined),
+        }}
         className="w-full max-w-md min-w-0 rounded-t-3xl sm:rounded-2xl bg-[#11141B] border border-white/[0.1] overflow-hidden max-h-[88dvh] flex flex-col will-change-transform"
         onClick={(event) => event.stopPropagation()}
       >
@@ -738,7 +744,7 @@ export function MessageModalBody({
         }}
         placeholder="Digite aqui…"
         disabled={!isPaired || sending}
-        className="w-full min-h-[132px] rounded-xl bg-[#0D1017] border border-white/[0.12] px-3.5 py-3 text-sm text-[#F2F4F8] placeholder:text-[#667188] focus:border-[#5C94FF] focus:outline-none resize-none disabled:opacity-50"
+        className="w-full min-h-[104px] rounded-xl bg-[#0D1017] border border-white/[0.12] px-3.5 py-3 text-sm text-[#F2F4F8] placeholder:text-[#667188] focus:border-[#5C94FF] focus:outline-none resize-none disabled:opacity-50"
       />
 
       {sendError ? (
