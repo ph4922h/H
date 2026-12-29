@@ -186,6 +186,8 @@ export interface HeNativeBridgePlugin {
         | 'fullscreen_exit'
         | 'back_minimize'
         | 'video_changed'
+        | 'expand_from_browser'
+        | 'end_session'
         | 'ended';
       positionSec?: number;
       durationSec?: number;
@@ -585,6 +587,8 @@ export interface YouTubeNativePlayerEventPayload {
     | 'fullscreen_exit'
     | 'back_minimize'
     | 'video_changed'
+    | 'expand_from_browser'
+    | 'end_session'
     | 'ended';
   positionSec?: number;
   durationSec?: number;

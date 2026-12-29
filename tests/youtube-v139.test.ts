@@ -12,8 +12,8 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   const sessionHook = read('src/hooks/useYouTubeSession.ts');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 24/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.1"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 25/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.2"/);
 
   // 1. Fullscreen controls auto-hide increased to 4 seconds
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -87,4 +87,14 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(playerView, /if \(!video\.listId && video\.videoId\)/);
   assert.match(playerView, /object-contain bg-transparent/);
   assert.match(sessionHook, /extractYouTubeListId\(signal\.videoUrl\)/);
+
+  // 10. Pause keep-position (no seekTo(0)), visor on top of YouTube browser, transparent browse button, seamless switch
+  assert.match(nativePy, /pause_keep/);
+  assert.doesNotMatch(nativePy, /window\.__heYtApplyCommand\('pause',0,900,1\.5\)/);
+  assert.match(nativePy, /youtubeBrowserContainer/);
+  assert.match(nativePy, /youtubeMiniVisorOverlay/);
+  assert.match(playerView, /data-testid="youtube_browse_button"/);
+  assert.match(playerView, /expand_from_browser/);
+  assert.match(sessionHook, /pendingSwitchRef/);
+  assert.match(sessionHook, /openBrowserFromPlayer/);
 });

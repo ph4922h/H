@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 24
-TARGET_VERSION_NAME = "1.4.1"
+TARGET_VERSION_CODE = 25
+TARGET_VERSION_NAME = "1.4.2"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -49,7 +49,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.Log;
 import android.util.Rational;
-import android.app.Dialog;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -138,7 +137,20 @@ public class HeNativeBridgePlugin extends Plugin {
     private static volatile int pipAspectHeight = 16;
     private static volatile JSObject pendingSharedYouTubeVideo = null;
     private static volatile long sharedYouTubeSeq = 0L;
-    private Dialog youtubeDialog = null;
+    private FrameLayout youtubeBrowserContainer = null;
+    private int youtubePrevStatusBarColor = 0;
+    private int youtubePrevNavBarColor = 0;
+    private boolean youtubeSavedBarColors = false;
+    private FrameLayout youtubeMiniVisorOverlay = null;
+    private ImageButton youtubeMiniPlayPauseBtn = null;
+    private int youtubeMiniVisorBottomPx = -1;
+    private int youtubeBrowserNavBottomPx = 0;
+    private int youtubeLastMiniBottomSavedPx = -1;
+    private int youtubeLastMiniIconPlaying = -1;
+    private int youtubeLastVisorW = -1;
+    private int youtubeLastVisorH = -1;
+    private int youtubeLastVisorLeft = Integer.MIN_VALUE;
+    private int youtubeLastVisorTop = Integer.MIN_VALUE;
     private WebView youtubeWebView = null;
     private FrameLayout youtubeAuthOverlay = null;
     private TextView youtubeAuthRetryBtn = null;
@@ -405,6 +417,12 @@ public class HeNativeBridgePlugin extends Plugin {
                     instance.youtubePlayerContainer.invalidateOutline();
                     instance.youtubePlayerContainer.invalidate();
                 }
+                if (instance.isYouTubeBrowserVisible() && instance.youtubePlayerContainer != null && !youtubePipActive) {
+                    FrameLayout cf = activity.findViewById(android.R.id.content);
+                    if (cf != null) {
+                        instance.positionMiniVisorAndPlayer(activity, cf);
+                    }
+                }
             });
         }
         JSObject payload = instance.buildPermissionStatesObject();
@@ -422,8 +440,9 @@ public class HeNativeBridgePlugin extends Plugin {
                 if (ytWv != null) {
                     try {
                         instance.youtubePlayerIsPlaying = false;
+                        instance.updateMiniVisorPlayPauseIcon();
                         ytWv.evaluateJavascript(
-                            "(function(){try{window.__heYtApplyCommand&&window.__heYtApplyCommand('pause',0,900,1.5);if(window.__heYtPlayer&&window.__heYtPlayer.pauseVideo){window.__heYtPlayer.pauseVideo();}var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){m[i].pause();}}catch(e){}})();",
+                            "(function(){try{window.__heYtApplyCommand&&window.__heYtApplyCommand('pause_keep',0,900,1.5);if(window.__heYtPlayer&&window.__heYtPlayer.pauseVideo){window.__heYtPlayer.pauseVideo();}var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){m[i].pause();}}catch(e){}})();",
                             null
                         );
                         JSObject pauseEv = new JSObject();
@@ -920,6 +939,445 @@ public class HeNativeBridgePlugin extends Plugin {
         };
     }
 
+    private static Drawable createPlayPauseDrawable(float density, int color, final boolean isPlaying) {
+        final float sizePx = 22f * density;
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path path = new Path();
+
+            {
+                paint.setColor(color);
+                paint.setStyle(Paint.Style.FILL);
+            }
+
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                int w = getBounds().width();
+                int h = getBounds().height();
+                float sx = w / 24f;
+                float sy = h / 24f;
+                if (isPlaying) {
+                    canvas.drawRoundRect(6f * sx, 4.5f * sy, 10.2f * sx, 19.5f * sy, 1.4f * sx, 1.4f * sy, paint);
+                    canvas.drawRoundRect(13.8f * sx, 4.5f * sy, 18f * sx, 19.5f * sy, 1.4f * sx, 1.4f * sy, paint);
+                } else {
+                    path.reset();
+                    path.moveTo(7f * sx, 4.5f * sy);
+                    path.lineTo(19f * sx, 12f * sy);
+                    path.lineTo(7f * sx, 19.5f * sy);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                }
+            }
+
+            @Override
+            public int getIntrinsicWidth() { return Math.round(sizePx); }
+            @Override
+            public int getIntrinsicHeight() { return Math.round(sizePx); }
+            @Override
+            public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+            @Override
+            public void setColorFilter(@Nullable ColorFilter colorFilter) { paint.setColorFilter(colorFilter); }
+            @Override
+            public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+
+    private static Drawable createExpandDrawable(float density, int color) {
+        final float sizePx = 20f * density;
+        final float strokePx = 2.0f * density;
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path path = new Path();
+
+            {
+                paint.setColor(color);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(strokePx);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+            }
+
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                int w = getBounds().width();
+                int h = getBounds().height();
+                float sx = w / 24f;
+                float sy = h / 24f;
+                path.reset();
+                // Maximize2 icon
+                path.moveTo(15f * sx, 3f * sy);
+                path.lineTo(21f * sx, 3f * sy);
+                path.lineTo(21f * sx, 9f * sy);
+                path.moveTo(9f * sx, 21f * sy);
+                path.lineTo(3f * sx, 21f * sy);
+                path.lineTo(3f * sx, 15f * sy);
+                path.moveTo(21f * sx, 3f * sy);
+                path.lineTo(14f * sx, 10f * sy);
+                path.moveTo(3f * sx, 21f * sy);
+                path.lineTo(10f * sx, 14f * sy);
+                canvas.drawPath(path, paint);
+            }
+
+            @Override
+            public int getIntrinsicWidth() { return Math.round(sizePx); }
+            @Override
+            public int getIntrinsicHeight() { return Math.round(sizePx); }
+            @Override
+            public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+            @Override
+            public void setColorFilter(@Nullable ColorFilter colorFilter) { paint.setColorFilter(colorFilter); }
+            @Override
+            public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+
+    private static Drawable createCloseXDrawable(float density, int color) {
+        final float sizePx = 20f * density;
+        final float strokePx = 2.2f * density;
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path path = new Path();
+
+            {
+                paint.setColor(color);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(strokePx);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+            }
+
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                int w = getBounds().width();
+                int h = getBounds().height();
+                float sx = w / 24f;
+                float sy = h / 24f;
+                path.reset();
+                path.moveTo(18f * sx, 6f * sy);
+                path.lineTo(6f * sx, 18f * sy);
+                path.moveTo(6f * sx, 6f * sy);
+                path.lineTo(18f * sx, 18f * sy);
+                canvas.drawPath(path, paint);
+            }
+
+            @Override
+            public int getIntrinsicWidth() { return Math.round(sizePx); }
+            @Override
+            public int getIntrinsicHeight() { return Math.round(sizePx); }
+            @Override
+            public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+            @Override
+            public void setColorFilter(@Nullable ColorFilter colorFilter) { paint.setColorFilter(colorFilter); }
+            @Override
+            public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+
+    private boolean isYouTubeBrowserVisible() {
+        return youtubeBrowserContainer != null && youtubeBrowserContainer.getVisibility() == View.VISIBLE;
+    }
+
+    private void updateMiniVisorPlayPauseIcon() {
+        ImageButton btn = youtubeMiniPlayPauseBtn;
+        Activity act = getActivity();
+        if (btn == null || act == null) return;
+        int want = youtubePlayerIsPlaying ? 1 : 0;
+        if (want == youtubeLastMiniIconPlaying) return;
+        youtubeLastMiniIconPlaying = want;
+        float density = act.getResources().getDisplayMetrics().density;
+        btn.setImageDrawable(createPlayPauseDrawable(density, Color.parseColor("#F2F4F8"), youtubePlayerIsPlaying));
+        btn.setContentDescription(youtubePlayerIsPlaying ? "Pausar vídeo" : "Reproduzir vídeo");
+    }
+
+    private void hideMiniVisorOverlay() {
+        FrameLayout visor = youtubeMiniVisorOverlay;
+        if (visor != null) {
+            visor.setVisibility(View.GONE);
+        }
+        youtubeLastMiniBottomSavedPx = -1;
+        youtubeLastVisorLeft = Integer.MIN_VALUE;
+        youtubeLastVisorTop = Integer.MIN_VALUE;
+        youtubeLastVisorW = -1;
+        youtubeLastVisorH = -1;
+    }
+
+    private void destroyMiniVisorOverlay() {
+        FrameLayout visor = youtubeMiniVisorOverlay;
+        youtubeMiniVisorOverlay = null;
+        youtubeMiniPlayPauseBtn = null;
+        youtubeLastMiniBottomSavedPx = -1;
+        youtubeLastMiniIconPlaying = -1;
+        youtubeLastVisorLeft = Integer.MIN_VALUE;
+        youtubeLastVisorTop = Integer.MIN_VALUE;
+        youtubeLastVisorW = -1;
+        youtubeLastVisorH = -1;
+        if (visor != null && visor.getParent() instanceof ViewGroup) {
+            try {
+                ((ViewGroup) visor.getParent()).removeView(visor);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void ensureMiniVisorOverlayCreated(Activity activity, FrameLayout contentFrame) {
+        if (youtubeMiniVisorOverlay != null) {
+            if (youtubeMiniVisorOverlay.getParent() != contentFrame) {
+                if (youtubeMiniVisorOverlay.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) youtubeMiniVisorOverlay.getParent()).removeView(youtubeMiniVisorOverlay);
+                }
+                contentFrame.addView(youtubeMiniVisorOverlay);
+            }
+            return;
+        }
+        final float density = activity.getResources().getDisplayMetrics().density;
+        final int visorH = (int) Math.round(76 * density);
+        final int videoW = (int) Math.round(visorH * 16.0d / 9.0d);
+        final int btnSize = (int) Math.round(48 * density);
+        final int btnGap = (int) Math.round(14 * density);
+
+        FrameLayout visor = new FrameLayout(activity);
+        GradientDrawable visorBg = new GradientDrawable();
+        visorBg.setColor(Color.parseColor("#11141B"));
+        visorBg.setCornerRadius(16f * density);
+        visorBg.setStroke(Math.max(1, (int) density), Color.parseColor("#24FFFFFF"));
+        visor.setBackground(visorBg);
+        visor.setElevation(18f * density);
+        visor.setClickable(true);
+        visor.setFocusable(false);
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        // Espaço reservado exatamente para o youtubePlayerContainer (fica por cima)
+        View videoSpacer = new View(activity);
+        videoSpacer.setBackgroundColor(Color.TRANSPARENT);
+        row.addView(videoSpacer, new LinearLayout.LayoutParams(videoW, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout controls = new LinearLayout(activity);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        controls.setPadding((int) (8 * density), 0, (int) (8 * density), 0);
+
+        GradientDrawable neutralBtnBg = new GradientDrawable();
+        neutralBtnBg.setColor(Color.parseColor("#171B24"));
+        neutralBtnBg.setCornerRadius(12f * density);
+        neutralBtnBg.setStroke(Math.max(1, (int) density), Color.parseColor("#1AFFFFFF"));
+
+        ImageButton playPauseBtn = new ImageButton(activity);
+        playPauseBtn.setBackground(neutralBtnBg);
+        playPauseBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        playPauseBtn.setImageDrawable(createPlayPauseDrawable(density, Color.parseColor("#F2F4F8"), youtubePlayerIsPlaying));
+        playPauseBtn.setContentDescription(youtubePlayerIsPlaying ? "Pausar vídeo" : "Reproduzir vídeo");
+        playPauseBtn.setOnClickListener(v -> {
+            WebView yw = youtubePlayerWebView;
+            if (yw == null) return;
+            double pos = Math.max(0.0d, youtubePlayerPositionSec);
+            if (youtubePlayerIsPlaying) {
+                youtubePlayerIsPlaying = false;
+                updateMiniVisorPlayPauseIcon();
+                try {
+                    yw.evaluateJavascript(
+                        "(function(){try{window.__heYtApplyCommand&&window.__heYtApplyCommand('pause_keep',0,900,1.5);if(window.__heYtPlayer&&window.__heYtPlayer.pauseVideo){window.__heYtPlayer.pauseVideo();}var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){m[i].pause();}}catch(e){}})();",
+                        null
+                    );
+                } catch (Exception ignored) {
+                }
+                JSObject ev = new JSObject();
+                ev.put("event", "pause");
+                ev.put("positionSec", pos);
+                ev.put("durationSec", youtubePlayerDurationSec);
+                notifyListeners("youtubePlayerEvent", ev, true);
+            } else {
+                youtubePlayerIsPlaying = true;
+                updateMiniVisorPlayPauseIcon();
+                try {
+                    yw.evaluateJavascript(
+                        "window.__heYtApplyCommand && window.__heYtApplyCommand('play',"
+                            + String.format(Locale.US, "%.2f", pos) + ",900,1.5);",
+                        null
+                    );
+                } catch (Exception ignored) {
+                }
+                JSObject ev = new JSObject();
+                ev.put("event", "play");
+                ev.put("positionSec", pos);
+                ev.put("durationSec", youtubePlayerDurationSec);
+                notifyListeners("youtubePlayerEvent", ev, true);
+            }
+        });
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        controls.addView(playPauseBtn, ppLp);
+
+        GradientDrawable expandBtnBg = new GradientDrawable();
+        expandBtnBg.setColor(Color.parseColor("#171B24"));
+        expandBtnBg.setCornerRadius(12f * density);
+        expandBtnBg.setStroke(Math.max(1, (int) density), Color.parseColor("#1AFFFFFF"));
+
+        ImageButton expandBtn = new ImageButton(activity);
+        expandBtn.setBackground(expandBtnBg);
+        expandBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        expandBtn.setImageDrawable(createExpandDrawable(density, Color.parseColor("#5C94FF")));
+        expandBtn.setContentDescription("Expandir player");
+        expandBtn.setOnClickListener(v -> {
+            dismissYouTubeDialogInternal("expand_player", false);
+            JSObject ev = new JSObject();
+            ev.put("event", "expand_from_browser");
+            notifyListeners("youtubePlayerEvent", ev, true);
+        });
+        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        expLp.leftMargin = btnGap;
+        controls.addView(expandBtn, expLp);
+
+        GradientDrawable closeBtnBg = new GradientDrawable();
+        closeBtnBg.setColor(Color.parseColor("#E6F43F5E"));
+        closeBtnBg.setCornerRadius(12f * density);
+
+        ImageButton closeBtn = new ImageButton(activity);
+        closeBtn.setBackground(closeBtnBg);
+        closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        closeBtn.setImageDrawable(createCloseXDrawable(density, Color.WHITE));
+        closeBtn.setContentDescription("Encerrar vídeo");
+        closeBtn.setOnClickListener(v -> {
+            dismissYouTubeDialogInternal("end_session", false);
+            JSObject ev = new JSObject();
+            ev.put("event", "end_session");
+            notifyListeners("youtubePlayerEvent", ev, true);
+        });
+        LinearLayout.LayoutParams clsLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        clsLp.leftMargin = btnGap;
+        controls.addView(closeBtn, clsLp);
+
+        row.addView(controls, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        visor.addView(row, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        // Arraste vertical livre para desviar de qualquer vídeo do YouTube
+        final float[] dragState = new float[2];
+        visor.setOnTouchListener((v, event) -> {
+            Activity act = getActivity();
+            if (act == null) return false;
+            FrameLayout cf = act.findViewById(android.R.id.content);
+            if (cf == null) return false;
+            float d = act.getResources().getDisplayMetrics().density;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                dragState[0] = event.getRawY();
+                dragState[1] = youtubeMiniVisorBottomPx >= 0
+                    ? youtubeMiniVisorBottomPx
+                    : (int) (16 * d) + youtubeBrowserNavBottomPx;
+                return true;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float deltaY = dragState[0] - event.getRawY();
+                int minBottom = (int) (16 * d) + youtubeBrowserNavBottomPx;
+                int maxBottom = Math.max(minBottom, cf.getHeight() - visorH - (int) (80 * d));
+                youtubeMiniVisorBottomPx = Math.max(minBottom, Math.min(maxBottom, Math.round(dragState[1] + deltaY)));
+                positionMiniVisorAndPlayer(act, cf);
+                return true;
+            }
+            return action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        });
+
+        visor.setVisibility(View.GONE);
+        contentFrame.addView(visor, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            visorH
+        ));
+        youtubeMiniVisorOverlay = visor;
+        youtubeMiniPlayPauseBtn = playPauseBtn;
+    }
+
+    private void positionMiniVisorAndPlayer(Activity activity, FrameLayout contentFrame) {
+        FrameLayout container = youtubePlayerContainer;
+        if (!isYouTubeBrowserVisible() || container == null || youtubePipActive) {
+            hideMiniVisorOverlay();
+            return;
+        }
+        int contentW = contentFrame.getWidth();
+        int contentH = contentFrame.getHeight();
+        if (contentW <= 0 || contentH <= 0) {
+            contentFrame.post(() -> {
+                if (isYouTubeBrowserVisible() && youtubePlayerContainer != null && !youtubePipActive) {
+                    positionMiniVisorAndPlayer(activity, contentFrame);
+                }
+            });
+            return;
+        }
+        ensureMiniVisorOverlayCreated(activity, contentFrame);
+        FrameLayout visor = youtubeMiniVisorOverlay;
+        if (visor == null) return;
+
+        float density = activity.getResources().getDisplayMetrics().density;
+        int sideMargin = (int) Math.round(16 * density);
+        int maxVisorW = (int) Math.round(448 * density);
+        int visorW = Math.max(200, Math.min(contentW - sideMargin * 2, maxVisorW));
+        int visorH = (int) Math.round(76 * density);
+        int visorLeft = (contentW - visorW) / 2;
+        int minBottom = sideMargin + youtubeBrowserNavBottomPx;
+        int maxBottom = Math.max(minBottom, contentH - visorH - (int) Math.round(80 * density));
+        int bottomPx = youtubeMiniVisorBottomPx >= 0
+            ? Math.max(minBottom, Math.min(maxBottom, youtubeMiniVisorBottomPx))
+            : minBottom;
+        youtubeMiniVisorBottomPx = bottomPx;
+        int visorTop = Math.max(0, contentH - bottomPx - visorH);
+
+        int videoW = (int) Math.round(visorH * 16.0d / 9.0d);
+        boolean geomChanged = visor.getVisibility() != View.VISIBLE
+            || container.getVisibility() != View.VISIBLE
+            || visorW != youtubeLastVisorW
+            || visorH != youtubeLastVisorH
+            || visorLeft != youtubeLastVisorLeft
+            || visorTop != youtubeLastVisorTop
+            || videoW != lastYtPxWidth;
+
+        updateMiniVisorPlayPauseIcon();
+
+        if (geomChanged) {
+            FrameLayout.LayoutParams visorLp = new FrameLayout.LayoutParams(visorW, visorH);
+            visorLp.gravity = Gravity.TOP | Gravity.START;
+            visorLp.leftMargin = visorLeft;
+            visorLp.topMargin = visorTop;
+            visor.setLayoutParams(visorLp);
+            visor.setVisibility(View.VISIBLE);
+
+            FrameLayout.LayoutParams playerLp = new FrameLayout.LayoutParams(videoW, visorH);
+            playerLp.gravity = Gravity.TOP | Gravity.START;
+            playerLp.leftMargin = visorLeft;
+            playerLp.topMargin = visorTop;
+            container.setLayoutParams(playerLp);
+            container.setElevation(22f * density);
+            container.setVisibility(View.VISIBLE);
+            applyCornerOutline(container, activity, 0.0d);
+            if (youtubeCornerMaskView != null) {
+                youtubeCornerMaskView.setVisibility(View.VISIBLE);
+                youtubeCornerMaskView.bringToFront();
+                youtubeCornerMaskView.invalidate();
+            }
+            visor.bringToFront();
+            container.bringToFront();
+            youtubeLastVisorW = visorW;
+            youtubeLastVisorH = visorH;
+            youtubeLastVisorLeft = visorLeft;
+            youtubeLastVisorTop = visorTop;
+            lastYtPxLeft = visorLeft;
+            lastYtPxTop = visorTop;
+            lastYtPxWidth = videoW;
+            lastYtPxHeight = visorH;
+            lastYtVisible = true;
+            lastYtMinimized = true;
+            youtubeLastMiniBottomSavedPx = bottomPx;
+        } else {
+            visor.bringToFront();
+            container.bringToFront();
+        }
+        if (youtubePlayerWebView != null) {
+            youtubePlayerWebView.setVisibility(View.VISIBLE);
+            youtubePlayerWebView.onResume();
+            youtubePlayerWebView.postInvalidateOnAnimation();
+        }
+    }
+
     private static int resolveStatusBarFallbackPx(Activity activity) {
         int resId = activity.getResources().getIdentifier("status_bar_height", "dimen", "android");
         if (resId > 0) {
@@ -1073,10 +1531,20 @@ public class HeNativeBridgePlugin extends Plugin {
                 dismissYouTubeDialogInternal("reopen", false);
                 youtubeVideoEmitted = false;
 
-                Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar);
-                Window window = dialog.getWindow();
+                FrameLayout contentFrame = activity.findViewById(android.R.id.content);
+                if (contentFrame == null) {
+                    JSObject res = new JSObject();
+                    res.put("opened", false);
+                    call.resolve(res);
+                    return;
+                }
+                Window window = activity.getWindow();
                 if (window != null) {
-                    WindowCompat.setDecorFitsSystemWindows(window, false);
+                    if (!youtubeSavedBarColors) {
+                        youtubePrevStatusBarColor = window.getStatusBarColor();
+                        youtubePrevNavBarColor = window.getNavigationBarColor();
+                        youtubeSavedBarColors = true;
+                    }
                     window.setStatusBarColor(Color.parseColor("#0F0F0F"));
                     window.setNavigationBarColor(Color.parseColor("#0F0F0F"));
                     WindowInsetsControllerCompat ctrl = new WindowInsetsControllerCompat(window, window.getDecorView());
@@ -1116,13 +1584,18 @@ public class HeNativeBridgePlugin extends Plugin {
                 backBtn.setOnClickListener(v -> dismissYouTubeDialogInternal("user_back", true));
                 topBar.addView(backBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
 
-                // Ajusta a seta para respeitar área segura / barra de status e recorte da tela
+                // Ajusta a seta para respeitar área segura / barra de status, teclado e recorte da tela
                 ViewCompat.setOnApplyWindowInsetsListener(dialogRoot, (v, insets) -> {
                     Insets bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout());
                     int topInset = bars.top > 0 ? bars.top : resolveStatusBarFallbackPx(activity);
                     topBar.setPadding(padH, topInset + baseExtraTop, padH, padBottom);
                     Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-                    root.setPadding(bars.left, 0, bars.right, nav.bottom);
+                    Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+                    youtubeBrowserNavBottomPx = Math.max(nav.bottom, ime.bottom);
+                    root.setPadding(bars.left, 0, bars.right, youtubeBrowserNavBottomPx);
+                    if (isYouTubeBrowserVisible() && youtubePlayerContainer != null && !youtubePipActive) {
+                        positionMiniVisorAndPlayer(activity, contentFrame);
+                    }
                     return insets;
                 });
 
@@ -1245,8 +1718,13 @@ public class HeNativeBridgePlugin extends Plugin {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ));
 
-                dialog.setContentView(dialogRoot);
-                dialog.setOnKeyListener((d, keyCode, event) -> {
+                dialogRoot.setClickable(true);
+                dialogRoot.setFocusable(true);
+                dialogRoot.setFocusableInTouchMode(true);
+                dialogRoot.setElevation(10f * density);
+                wv.setFocusable(true);
+                wv.setFocusableInTouchMode(true);
+                dialogRoot.setOnKeyListener((v, keyCode, event) -> {
                     if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
                         if (youtubeAuthOverlayVisible) {
                             hideYouTubeAuthOverlayAndNotify("cancel");
@@ -1261,25 +1739,23 @@ public class HeNativeBridgePlugin extends Plugin {
                     }
                     return false;
                 });
-                dialog.setOnCancelListener(d -> {
-                    if (youtubeAuthOverlayVisible) {
-                        hideYouTubeAuthOverlayAndNotify("cancel");
-                    } else {
-                        dismissYouTubeDialogInternal("user_back", true);
-                    }
-                });
-                dialog.setOnDismissListener(d -> destroyYouTubeWebView());
 
-                youtubeDialog = dialog;
+                youtubeBrowserContainer = dialogRoot;
                 youtubeWebView = wv;
                 youtubeAuthOverlay = authOverlay;
                 youtubeAuthOverlayVisible = false;
                 youtubeNavigatedForVideo = false;
-                dialog.show();
-                if (window != null) {
-                    window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-                }
+                contentFrame.addView(dialogRoot, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+                dialogRoot.bringToFront();
+                dialogRoot.requestFocus();
                 ViewCompat.requestApplyInsets(dialogRoot);
+                if (youtubePlayerContainer != null && !youtubePipActive) {
+                    youtubePlayerMinimized = true;
+                    positionMiniVisorAndPlayer(activity, contentFrame);
+                }
                 String safeStartUrl = (startUrl != null && !startUrl.isEmpty()) ? startUrl : "https://www.youtube.com/";
                 try {
                     if (isYouTubeShortsUri(Uri.parse(safeStartUrl))) {
@@ -1823,13 +2299,41 @@ public class HeNativeBridgePlugin extends Plugin {
     }
 
     private void dismissYouTubeDialogInternal(String reason, boolean emitClosed) {
-        Dialog d = youtubeDialog;
-        youtubeDialog = null;
-        if (d != null && d.isShowing()) {
+        FrameLayout container = youtubeBrowserContainer;
+        youtubeBrowserContainer = null;
+        if (container != null) {
             try {
-                d.dismiss();
+                container.setVisibility(View.GONE);
+                if (container.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) container.getParent()).removeView(container);
+                }
+                container.removeAllViews();
             } catch (Exception ignored) {
             }
+        }
+        hideMiniVisorOverlay();
+        youtubeBrowserNavBottomPx = 0;
+        Activity act = getActivity();
+        if (act != null && youtubeSavedBarColors) {
+            Window w = act.getWindow();
+            if (w != null) {
+                try {
+                    w.setStatusBarColor(youtubePrevStatusBarColor);
+                    w.setNavigationBarColor(youtubePrevNavBarColor);
+                } catch (Exception ignored) {
+                }
+            }
+            youtubeSavedBarColors = false;
+        }
+        if (youtubePlayerContainer != null) {
+            youtubePlayerContainer.setElevation(0f);
+            lastYtPxLeft = Integer.MIN_VALUE;
+            lastYtPxTop = Integer.MIN_VALUE;
+            lastYtPxWidth = Integer.MIN_VALUE;
+            lastYtPxHeight = Integer.MIN_VALUE;
+            lastYtVisible = false;
+            lastYtMinimized = false;
+            lastYtCornerRadiusDp = -1.0d;
         }
         destroyYouTubeWebView();
         if (emitClosed) {
@@ -2043,7 +2547,7 @@ public class HeNativeBridgePlugin extends Plugin {
             }
             return true;
         }
-        if (inst.youtubeDialog != null && inst.youtubeDialog.isShowing()) {
+        if (inst.isYouTubeBrowserVisible()) {
             if (activity != null) {
                 activity.runOnUiThread(() -> {
                     if (inst.youtubeWebView != null && inst.youtubeWebView.canGoBack()) {
@@ -2403,7 +2907,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "        if (!player || kind === 'none') return;");
         appendHtmlLine(sb, "        try {");
         appendHtmlLine(sb, "          var playerState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : undefined;");
-        appendHtmlLine(sb, "          if (kind === 'stop') {");
+        appendHtmlLine(sb, "          if (kind === 'stop' || kind === 'pause_keep') {");
         appendHtmlLine(sb, "            suppressUntilMs = Date.now() + (suppressMs || 900);");
         appendHtmlLine(sb, "            if (playerState !== 2 && playerState !== 0) { player.pauseVideo(); }");
         appendHtmlLine(sb, "            return;");
@@ -2972,6 +3476,10 @@ public class HeNativeBridgePlugin extends Plugin {
                 startYouTubeProgressTicker();
                 contentFrame.addView(container, new FrameLayout.LayoutParams(1, 1));
                 lastYtPxLeft = Integer.MIN_VALUE;
+                if (isYouTubeBrowserVisible() && !youtubePipActive) {
+                    youtubePlayerMinimized = true;
+                    positionMiniVisorAndPlayer(activity, contentFrame);
+                }
                 lastYtPxTop = Integer.MIN_VALUE;
                 lastYtPxWidth = Integer.MIN_VALUE;
                 lastYtPxHeight = Integer.MIN_VALUE;
@@ -3103,12 +3611,14 @@ public class HeNativeBridgePlugin extends Plugin {
             }
             if ("play".equals(kind)) {
                 youtubePlayerIsPlaying = true;
+                updateMiniVisorPlayPauseIcon();
                 youtubeLastProgressUpdateMs = System.currentTimeMillis();
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                     showPlayerControls(4000L);
                 }
             } else if ("pause".equals(kind) || "stop".equals(kind)) {
                 youtubePlayerIsPlaying = false;
+                updateMiniVisorPlayPauseIcon();
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                     showPlayerControls(youtubeFullscreenActive ? 4000L : 0L);
                 }
@@ -3245,6 +3755,10 @@ public class HeNativeBridgePlugin extends Plugin {
             double viewportHeight,
             boolean visible,
             double cornerRadiusDp) {
+        if (isYouTubeBrowserVisible() && !youtubePipActive) {
+            positionMiniVisorAndPlayer(activity, contentFrame);
+            return;
+        }
         if (!visible || width <= 1.0d || height <= 1.0d) {
             if (lastYtVisible || container.getVisibility() != View.GONE) {
                 container.setVisibility(View.GONE);
@@ -3380,6 +3894,7 @@ public class HeNativeBridgePlugin extends Plugin {
         youtubeCornerMaskView = null;
         youtubeFullscreenOverlayBtn = null;
         youtubeSeekBarView = null;
+        destroyMiniVisorOverlay();
         Activity destroyAct = getActivity();
         if (youtubeFullscreenActive) {
             youtubeFullscreenActive = false;
@@ -3472,12 +3987,14 @@ public class HeNativeBridgePlugin extends Plugin {
                     }
                     if ("play".equals(event)) {
                         youtubePlayerIsPlaying = true;
+                        updateMiniVisorPlayPauseIcon();
                         youtubeLastProgressUpdateMs = System.currentTimeMillis();
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                             showPlayerControls(4000L);
                         }
                     } else if ("pause".equals(event)) {
                         youtubePlayerIsPlaying = false;
+                        updateMiniVisorPlayPauseIcon();
                         if (!youtubePlayerMinimized && !youtubePipActive) {
                             if (youtubeFullscreenActive) {
                                 if (youtubeFullscreenControlsVisible) {
@@ -3491,6 +4008,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         boolean nowPlaying = json.optBoolean("playing", youtubePlayerIsPlaying);
                         boolean startedPlaying = !youtubePlayerIsPlaying && nowPlaying;
                         youtubePlayerIsPlaying = nowPlaying;
+                        updateMiniVisorPlayPauseIcon();
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                             if (startedPlaying || (youtubeFullscreenActive && youtubeHideOverlayRunnable == null && !youtubeSeekDragging)) {
                                 showPlayerControls(4000L);
@@ -3535,6 +4053,7 @@ public class HeNativeBridgePlugin extends Plugin {
     protected void handleOnDestroy() {
         destroyYouTubePlayerInternal();
         dismissYouTubeDialogInternal("destroy", false);
+        destroyMiniVisorOverlay();
         youtubeSessionActive = false;
         super.handleOnDestroy();
     }

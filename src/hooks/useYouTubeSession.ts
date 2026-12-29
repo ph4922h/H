@@ -56,6 +56,8 @@ export function useYouTubeSession({
 }: UseYouTubeSessionParams) {
   const [browserOpen, setBrowserOpen] = useState(false);
   const [phase, setPhase] = useState<YouTubeUiPhase>('idle');
+  const [pendingSwitchPhase, setPendingSwitchPhase] = useState<YouTubeUiPhase>('idle');
+  const [pendingSwitchExpiresAtMs, setPendingSwitchExpiresAtMs] = useState<number | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<YouTubeSelectedVideo | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
   const [authSecondsLeft, setAuthSecondsLeft] = useState(0);
@@ -91,6 +93,13 @@ export function useYouTubeSession({
   const latestIncomingSignalRef = useRef<YouTubeSignalDoc | null>(null);
   const incomingAuthSignalRef = useRef<YouTubeSignalDoc | null>(null);
   const lastPushErrorRef = useRef<string | null>(null);
+  const pendingSwitchRef = useRef<{
+    requestId: string;
+    video: YouTubeSelectedVideo;
+    expiresAtMs: number;
+  } | null>(null);
+  const pendingSwitchPhaseRef = useRef<YouTubeUiPhase>('idle');
+  pendingSwitchPhaseRef.current = pendingSwitchPhase;
 
   phaseRef.current = phase;
   selectedVideoRef.current = selectedVideo;
@@ -147,6 +156,9 @@ export function useYouTubeSession({
     setIsMinimized(false);
     setActualQuality('auto');
     setConnectionWarning(null);
+    pendingSwitchRef.current = null;
+    setPendingSwitchPhase('idle');
+    setPendingSwitchExpiresAtMs(null);
     setIncomingAuthSignal(null);
     setPhase(nextPhase);
     if (nextPhase === 'idle' || nextPhase === 'ended') {
@@ -322,6 +334,48 @@ export function useYouTubeSession({
       const newRequestId = generateUniqueYouTubeId('yt_req');
       const expiresAtMs = Date.now() + YOUTUBE_AUTH_TIMEOUT_MS;
 
+      // Se já existe um vídeo reproduzindo/minimizado no visor, envia a nova solicitação
+      // sem derrubar nem pausar o vídeo atual até o E confirmar.
+      const hasActivePlayback =
+        Boolean(selectedVideoRef.current) &&
+        (phaseRef.current === 'authorized' ||
+          phaseRef.current === 'preparing' ||
+          phaseRef.current === 'playing' ||
+          phaseRef.current === 'paused' ||
+          phaseRef.current === 'syncing' ||
+          phaseRef.current === 'minimized');
+
+      if (hasActivePlayback) {
+        pendingSwitchRef.current = {
+          requestId: newRequestId,
+          video,
+          expiresAtMs,
+        };
+        setPendingSwitchExpiresAtMs(expiresAtMs);
+        setPendingSwitchPhase('waiting_auth');
+
+        const sentSwitch = await pushSignal('waiting_auth', {
+          requestId: newRequestId,
+          sessionId: null,
+          videoId: video.videoId,
+          videoUrl: video.videoUrl,
+          videoTitle: video.title,
+          promptText: YOUTUBE_AUTH_PROMPT_TEXT,
+          positionSec: 0,
+          hReady: false,
+          eReady: false,
+          hPlaying: false,
+          ePlaying: false,
+          expiresAtMs,
+        });
+
+        if (!sentSwitch && pendingSwitchRef.current?.requestId === newRequestId) {
+          setPendingSwitchExpiresAtMs(null);
+          setPendingSwitchPhase('error');
+        }
+        return;
+      }
+
       requestIdRef.current = newRequestId;
       sessionIdRef.current = null;
       expiresAtMsRef.current = expiresAtMs;
@@ -375,6 +429,11 @@ export function useYouTubeSession({
   );
 
   const retryAuthorization = useCallback(async () => {
+    if (pendingSwitchRef.current) {
+      const targetVideo = pendingSwitchRef.current.video;
+      await requestVideoAuthorization(targetVideo);
+      return;
+    }
     const video = selectedVideoRef.current;
     if (!video) {
       resetLocalState('idle');
@@ -426,6 +485,37 @@ export function useYouTubeSession({
     return () => window.clearInterval(timer);
   }, [phase, pushSignal]);
 
+  // Timer de 30s para troca de vídeo solicitada enquanto outro vídeo continua tocando no visor
+  useEffect(() => {
+    if (pendingSwitchPhase !== 'waiting_auth') return;
+    const tick = () => {
+      const sw = pendingSwitchRef.current;
+      if (!sw) return;
+      if (
+        shouldExpireYouTubeAuth({
+          status: 'waiting_auth',
+          expiresAtMs: sw.expiresAtMs,
+          nowMs: Date.now(),
+        })
+      ) {
+        setPendingSwitchExpiresAtMs(null);
+        setPendingSwitchPhase('expired');
+        void pushSignal('expired', {
+          requestId: sw.requestId,
+          videoId: sw.video.videoId,
+          videoUrl: sw.video.videoUrl,
+          videoTitle: sw.video.title,
+          errorCode: 'auth_timeout',
+          errorMessage: YOUTUBE_AUTH_EXPIRED_MESSAGE,
+          expiresAtMs: null,
+        });
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 500);
+    return () => window.clearInterval(timer);
+  }, [pendingSwitchPhase, pushSignal]);
+
   // Timeout controlado para PREPARING caso E não conclua o handshake
   useEffect(() => {
     if (phase !== 'preparing') {
@@ -464,6 +554,83 @@ export function useYouTubeSession({
       (signal) => {
         latestIncomingSignalRef.current = signal;
         if (!signal) return;
+
+        // Resposta à troca de vídeo solicitada enquanto outro vídeo segue tocando no visor
+        const sw = pendingSwitchRef.current;
+        if (sw && signal.requestId === sw.requestId) {
+          if (signal.originUid === userUid) {
+            return;
+          }
+          if (signal.status === 'rejected') {
+            setPendingSwitchExpiresAtMs(null);
+            setPendingSwitchPhase('rejected');
+            return;
+          }
+          if (signal.status === 'expired') {
+            if (pendingSwitchPhaseRef.current === 'waiting_auth') {
+              setPendingSwitchExpiresAtMs(null);
+              setPendingSwitchPhase('expired');
+            }
+            return;
+          }
+          if (signal.status === 'error') {
+            setPendingSwitchExpiresAtMs(null);
+            setPendingSwitchPhase('error');
+            return;
+          }
+          if (signal.status === 'authorized') {
+            const nextSessionId = signal.sessionId || generateUniqueYouTubeId('yt_ses');
+            const nextVideo = sw.video;
+            pendingSwitchRef.current = null;
+            setPendingSwitchExpiresAtMs(null);
+            setPendingSwitchPhase('idle');
+
+            requestIdRef.current = sw.requestId;
+            sessionIdRef.current = nextSessionId;
+            expiresAtMsRef.current = null;
+            lastAppliedSeqRef.current = typeof signal.actionSeq === 'number' ? signal.actionSeq : -1;
+            lastAppliedKeyRef.current = `${signal.requestId}:${signal.status}:${signal.actionSeq}`;
+            startedPlaybackOnceRef.current = false;
+            endingInFlightRef.current = false;
+            preparingStartedAtMsRef.current = null;
+            lastLocalUserPauseAtMsRef.current = 0;
+            hReadyRef.current = false;
+            eReadyRef.current = Boolean(signal.eReady);
+            localPlayingRef.current = false;
+            localPositionRef.current = 0;
+
+            setHReady(false);
+            setEReady(Boolean(signal.eReady));
+            setIsPlaying(false);
+            setCurrentPositionSec(0);
+            setAuthExpiresAtMs(null);
+            setErrorMessage(null);
+            setConnectionWarning(null);
+            setRemoteCommand(null);
+            setSelectedVideo(nextVideo);
+            setIsMinimized(false);
+            setBrowserOpen(false);
+            setPhase('authorized');
+            window.setTimeout(() => {
+              if (sessionIdRef.current === nextSessionId && phaseRef.current === 'authorized') {
+                setPhase('preparing');
+                void pushSignal('preparing', {
+                  requestId: sw.requestId,
+                  sessionId: nextSessionId,
+                  videoId: nextVideo.videoId,
+                  videoUrl: nextVideo.videoUrl,
+                  videoTitle: nextVideo.title,
+                  hReady: hReadyRef.current,
+                  eReady: eReadyRef.current,
+                  positionSec: 0,
+                  expiresAtMs: null,
+                });
+              }
+            }, 250);
+            return;
+          }
+          return;
+        }
 
         // Ignora sinais antigos de erro ou encerramento ao iniciar o app sem sessão ativa
         if (phaseRef.current === 'idle' && !requestIdRef.current) {
@@ -941,8 +1108,27 @@ export function useYouTubeSession({
     setIsMinimized((prev) => !prev);
   }, []);
 
-  // Cancela somente a solicitação pendente, mantendo o navegador do YouTube aberto atrás
+  // Cancela somente a solicitação pendente, mantendo o navegador do YouTube e o vídeo atual abertos
   const cancelPendingAuthorization = useCallback(async () => {
+    if (pendingSwitchRef.current) {
+      const sw = pendingSwitchRef.current;
+      pendingSwitchRef.current = null;
+      setPendingSwitchExpiresAtMs(null);
+      setPendingSwitchPhase('idle');
+      if (roomCode && userUid && peerUid) {
+        await pushSignal('ended', {
+          requestId: sw.requestId,
+          sessionId: null,
+          videoId: sw.video.videoId,
+          videoUrl: sw.video.videoUrl,
+          videoTitle: sw.video.title,
+          hPlaying: false,
+          ePlaying: false,
+          expiresAtMs: null,
+        });
+      }
+      return;
+    }
     const activeReqId = requestIdRef.current;
     const activeSesId = sessionIdRef.current;
     const activeVideo = selectedVideoRef.current;
@@ -1060,18 +1246,49 @@ export function useYouTubeSession({
     setBrowserOpen(true);
   }, []);
 
+  const openBrowserFromPlayer = useCallback(() => {
+    setErrorMessage(null);
+    setIsMinimized(true);
+    setBrowserOpen(true);
+  }, []);
+
+  const expandFromBrowser = useCallback(() => {
+    setBrowserOpen(false);
+    setIsMinimized(false);
+  }, []);
+
   const closeBrowser = useCallback(() => {
+    if (pendingSwitchRef.current) {
+      pendingSwitchRef.current = null;
+      setPendingSwitchExpiresAtMs(null);
+      setPendingSwitchPhase('idle');
+    }
     setBrowserOpen(false);
   }, []);
 
   const dismissOutcome = useCallback(() => {
+    if (pendingSwitchRef.current) {
+      pendingSwitchRef.current = null;
+      setPendingSwitchExpiresAtMs(null);
+      setPendingSwitchPhase('idle');
+      return;
+    }
     resetLocalState('idle');
   }, [resetLocalState]);
+
+  const browserAuthPhase: YouTubeUiPhase =
+    pendingSwitchPhase !== 'idle' ? pendingSwitchPhase : phase;
+  const browserAuthExpiresAtMs: number | null =
+    pendingSwitchPhase !== 'idle' ? pendingSwitchExpiresAtMs : authExpiresAtMs;
 
   return {
     browserOpen,
     openBrowser,
+    openBrowserFromPlayer,
+    expandFromBrowser,
     closeBrowser,
+    browserAuthPhase,
+    browserAuthExpiresAtMs,
     phase,
     selectedVideo,
     isMinimized,

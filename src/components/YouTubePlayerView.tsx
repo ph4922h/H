@@ -255,6 +255,8 @@ interface YouTubePlayerViewProps {
   actualQuality: string;
   remoteCommand: YouTubeRemoteCommand | null;
   onToggleMinimize: () => void;
+  onOpenBrowser?: () => void;
+  onExpandFromBrowser?: () => void;
   onRetryAuth: () => void;
   onCancelPendingAuth?: () => void;
   onEndSession: () => void;
@@ -285,6 +287,8 @@ export function YouTubePlayerView({
   actualQuality: _actualQuality,
   remoteCommand,
   onToggleMinimize,
+  onOpenBrowser,
+  onExpandFromBrowser,
   onRetryAuth,
   onCancelPendingAuth,
   onEndSession,
@@ -334,6 +338,8 @@ export function YouTubePlayerView({
   const onLocalQualityRef = useRef(onLocalQuality);
   const onPlayerErrorRef = useRef(onPlayerError);
   const onToggleMinimizeRef = useRef(onToggleMinimize);
+  const onExpandFromBrowserRef = useRef(onExpandFromBrowser);
+  const onEndSessionRef = useRef(onEndSession);
   const isMinimizedRef = useRef(isMinimized);
   const isFullscreenLandscapeRef = useRef(isFullscreenLandscape);
   const isInPipRef = useRef(isInPip);
@@ -347,6 +353,8 @@ export function YouTubePlayerView({
   onLocalQualityRef.current = onLocalQuality;
   onPlayerErrorRef.current = onPlayerError;
   onToggleMinimizeRef.current = onToggleMinimize;
+  onExpandFromBrowserRef.current = onExpandFromBrowser;
+  onEndSessionRef.current = onEndSession;
   isMinimizedRef.current = isMinimized;
   isFullscreenLandscapeRef.current = isFullscreenLandscape;
   isInPipRef.current = isInPip;
@@ -605,6 +613,14 @@ export function YouTubePlayerView({
             if (ev.videoId && typeof ev.videoId === 'string') {
               setActiveTrackId(ev.videoId);
             }
+            return;
+          }
+          if (ev.event === 'expand_from_browser') {
+            onExpandFromBrowserRef.current?.();
+            return;
+          }
+          if (ev.event === 'end_session') {
+            onEndSessionRef.current();
             return;
           }
           if (ev.event === 'ended') {
@@ -1281,22 +1297,36 @@ export function YouTubePlayerView({
         }
       }}
     >
-      {/* Cabeçalho expandido: apenas ícone casa transparente e "Encerrar" vermelho sem fundo */}
+      {/* Cabeçalho expandido: casinha, botão transparente do YouTube logo abaixo e "Encerrar" */}
       {!isMinimized && !isFullscreenLandscape && !isInPip ? (
         <header
           data-pip-hide="true"
-          className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0"
+          className="px-4 py-3 border-b border-white/[0.08] flex items-start justify-between gap-2 shrink-0"
         >
-          <button
-            type="button"
-            data-testid="youtube_minimize_button"
-            onClick={onToggleMinimize}
-            aria-label="Voltar ao início mantendo o vídeo minimizado no H"
-            title="Início"
-            className="min-h-[48px] min-w-[48px] bg-transparent hover:opacity-80 inline-flex items-center justify-center cursor-pointer"
-          >
-            <Home className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-          </button>
+          <div className="flex flex-col items-start gap-1">
+            <button
+              type="button"
+              data-testid="youtube_minimize_button"
+              onClick={onToggleMinimize}
+              aria-label="Voltar ao início mantendo o vídeo minimizado no H"
+              title="Início"
+              className="min-h-[48px] min-w-[48px] bg-transparent hover:opacity-80 inline-flex items-center justify-center cursor-pointer"
+            >
+              <Home className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+            </button>
+            {onOpenBrowser ? (
+              <button
+                type="button"
+                data-testid="youtube_browse_button"
+                onClick={onOpenBrowser}
+                aria-label="Abrir YouTube mantendo o vídeo no visor"
+                title="Abrir YouTube"
+                className="min-h-[48px] min-w-[48px] bg-transparent hover:opacity-80 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Youtube className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
 
           <button
             type="button"

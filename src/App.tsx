@@ -2032,8 +2032,8 @@ export default function App() {
       {yt.browserOpen ? (
         <YouTubeBrowserView
           isPaired={isPaired}
-          phase={yt.phase}
-          authExpiresAtMs={yt.authExpiresAtMs}
+          phase={yt.browserAuthPhase}
+          authExpiresAtMs={yt.browserAuthExpiresAtMs}
           onSelectVideo={yt.requestVideoAuthorization}
           onCancelPendingAuth={() => void yt.cancelPendingAuthorization()}
           onRetryAuth={() => void yt.retryAuthorization()}
@@ -2069,6 +2069,8 @@ export default function App() {
         actualQuality={yt.actualQuality}
         remoteCommand={yt.remoteCommand}
         onToggleMinimize={yt.toggleMinimize}
+        onOpenBrowser={yt.openBrowserFromPlayer}
+        onExpandFromBrowser={yt.expandFromBrowser}
         onRetryAuth={() => void yt.retryAuthorization()}
         onCancelPendingAuth={() => void yt.cancelPendingAuthorization()}
         onEndSession={() => void yt.endSession()}
