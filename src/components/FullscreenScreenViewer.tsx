@@ -349,10 +349,12 @@ export function FullscreenScreenViewer({
   }, [messageOpen, onExit]);
 
   const handleSurfaceClick = () => {
-    if (isInPictureInPicture || isTimedOut) return;
-    const el = videoRef.current;
-    if (el && el.paused && stream) {
-      void el.play().catch(() => {});
+    if (isInPictureInPicture) return;
+    if (!isTimedOut) {
+      const el = videoRef.current;
+      if (el && el.paused && stream) {
+        void el.play().catch(() => {});
+      }
     }
     setControlsVisible((prev) => !prev);
   };
@@ -442,8 +444,7 @@ export function FullscreenScreenViewer({
 
   const showBottomControls =
     !isInPictureInPicture &&
-    !isTimedOut &&
-    (showCameraControls || isScreenShare);
+    ((showCameraControls && !isTimedOut) || isScreenShare);
 
   const handleToggleRemoteVolume = () => {
     const next = !remoteMuted;
@@ -603,7 +604,6 @@ export function FullscreenScreenViewer({
         <div
           aria-live="polite"
           className="fixed inset-0 z-[5] bg-black flex items-center justify-center"
-          onClick={isTimedOut && !isInPictureInPicture ? (event) => event.stopPropagation() : undefined}
         >
           {isTimedOut && !isInPictureInPicture && onRetryReconnect ? (
             <div
@@ -611,17 +611,25 @@ export function FullscreenScreenViewer({
               className="flex flex-col items-center justify-center gap-5"
             >
               {isScreenShare && isRemoteLocked ? (
-                <DeviceLockStatusIcon
-                  kind="locked"
-                  label={lockStatusLabel || 'Dispositivo bloqueado'}
-                  size="lg"
-                  className="pointer-events-none"
-                />
+                <div
+                  data-testid="screen_share_lock_badge"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <DeviceLockStatusIcon
+                    kind="locked"
+                    label={lockStatusLabel || 'Dispositivo bloqueado'}
+                    size="lg"
+                    className="pointer-events-none"
+                  />
+                </div>
               ) : null}
               <button
                 type="button"
                 data-pip-hide="true"
-                onClick={() => onRetryReconnect()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRetryReconnect();
+                }}
                 aria-label="Recarregar"
                 className="min-h-[72px] min-w-[112px] bg-transparent text-white flex flex-col items-center justify-center gap-2.5 cursor-pointer"
               >
@@ -927,7 +935,9 @@ export function FullscreenScreenViewer({
         <div
           data-pip-hide="true"
           className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-opacity duration-200 ${
-            controlsVisible || remoteControlActive ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            controlsVisible || (remoteControlActive && !isTimedOut)
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none'
           }`}
           onClick={(event) => event.stopPropagation()}
         >
@@ -943,7 +953,7 @@ export function FullscreenScreenViewer({
           ) : null}
 
           <div className="flex items-center gap-3">
-            {(isScreenShare || showCameraControls) && pipSupported ? (
+            {!isTimedOut && (isScreenShare || showCameraControls) && pipSupported ? (
               <button
                 type="button"
                 onClick={handleEnterPipClick}
@@ -955,7 +965,7 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {isScreenShare && onSendMessage ? (
+            {!isTimedOut && isScreenShare && onSendMessage ? (
               <button
                 type="button"
                 onClick={() => setMessageOpen((prev) => !prev)}
@@ -972,7 +982,7 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {isScreenShare && onSendRemoteTouch ? (
+            {!isTimedOut && isScreenShare && onSendRemoteTouch ? (
               <button
                 type="button"
                 data-testid="screen_share_remote_control_toggle"
@@ -992,7 +1002,7 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {isScreenShare && onToggleMic ? (
+            {!isTimedOut && isScreenShare && onToggleMic ? (
               <button
                 type="button"
                 data-testid="screen_share_mic_toggle"
@@ -1011,20 +1021,7 @@ export function FullscreenScreenViewer({
             ) : null}
 
             {isScreenShare && onToggleRemoteCameraPip ? (
-              <div className="relative flex items-center justify-center">
-                {remoteCameraPipActive && onSwitchCamera && !messageOpen ? (
-                  <button
-                    type="button"
-                    data-testid="screen_share_camera_switch"
-                    disabled={!controlsReady}
-                    onClick={() => onSwitchCamera()}
-                    aria-label="Inverter câmera em E"
-                    title="Inverter câmera em E"
-                    className="absolute bottom-[calc(100%+12px)] left-1/2 -translate-x-1/2 min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                  </button>
-                ) : null}
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
                   data-testid="screen_share_camera_toggle"
@@ -1052,6 +1049,19 @@ export function FullscreenScreenViewer({
                     <VideoOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                   )}
                 </button>
+                {remoteCameraPipActive && onSwitchCamera && !messageOpen ? (
+                  <button
+                    type="button"
+                    data-testid="screen_share_camera_switch"
+                    disabled={!controlsReady}
+                    onClick={() => onSwitchCamera()}
+                    aria-label="Inverter câmera em E"
+                    title="Inverter câmera em E"
+                    className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
             ) : null}
 

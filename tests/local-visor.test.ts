@@ -113,6 +113,10 @@ describe('local camera visor geometry and interactions', () => {
       'utf8',
     );
     assert.match(remotePipSrc, /addtrack/);
+    assert.match(remotePipSrc, /remote_camera_pip_audio_toggle/);
+    assert.match(remotePipSrc, /text-\[var\(--color-accent\)\] drop-shadow/);
+    assert.doesNotMatch(viewerSrc, /bottom-\[calc\(100%\+12px\)\]/);
+    assert.match(viewerSrc, /screen_share_lock_badge/);
     assert.match(rtcCheckSrc, /setRemoteCallStream\(new MediaStream\(inbound\.getTracks\(\)\)\)/);
     assert.match(viewerSrc, /RemoteCameraPipVisor/);
     assert.match(viewerSrc, /Volume2/);
@@ -166,7 +170,8 @@ describe('local camera visor geometry and interactions', () => {
     assert.match(rtcSrc, /isScreenMicSessionRef/);
     assert.match(rtcSrc, /handleToggleScreenShareMic/);
     assert.match(rtcSrc, /handleStartCall\('audio_call',\s*'sendrecv',\s*true\)/);
-    assert.match(rtcSrc, /isScreenMicSessionRef\.current\s*&&\s*track\.kind\s*===\s*'audio'/);
+    assert.match(rtcSrc, /isScreenMicSessionRef\.current\s*&&\s*!isScreenCameraSessionRef\.current\s*&&\s*track\.kind\s*===\s*'audio'/);
+    assert.match(rtcSrc, /isScreenCameraSessionRef\.current\s*&&\s*track\.kind\s*===\s*'audio'/);
 
     const appSrc = fs.readFileSync(
       new URL('../src/App.tsx', import.meta.url),

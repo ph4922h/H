@@ -109,8 +109,8 @@ describe('notificações bloqueadas e contador de não lidas', () => {
     assert.match(permsSrc, /android\.permission\.WAKE_LOCK/);
     assert.match(permsSrc, /\.HeAudioCallService/);
 
-    assert.match(nativeSrc, /TARGET_VERSION_CODE = 35/);
-    assert.match(nativeSrc, /TARGET_VERSION_NAME = "1\.4\.12"/);
+    assert.match(nativeSrc, /TARGET_VERSION_CODE = 36/);
+    assert.match(nativeSrc, /TARGET_VERSION_NAME = "1\.4\.13"/);
     assert.match(nativeSrc, /class HeAudioCallService extends Service/);
     assert.match(nativeSrc, /FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK/);
     assert.match(nativeSrc, /FOREGROUND_SERVICE_TYPE_MICROPHONE/);

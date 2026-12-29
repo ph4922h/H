@@ -1412,11 +1412,15 @@ export function useHeRtcSession({
           const tracks = event.streams[0]?.getTracks() ?? [event.track];
           let addedNewTrack = false;
           tracks.forEach((track) => {
-            if (isScreenMicSessionRef.current && track.kind === 'audio') {
+            if (
+              isScreenMicSessionRef.current &&
+              !isScreenCameraSessionRef.current &&
+              track.kind === 'audio'
+            ) {
               track.enabled = false;
             }
             if (isScreenCameraSessionRef.current && track.kind === 'audio') {
-              track.enabled = false;
+              track.enabled = true;
             }
             if (track.kind === 'video') {
               track.enabled = true;
@@ -1426,9 +1430,13 @@ export function useHeRtcSession({
               addedNewTrack = true;
             }
           });
-          if (isScreenMicSessionRef.current || isScreenCameraSessionRef.current) {
+          if (isScreenMicSessionRef.current && !isScreenCameraSessionRef.current) {
             inbound.getAudioTracks().forEach((track) => {
               track.enabled = false;
+            });
+          } else if (isScreenCameraSessionRef.current) {
+            inbound.getAudioTracks().forEach((track) => {
+              track.enabled = true;
             });
           }
           if (addedNewTrack) {

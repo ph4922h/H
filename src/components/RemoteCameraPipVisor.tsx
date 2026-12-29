@@ -6,7 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Loader2, X } from 'lucide-react';
+import { Loader2, Volume2, VolumeX, X } from 'lucide-react';
 import {
   LOCAL_VISOR_CLOSE_TIMEOUT_MS,
   clampLocalVisorPosition,
@@ -38,6 +38,7 @@ export function RemoteCameraPipVisor({
   const hideTimerRef = useRef<number | null>(null);
   const hasUserMovedRef = useRef(false);
   const closeArmedRef = useRef(false);
+  const audioArmedRef = useRef(false);
   const closeRevealedAtRef = useRef(0);
   const dragStateRef = useRef<{
     pointerId: number;
@@ -72,7 +73,10 @@ export function RemoteCameraPipVisor({
   });
 
   const [showClose, setShowClose] = useState(false);
+  const [audioMuted, setAudioMuted] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
+  const audioMutedRef = useRef(audioMuted);
+  audioMutedRef.current = audioMuted;
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -84,6 +88,7 @@ export function RemoteCameraPipVisor({
   const hideCloseNow = useCallback(() => {
     clearHideTimer();
     closeArmedRef.current = false;
+    audioArmedRef.current = false;
     setShowClose(false);
   }, [clearHideTimer]);
 
@@ -92,6 +97,7 @@ export function RemoteCameraPipVisor({
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
       closeArmedRef.current = false;
+      audioArmedRef.current = false;
       setShowClose(false);
     }, LOCAL_VISOR_CLOSE_TIMEOUT_MS);
   }, [clearHideTimer]);
@@ -106,6 +112,7 @@ export function RemoteCameraPipVisor({
     if (!active) {
       hasUserMovedRef.current = false;
       hideCloseNow();
+      setAudioMuted(false);
       setHasFirstFrame(false);
     }
   }, [active, hideCloseNow]);
@@ -194,10 +201,21 @@ export function RemoteCameraPipVisor({
         return;
       }
 
+      const tryPlayVideo = () => {
+        el.muted = audioMutedRef.current;
+        void el.play().catch(() => {
+          if (!el.muted) {
+            el.muted = true;
+            setAudioMuted(true);
+            void el.play().catch(() => {});
+          }
+        });
+      };
+
       if (el.srcObject !== stream) {
         el.srcObject = stream;
       }
-      el.muted = true;
+      el.muted = audioMutedRef.current;
       el.autoplay = true;
       el.playsInline = true;
 
@@ -212,11 +230,11 @@ export function RemoteCameraPipVisor({
             return;
           }
           if (el.paused) {
-            void el.play().catch(() => {});
+            tryPlayVideo();
           }
         }, 200);
       }
-      void el.play().catch(() => {});
+      tryPlayVideo();
 
       detachTrackListeners();
       videoTracks.forEach((track) => {
@@ -349,12 +367,44 @@ export function RemoteCameraPipVisor({
     }
     if (!cancelled && !drag.moved) {
       closeArmedRef.current = false;
+      audioArmedRef.current = false;
       if (!showClose) {
         closeRevealedAtRef.current = performance.now();
       }
       setShowClose(true);
       scheduleHideClose();
     }
+  };
+
+  useEffect(() => {
+    if (!active || hiddenForPip) return;
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = audioMuted;
+    if (!audioMuted && stream) {
+      void el.play().catch(() => {
+        el.muted = true;
+        setAudioMuted(true);
+      });
+    }
+  }, [active, audioMuted, hiddenForPip, stream]);
+
+  const handleToggleAudio = () => {
+    const next = !audioMutedRef.current;
+    audioMutedRef.current = next;
+    setAudioMuted(next);
+    const el = videoRef.current;
+    if (el) {
+      el.muted = next;
+      if (!next && stream) {
+        void el.play().catch(() => {
+          el.muted = true;
+          audioMutedRef.current = true;
+          setAudioMuted(true);
+        });
+      }
+    }
+    scheduleHideClose();
   };
 
   const handleCloseButtonPointerUp = (
@@ -388,7 +438,7 @@ export function RemoteCameraPipVisor({
         poster={TRANSPARENT_POSTER_GIF}
         autoPlay
         playsInline
-        muted
+        muted={audioMuted}
         className={`w-full h-full object-cover block pointer-events-none transition-opacity duration-150 ${
           hasFirstFrame ? 'opacity-100' : 'opacity-0'
         }`}
@@ -411,6 +461,54 @@ export function RemoteCameraPipVisor({
           aria-hidden="true"
           className="absolute inset-0 z-[5] bg-black/20 backdrop-blur-[2px] pointer-events-none transition-opacity duration-150"
         />
+      ) : null}
+
+      {showClose ? (
+        <button
+          type="button"
+          data-testid="remote_camera_pip_audio_toggle"
+          aria-label={audioMuted ? 'Ativar áudio da câmera' : 'Silenciar áudio da câmera'}
+          aria-pressed={audioMuted}
+          title={audioMuted ? 'Ativar áudio da câmera' : 'Silenciar áudio da câmera'}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            if (showClose && performance.now() - closeRevealedAtRef.current >= 180) {
+              audioArmedRef.current = true;
+            }
+          }}
+          onPointerCancel={(event) => {
+            event.stopPropagation();
+            audioArmedRef.current = false;
+          }}
+          onPointerUp={handleCloseButtonPointerUp}
+          onClick={(event) => {
+            event.stopPropagation();
+            const isArmed =
+              showClose &&
+              audioArmedRef.current &&
+              performance.now() - closeRevealedAtRef.current >= 180;
+            audioArmedRef.current = false;
+            if (!isArmed) {
+              return;
+            }
+            handleToggleAudio();
+          }}
+          className="absolute top-0 left-0 z-10 min-h-[44px] min-w-[44px] flex items-start justify-start p-2 bg-transparent border-0 cursor-pointer"
+        >
+          {audioMuted ? (
+            <VolumeX
+              className="w-6 h-6 text-[var(--color-accent)] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
+              strokeWidth={2.5}
+              aria-hidden="true"
+            />
+          ) : (
+            <Volume2
+              className="w-6 h-6 text-[var(--color-accent)] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
+              strokeWidth={2.5}
+              aria-hidden="true"
+            />
+          )}
+        </button>
       ) : null}
 
       {showClose ? (
