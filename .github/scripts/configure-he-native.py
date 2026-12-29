@@ -12,8 +12,8 @@ PLUGIN_PATH = Path("android/app/src/main/java/br/familia/he/HeNativeBridgePlugin
 MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 25
-TARGET_VERSION_NAME = "1.4.2"
+TARGET_VERSION_CODE = 26
+TARGET_VERSION_NAME = "1.4.3"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -263,21 +263,89 @@ public class HeNativeBridgePlugin extends Plugin {
 
     @NonNull
     public static PictureInPictureParams buildYouTubePipParams() {
+        return buildYouTubePipParams(false);
+    }
+
+    @NonNull
+    public static PictureInPictureParams buildYouTubePipParams(boolean autoEnter) {
         PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
             .setAspectRatio(new Rational(16, 9));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(false);
+            builder.setAutoEnterEnabled(autoEnter);
             builder.setSeamlessResizeEnabled(true);
         }
         return builder.build();
     }
 
+    public static void refreshYouTubeAutoPipParams() {
+        HeNativeBridgePlugin inst = activeInstance.get();
+        if (inst == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        Activity act = inst.getActivity();
+        if (act == null) return;
+        boolean shouldAutoEnter = inst.youtubePlayerWebView != null
+            && inst.youtubePlayerContainer != null
+            && inst.youtubePlayerIsPlaying
+            && !isScreenSharePipEnabled();
+        try {
+            act.setPictureInPictureParams(buildYouTubePipParams(shouldAutoEnter));
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static boolean tryAutoEnterYouTubePip(Activity activity) {
+        HeNativeBridgePlugin inst = activeInstance.get();
+        if (inst == null || activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        if (!inst.isPipSupported()
+                || inst.youtubePlayerWebView == null
+                || inst.youtubePlayerContainer == null
+                || !inst.youtubePlayerIsPlaying
+                || youtubePipActive) {
+            return false;
+        }
+        WebView webView = inst.bridge != null ? inst.bridge.getWebView() : null;
+        boolean entered = false;
+        try {
+            if (inst.youtubeFullscreenActive) {
+                inst.applyYouTubeFullscreenLandscapeInternal(activity, false);
+            }
+            youtubePipActive = true;
+            inst.hideFullscreenOverlayControls();
+            inst.hideMiniVisorOverlay();
+            inst.updateSeekBarVisibility();
+            applyPipVisualMode(activity, webView, true);
+            notifyPipChanged(true);
+            entered = activity.enterPictureInPictureMode(buildYouTubePipParams(true));
+            if (!entered && !activity.isInPictureInPictureMode()) {
+                youtubePipActive = false;
+                applyPipVisualMode(activity, webView, false);
+                notifyPipChanged(false);
+            }
+        } catch (Exception ignored) {
+            entered = false;
+            if (!activity.isInPictureInPictureMode()) {
+                youtubePipActive = false;
+                applyPipVisualMode(activity, webView, false);
+                notifyPipChanged(false);
+            }
+        }
+        return entered || activity.isInPictureInPictureMode();
+    }
+
     public static void applyPipVisualMode(Activity activity, WebView webView, boolean inPip) {
         if (activity == null) return;
         try {
+            HeNativeBridgePlugin inst = activeInstance.get();
             View content = activity.findViewById(android.R.id.content);
             if (content != null) {
                 if (inPip) {
+                    if (inst != null) {
+                        inst.hideMiniVisorOverlay();
+                        if (inst.youtubeBrowserContainer != null) {
+                            inst.youtubeBrowserContainer.setVisibility(View.INVISIBLE);
+                        }
+                    }
                     content.setPadding(0, 0, 0, 0);
                     content.setBackgroundColor(Color.BLACK);
                 } else {
@@ -288,7 +356,17 @@ public class HeNativeBridgePlugin extends Plugin {
             if (inPip && activity.getWindow() != null) {
                 activity.getWindow().getDecorView().setBackgroundColor(Color.BLACK);
             }
-            HeNativeBridgePlugin inst = activeInstance.get();
+            if (!inPip && inst != null && inst.youtubeBrowserContainer != null) {
+                inst.youtubeBrowserContainer.setVisibility(View.VISIBLE);
+                inst.youtubeBrowserContainer.bringToFront();
+                if (inst.youtubeMiniVisorOverlay != null && inst.youtubePlayerMinimized) {
+                    inst.youtubeMiniVisorOverlay.setVisibility(View.VISIBLE);
+                    inst.youtubeMiniVisorOverlay.bringToFront();
+                }
+                if (inst.youtubePlayerContainer != null && inst.youtubePlayerMinimized) {
+                    inst.youtubePlayerContainer.bringToFront();
+                }
+            }
             if (inst != null && inst.youtubePlayerContainer != null) {
                 FrameLayout ytContainer = inst.youtubePlayerContainer;
                 if (inPip && inst.youtubeFullscreenOverlayBtn != null) {
@@ -299,6 +377,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     if (inst.youtubeCornerMaskView != null) {
                         inst.youtubeCornerMaskView.setVisibility(View.GONE);
                     }
+                    ytContainer.setElevation(0f);
                     applyCornerOutline(ytContainer, activity, 0.0d);
                     inst.lastYtPxLeft = Integer.MIN_VALUE;
                     inst.lastYtCornerRadiusDp = -1.0d;
@@ -1130,7 +1209,9 @@ public class HeNativeBridgePlugin extends Plugin {
         }
         final float density = activity.getResources().getDisplayMetrics().density;
         final int visorH = (int) Math.round(76 * density);
-        final int videoW = (int) Math.round(visorH * 16.0d / 9.0d);
+        final int innerPad = (int) Math.round(4 * density);
+        final int innerVideoH = visorH - innerPad * 2;
+        final int videoW = (int) Math.round(innerVideoH * 16.0d / 9.0d) + innerPad;
         final int btnSize = (int) Math.round(48 * density);
         final int btnGap = (int) Math.round(14 * density);
 
@@ -1322,14 +1403,19 @@ public class HeNativeBridgePlugin extends Plugin {
         youtubeMiniVisorBottomPx = bottomPx;
         int visorTop = Math.max(0, contentH - bottomPx - visorH);
 
-        int videoW = (int) Math.round(visorH * 16.0d / 9.0d);
+        int innerPad = (int) Math.round(4 * density);
+        int videoH = Math.max(1, visorH - innerPad * 2);
+        int videoW = (int) Math.round(videoH * 16.0d / 9.0d);
+        int videoLeft = visorLeft + innerPad;
+        int videoTop = visorTop + innerPad;
         boolean geomChanged = visor.getVisibility() != View.VISIBLE
             || container.getVisibility() != View.VISIBLE
             || visorW != youtubeLastVisorW
             || visorH != youtubeLastVisorH
             || visorLeft != youtubeLastVisorLeft
             || visorTop != youtubeLastVisorTop
-            || videoW != lastYtPxWidth;
+            || videoW != lastYtPxWidth
+            || videoH != lastYtPxHeight;
 
         updateMiniVisorPlayPauseIcon();
 
@@ -1341,10 +1427,10 @@ public class HeNativeBridgePlugin extends Plugin {
             visor.setLayoutParams(visorLp);
             visor.setVisibility(View.VISIBLE);
 
-            FrameLayout.LayoutParams playerLp = new FrameLayout.LayoutParams(videoW, visorH);
+            FrameLayout.LayoutParams playerLp = new FrameLayout.LayoutParams(videoW, videoH);
             playerLp.gravity = Gravity.TOP | Gravity.START;
-            playerLp.leftMargin = visorLeft;
-            playerLp.topMargin = visorTop;
+            playerLp.leftMargin = videoLeft;
+            playerLp.topMargin = videoTop;
             container.setLayoutParams(playerLp);
             container.setElevation(22f * density);
             container.setVisibility(View.VISIBLE);
@@ -1360,10 +1446,10 @@ public class HeNativeBridgePlugin extends Plugin {
             youtubeLastVisorH = visorH;
             youtubeLastVisorLeft = visorLeft;
             youtubeLastVisorTop = visorTop;
-            lastYtPxLeft = visorLeft;
-            lastYtPxTop = visorTop;
+            lastYtPxLeft = videoLeft;
+            lastYtPxTop = videoTop;
             lastYtPxWidth = videoW;
-            lastYtPxHeight = visorH;
+            lastYtPxHeight = videoH;
             lastYtVisible = true;
             lastYtMinimized = true;
             youtubeLastMiniBottomSavedPx = bottomPx;
@@ -2913,7 +2999,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "            return;");
         appendHtmlLine(sb, "          }");
         appendHtmlLine(sb, "          var localPos = Number(player.getCurrentTime ? player.getCurrentTime() : 0) || 0;");
-        appendHtmlLine(sb, "          var drifted = Math.abs(localPos - posSec) > (driftThreshold || 1.5);");
+        appendHtmlLine(sb, "          var drifted = Math.abs(localPos - posSec) > (driftThreshold || 5.0);");
         appendHtmlLine(sb, "          if (kind === 'seek') {");
         appendHtmlLine(sb, "            if (drifted) { suppressUntilMs = Date.now() + (suppressMs || 1200); player.seekTo(Math.max(0, posSec), true); }");
         appendHtmlLine(sb, "            return;");
@@ -2931,6 +3017,21 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "              player.pauseVideo();");
         appendHtmlLine(sb, "            }");
         appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      };");
+        appendHtmlLine(sb, "      window.__heYtSwitchTrack = function(nextVideoId) {");
+        appendHtmlLine(sb, "        if (!player || !nextVideoId || nextVideoId === lastTrackId) return;");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          suppressUntilMs = Date.now() + 1800;");
+        appendHtmlLine(sb, "          lastTrackId = nextVideoId;");
+        appendHtmlLine(sb, "          if (listId && typeof player.getPlaylist === 'function' && typeof player.playVideoAt === 'function') {");
+        appendHtmlLine(sb, "            var pl = player.getPlaylist();");
+        appendHtmlLine(sb, "            if (pl && pl.length) {");
+        appendHtmlLine(sb, "              var idx = pl.indexOf(nextVideoId);");
+        appendHtmlLine(sb, "              if (idx >= 0) { player.playVideoAt(idx); emit({ event: 'video_changed', videoId: nextVideoId, title: '' }); return; }");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "          if (typeof player.loadVideoById === 'function') { player.loadVideoById(nextVideoId, 0); emit({ event: 'video_changed', videoId: nextVideoId, title: '' }); }");
         appendHtmlLine(sb, "        } catch (e) {}");
         appendHtmlLine(sb, "      };");
         appendHtmlLine(sb, "      window.onYouTubeIframeAPIReady = function() {");
@@ -2982,6 +3083,15 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                try { q = ev.target.getPlaybackQuality() || preferredQuality; } catch (e) { q = preferredQuality; }");
         appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
         appendHtmlLine(sb, "                emit({ event: 'ready', quality: q, durationSec: isFinite(dur) && dur > 0 ? dur : 0 });");
+        appendHtmlLine(sb, "                try {");
+        appendHtmlLine(sb, "                  if (listId) {");
+        appendHtmlLine(sb, "                    var initVd = ev.target.getVideoData && ev.target.getVideoData();");
+        appendHtmlLine(sb, "                    if (initVd && initVd.video_id) {");
+        appendHtmlLine(sb, "                      lastTrackId = initVd.video_id;");
+        appendHtmlLine(sb, "                      emit({ event: 'video_changed', videoId: initVd.video_id, title: initVd.title || '' });");
+        appendHtmlLine(sb, "                    }");
+        appendHtmlLine(sb, "                  }");
+        appendHtmlLine(sb, "                } catch (e) {}");
         appendHtmlLine(sb, "                if (progressTimer) clearInterval(progressTimer);");
         appendHtmlLine(sb, "                progressTimer = setInterval(function() {");
         appendHtmlLine(sb, "                  if (!player || !player.getCurrentTime) return;");
@@ -3288,7 +3398,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ));
 
-                final float maskRadiusPx = 8f * activity.getResources().getDisplayMetrics().density;
+                final float maskRadiusPx = 12f * activity.getResources().getDisplayMetrics().density;
                 final Paint cornerMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 cornerMaskPaint.setColor(Color.parseColor("#11141B"));
                 cornerMaskPaint.setStyle(Paint.Style.FILL);
@@ -3578,21 +3688,34 @@ public class HeNativeBridgePlugin extends Plugin {
     @PluginMethod
     public void sendYouTubePlayerCommand(PluginCall call) {
         String kind = call.getString("kind", "");
-        if (!"play".equals(kind) && !"pause".equals(kind) && !"seek".equals(kind) && !"stop".equals(kind)) {
+        if (!"play".equals(kind) && !"pause".equals(kind) && !"seek".equals(kind) && !"stop".equals(kind) && !"switch".equals(kind)) {
             JSObject res = new JSObject();
             res.put("sent", false);
             call.resolve(res);
             return;
         }
-        double rawPos = call.getDouble("positionSec", 0.0d);
-        double pos = Double.isFinite(rawPos) && rawPos >= 0.0d ? rawPos : 0.0d;
-        int suppressMs = call.getInt("suppressMs", "seek".equals(kind) ? 1200 : 900);
-        double driftThreshold = call.getDouble("driftThresholdSec", 1.5d);
-        if (!Double.isFinite(driftThreshold) || driftThreshold <= 0.0d) {
-            driftThreshold = 1.5d;
+        final String js;
+        if ("switch".equals(kind)) {
+            String rawSwitchId = call.getString("videoId", "");
+            String safeSwitchId = rawSwitchId != null ? rawSwitchId.replaceAll("[^A-Za-z0-9_-]", "") : "";
+            if (safeSwitchId.length() != 11) {
+                JSObject res = new JSObject();
+                res.put("sent", false);
+                call.resolve(res);
+                return;
+            }
+            js = "window.__heYtSwitchTrack && window.__heYtSwitchTrack('" + safeSwitchId + "');";
+        } else {
+            double rawPos = call.getDouble("positionSec", 0.0d);
+            double pos = Double.isFinite(rawPos) && rawPos >= 0.0d ? rawPos : 0.0d;
+            int suppressMs = call.getInt("suppressMs", "seek".equals(kind) ? 1200 : 900);
+            double driftThreshold = call.getDouble("driftThresholdSec", 5.0d);
+            if (!Double.isFinite(driftThreshold) || driftThreshold <= 0.0d) {
+                driftThreshold = 5.0d;
+            }
+            js = "window.__heYtApplyCommand && window.__heYtApplyCommand('"
+                + kind + "', " + pos + ", " + suppressMs + ", " + driftThreshold + ");";
         }
-        final String js = "window.__heYtApplyCommand && window.__heYtApplyCommand('"
-            + kind + "', " + pos + ", " + suppressMs + ", " + driftThreshold + ");";
 
         Activity activity = getActivity();
         if (activity == null) {
@@ -3612,6 +3735,7 @@ public class HeNativeBridgePlugin extends Plugin {
             if ("play".equals(kind)) {
                 youtubePlayerIsPlaying = true;
                 updateMiniVisorPlayPauseIcon();
+                refreshYouTubeAutoPipParams();
                 youtubeLastProgressUpdateMs = System.currentTimeMillis();
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                     showPlayerControls(4000L);
@@ -3619,6 +3743,7 @@ public class HeNativeBridgePlugin extends Plugin {
             } else if ("pause".equals(kind) || "stop".equals(kind)) {
                 youtubePlayerIsPlaying = false;
                 updateMiniVisorPlayPauseIcon();
+                refreshYouTubeAutoPipParams();
                 if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                     showPlayerControls(youtubeFullscreenActive ? 4000L : 0L);
                 }
@@ -3895,6 +4020,7 @@ public class HeNativeBridgePlugin extends Plugin {
         youtubeFullscreenOverlayBtn = null;
         youtubeSeekBarView = null;
         destroyMiniVisorOverlay();
+        refreshYouTubeAutoPipParams();
         Activity destroyAct = getActivity();
         if (youtubeFullscreenActive) {
             youtubeFullscreenActive = false;
@@ -3988,6 +4114,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     if ("play".equals(event)) {
                         youtubePlayerIsPlaying = true;
                         updateMiniVisorPlayPauseIcon();
+                        refreshYouTubeAutoPipParams();
                         youtubeLastProgressUpdateMs = System.currentTimeMillis();
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                             showPlayerControls(4000L);
@@ -3995,6 +4122,7 @@ public class HeNativeBridgePlugin extends Plugin {
                     } else if ("pause".equals(event)) {
                         youtubePlayerIsPlaying = false;
                         updateMiniVisorPlayPauseIcon();
+                        refreshYouTubeAutoPipParams();
                         if (!youtubePlayerMinimized && !youtubePipActive) {
                             if (youtubeFullscreenActive) {
                                 if (youtubeFullscreenControlsVisible) {
@@ -4009,6 +4137,7 @@ public class HeNativeBridgePlugin extends Plugin {
                         boolean startedPlaying = !youtubePlayerIsPlaying && nowPlaying;
                         youtubePlayerIsPlaying = nowPlaying;
                         updateMiniVisorPlayPauseIcon();
+                        refreshYouTubeAutoPipParams();
                         if (youtubeFullscreenControlsVisible && !youtubePlayerMinimized && !youtubePipActive) {
                             if (startedPlaying || (youtubeFullscreenActive && youtubeHideOverlayRunnable == null && !youtubeSeekDragging)) {
                                 showPlayerControls(4000L);
@@ -4245,6 +4374,9 @@ public class MainActivity extends BridgeActivity {
                     HeNativeBridgePlugin.notifyPipChanged(false);
                 }
             }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !isInPictureInPictureMode()) {
+            HeNativeBridgePlugin.tryAutoEnterYouTubePip(this);
         }
     }
 

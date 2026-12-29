@@ -2079,6 +2079,7 @@ export default function App() {
         onLocalPlay={(pos) => void yt.reportLocalPlay(pos)}
         onLocalPause={(pos) => void yt.reportLocalPause(pos)}
         onLocalSeek={(pos) => void yt.reportLocalSeek(pos)}
+        onLocalVideoChanged={(vid, title) => void yt.reportLocalVideoChanged(vid, title)}
         onLocalProgress={yt.reportLocalProgress}
         onLocalQuality={yt.reportLocalQuality}
         onPlayerError={(code, message) => void yt.reportPlayerError(code, message)}

@@ -939,9 +939,11 @@ export function decideRemotePlaybackCommand(params: {
   localPositionSec: number;
   localIsPlaying: boolean;
   lastLocalUserPauseAtMs: number;
+  lastLocalSeekAtMs?: number;
   nowMs: number;
   driftThresholdSec?: number;
   localPauseGraceMs?: number;
+  localSeekGraceMs?: number;
 }): RemotePlaybackDecision {
   const {
     status,
@@ -952,9 +954,11 @@ export function decideRemotePlaybackCommand(params: {
     localPositionSec,
     localIsPlaying,
     lastLocalUserPauseAtMs,
+    lastLocalSeekAtMs = 0,
     nowMs,
     driftThresholdSec = YOUTUBE_DRIFT_THRESHOLD_SEC,
     localPauseGraceMs = 2_000,
+    localSeekGraceMs = 4_000,
   } = params;
 
   const isHeartbeat = status === 'syncing' || (status === 'playing' && localIsPlaying);
@@ -968,7 +972,15 @@ export function decideRemotePlaybackCommand(params: {
     nowMs,
   });
 
-  const needsSeek = shouldSeekForDrift(localPositionSec, expectedPos, driftThresholdSec);
+  const hasRecentLocalSeek =
+    lastLocalSeekAtMs > 0 &&
+    (signalRefTimeMs <= lastLocalSeekAtMs ||
+      (nowMs - lastLocalSeekAtMs < localSeekGraceMs &&
+        signalRefTimeMs <= lastLocalSeekAtMs + 1_500));
+
+  const needsSeek =
+    !hasRecentLocalSeek &&
+    shouldSeekForDrift(localPositionSec, expectedPos, driftThresholdSec);
 
   // Pausa explícita recebida do outro dispositivo
   if (status === 'paused') {

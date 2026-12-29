@@ -12,8 +12,8 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   const sessionHook = read('src/hooks/useYouTubeSession.ts');
 
   // Version bump
-  assert.match(nativePy, /TARGET_VERSION_CODE = 25/);
-  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.2"/);
+  assert.match(nativePy, /TARGET_VERSION_CODE = 26/);
+  assert.match(nativePy, /TARGET_VERSION_NAME = "1\.4\.3"/);
 
   // 1. Fullscreen controls auto-hide increased to 4 seconds
   assert.match(nativePy, /showPlayerControls\(4000L\);/);
@@ -97,4 +97,12 @@ test('v1.3.9 invariants: auto-hide fullscreen controls, Biblioteca folders, time
   assert.match(playerView, /expand_from_browser/);
   assert.match(sessionHook, /pendingSwitchRef/);
   assert.match(sessionHook, /openBrowserFromPlayer/);
+
+  // 11. v1.4.3: divider between Home and red YouTube, Playlist badge above left, concentric 12dp native visor mask, auto-PiP, seek ping-pong guard, H-master playlist sync
+  assert.match(playerView, /text-\[#FF0000\]/);
+  assert.match(nativePy, /tryAutoEnterYouTubePip/);
+  assert.match(nativePy, /refreshYouTubeAutoPipParams/);
+  assert.match(nativePy, /maskRadiusPx = 12f/);
+  assert.match(sessionHook, /lastLocalSeekAtMsRef/);
+  assert.match(sessionHook, /reportLocalVideoChanged/);
 });

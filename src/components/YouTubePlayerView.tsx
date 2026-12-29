@@ -265,6 +265,7 @@ interface YouTubePlayerViewProps {
   onLocalPlay: (posSec: number) => void;
   onLocalPause: (posSec: number) => void;
   onLocalSeek: (posSec: number) => void;
+  onLocalVideoChanged?: (videoId: string, title?: string) => void;
   onLocalProgress: (posSec: number) => void;
   onLocalQuality: (quality: string) => void;
   onPlayerError: (code: string, message: string) => void;
@@ -297,6 +298,7 @@ export function YouTubePlayerView({
   onLocalPlay,
   onLocalPause,
   onLocalSeek,
+  onLocalVideoChanged,
   onLocalProgress,
   onLocalQuality,
   onPlayerError,
@@ -334,6 +336,7 @@ export function YouTubePlayerView({
   const onLocalPlayRef = useRef(onLocalPlay);
   const onLocalPauseRef = useRef(onLocalPause);
   const onLocalSeekRef = useRef(onLocalSeek);
+  const onLocalVideoChangedRef = useRef(onLocalVideoChanged);
   const onLocalProgressRef = useRef(onLocalProgress);
   const onLocalQualityRef = useRef(onLocalQuality);
   const onPlayerErrorRef = useRef(onPlayerError);
@@ -349,6 +352,7 @@ export function YouTubePlayerView({
   onLocalPlayRef.current = onLocalPlay;
   onLocalPauseRef.current = onLocalPause;
   onLocalSeekRef.current = onLocalSeek;
+  onLocalVideoChangedRef.current = onLocalVideoChanged;
   onLocalProgressRef.current = onLocalProgress;
   onLocalQualityRef.current = onLocalQuality;
   onPlayerErrorRef.current = onPlayerError;
@@ -612,6 +616,7 @@ export function YouTubePlayerView({
           if (ev.event === 'video_changed') {
             if (ev.videoId && typeof ev.videoId === 'string') {
               setActiveTrackId(ev.videoId);
+              onLocalVideoChangedRef.current?.(ev.videoId, ev.title);
             }
             return;
           }
@@ -1297,13 +1302,13 @@ export function YouTubePlayerView({
         }
       }}
     >
-      {/* Cabeçalho expandido: casinha, botão transparente do YouTube logo abaixo e "Encerrar" */}
+      {/* Cabeçalho expandido: linha divisória entre a casinha (em cima) e o YouTube vermelho (em baixo), com mesma distância */}
       {!isMinimized && !isFullscreenLandscape && !isInPip ? (
-        <header
-          data-pip-hide="true"
-          className="px-4 py-3 border-b border-white/[0.08] flex items-start justify-between gap-2 shrink-0"
-        >
-          <div className="flex flex-col items-start gap-1">
+        <>
+          <header
+            data-pip-hide="true"
+            className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0"
+          >
             <button
               type="button"
               data-testid="youtube_minimize_button"
@@ -1314,7 +1319,19 @@ export function YouTubePlayerView({
             >
               <Home className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
             </button>
-            {onOpenBrowser ? (
+
+            <button
+              type="button"
+              data-testid="youtube_end_button"
+              onClick={onEndSession}
+              aria-label="Encerrar reprodução nos dois dispositivos"
+              className="min-h-[48px] px-2 bg-transparent hover:opacity-80 text-sm font-semibold text-rose-500 inline-flex items-center justify-center cursor-pointer"
+            >
+              Encerrar
+            </button>
+          </header>
+          {onOpenBrowser ? (
+            <div data-pip-hide="true" className="px-4 pt-3 shrink-0 flex items-center justify-start">
               <button
                 type="button"
                 data-testid="youtube_browse_button"
@@ -1323,21 +1340,11 @@ export function YouTubePlayerView({
                 title="Abrir YouTube"
                 className="min-h-[48px] min-w-[48px] bg-transparent hover:opacity-80 inline-flex items-center justify-center cursor-pointer"
               >
-                <Youtube className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                <Youtube className="w-5 h-5 text-[#FF0000]" aria-hidden="true" />
               </button>
-            ) : null}
-          </div>
-
-          <button
-            type="button"
-            data-testid="youtube_end_button"
-            onClick={onEndSession}
-            aria-label="Encerrar reprodução nos dois dispositivos"
-            className="min-h-[48px] px-2 bg-transparent hover:opacity-80 text-sm font-semibold text-rose-500 inline-flex items-center justify-center cursor-pointer"
-          >
-            Encerrar
-          </button>
-        </header>
+            </div>
+          ) : null}
+        </>
       ) : null}
 
       {/* Conteúdo principal: quando minimizado, o player segue montado (áudio/vídeo contínuos) */}
@@ -1359,6 +1366,16 @@ export function YouTubePlayerView({
                 : 'w-full flex flex-col gap-4'
           }
         >
+          {!isInPip && !isFullscreenLandscape && !isMinimized && video?.listId ? (
+            <div
+              data-pip-hide="true"
+              className="w-full max-w-3xl mx-auto flex items-center justify-start pb-1"
+            >
+              <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                Playlist
+              </span>
+            </div>
+          ) : null}
           <div
             ref={playerSlotWrapperRef}
             data-pip-video={isInPip ? 'true' : undefined}
@@ -1454,13 +1471,7 @@ export function YouTubePlayerView({
                   <span>{connectionWarning}</span>
                 </div>
               ) : null}
-              {video?.listId ? (
-                <div className="flex items-center justify-center pt-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                    Playlist
-                  </span>
-                </div>
-              ) : null}
+
 
               {/* Controles abaixo do vídeo: Expandir (horizontal) e Miniplayer na tela inicial (PiP oficial) */}
               <div className="flex items-center justify-center gap-4 pt-1">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatSafeFirebaseError } from '../lib/firebase';
+import { isNativeAndroid, sendNativeYouTubePlayerCommand } from '../lib/heNativeBridge';
 import {
   MAX_ACTION_SEQ,
   YOUTUBE_ACTION_SEQ_EXHAUSTED_MESSAGE,
@@ -90,6 +91,7 @@ export function useYouTubeSession({
   const endingInFlightRef = useRef<boolean>(false);
   const preparingStartedAtMsRef = useRef<number | null>(null);
   const lastLocalUserPauseAtMsRef = useRef<number>(0);
+  const lastLocalSeekAtMsRef = useRef<number>(0);
   const latestIncomingSignalRef = useRef<YouTubeSignalDoc | null>(null);
   const incomingAuthSignalRef = useRef<YouTubeSignalDoc | null>(null);
   const lastPushErrorRef = useRef<string | null>(null);
@@ -142,6 +144,7 @@ export function useYouTubeSession({
     endingInFlightRef.current = false;
     preparingStartedAtMsRef.current = null;
     lastLocalUserPauseAtMsRef.current = 0;
+    lastLocalSeekAtMsRef.current = 0;
     hReadyRef.current = false;
     eReadyRef.current = false;
     localPlayingRef.current = false;
@@ -385,6 +388,7 @@ export function useYouTubeSession({
       endingInFlightRef.current = false;
       preparingStartedAtMsRef.current = null;
       lastLocalUserPauseAtMsRef.current = 0;
+      lastLocalSeekAtMsRef.current = 0;
       hReadyRef.current = false;
       eReadyRef.current = false;
       localPlayingRef.current = false;
@@ -594,6 +598,7 @@ export function useYouTubeSession({
             endingInFlightRef.current = false;
             preparingStartedAtMsRef.current = null;
             lastLocalUserPauseAtMsRef.current = 0;
+            lastLocalSeekAtMsRef.current = 0;
             hReadyRef.current = false;
             eReadyRef.current = Boolean(signal.eReady);
             localPlayingRef.current = false;
@@ -841,11 +846,34 @@ export function useYouTubeSession({
             localPositionSec: localPositionRef.current,
             localIsPlaying: localPlayingRef.current,
             lastLocalUserPauseAtMs: lastLocalUserPauseAtMsRef.current,
+            lastLocalSeekAtMs: lastLocalSeekAtMsRef.current,
             nowMs: Date.now(),
           });
 
           if (decision.ignoredStaleOverLocalPause) {
             return;
+          }
+
+          // Mantém o ID da faixa sincronizado dentro da mesma playlist caso o E avance/volte na playlist do H
+          const curVideoForTrack = selectedVideoRef.current;
+          if (
+            startedPlaybackOnceRef.current &&
+            curVideoForTrack?.listId &&
+            signal.videoId &&
+            /^[A-Za-z0-9_-]{11}$/.test(signal.videoId) &&
+            signal.videoId !== curVideoForTrack.videoId &&
+            signal.originUid !== userUid
+          ) {
+            const nextUrl = `https://www.youtube.com/watch?v=${signal.videoId}&list=${curVideoForTrack.listId}`;
+            selectedVideoRef.current = {
+              ...curVideoForTrack,
+              videoId: signal.videoId,
+              videoUrl: nextUrl,
+              title: signal.videoTitle ?? curVideoForTrack.title,
+            };
+            if (isNativeAndroid()) {
+              void sendNativeYouTubePlayerCommand({ kind: 'switch', videoId: signal.videoId });
+            }
           }
 
           if (decision.kind === 'pause') {
@@ -1032,6 +1060,7 @@ export function useYouTubeSession({
   const reportLocalSeek = useCallback(
     async (positionSec: number) => {
       const safePos = Math.max(0, positionSec);
+      lastLocalSeekAtMsRef.current = Date.now();
       localPositionRef.current = safePos;
       setCurrentPositionSec(safePos);
       const isCurrentlyPlaying = localPlayingRef.current;
@@ -1041,6 +1070,42 @@ export function useYouTubeSession({
         hPlaying: isCurrentlyPlaying,
       });
       setPhase(isCurrentlyPlaying ? 'playing' : 'paused');
+    },
+    [pushSignal],
+  );
+
+  // H é a referência da playlist: sempre que a faixa mudar no H, informa o videoId exato ao E
+  const reportLocalVideoChanged = useCallback(
+    async (videoId: string, title?: string) => {
+      const cleanId = (videoId || '').trim();
+      const cur = selectedVideoRef.current;
+      if (!cur || !cleanId || !/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return;
+      if (cur.videoId === cleanId && startedPlaybackOnceRef.current) return;
+      const nextUrl = cur.listId
+        ? `https://www.youtube.com/watch?v=${cleanId}&list=${cur.listId}`
+        : `https://www.youtube.com/watch?v=${cleanId}`;
+      const nextVideo: YouTubeSelectedVideo = {
+        ...cur,
+        videoId: cleanId,
+        videoUrl: nextUrl,
+        title: title?.trim() ? title.trim() : cur.title,
+      };
+      selectedVideoRef.current = nextVideo;
+      if (cur.videoId !== cleanId) {
+        lastLocalSeekAtMsRef.current = Date.now();
+        localPositionRef.current = 0;
+        setCurrentPositionSec(0);
+      }
+      if (sessionIdRef.current) {
+        await pushSignal('syncing', {
+          videoId: nextVideo.videoId,
+          videoUrl: nextVideo.videoUrl,
+          videoTitle: nextVideo.title,
+          positionSec: cur.videoId !== cleanId ? 0 : localPositionRef.current,
+          hReady: true,
+          hPlaying: localPlayingRef.current,
+        });
+      }
     },
     [pushSignal],
   );
@@ -1313,6 +1378,7 @@ export function useYouTubeSession({
     reportLocalPlay,
     reportLocalPause,
     reportLocalSeek,
+    reportLocalVideoChanged,
     reportLocalProgress,
     reportLocalQuality,
     reportPlayerError,

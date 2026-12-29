@@ -113,10 +113,11 @@ export interface HeNativeBridgePlugin {
     isFullscreen?: boolean;
   }): Promise<{ updated: boolean }>;
   sendYouTubePlayerCommand(options: {
-    kind: 'play' | 'pause' | 'seek' | 'stop';
+    kind: 'play' | 'pause' | 'seek' | 'stop' | 'switch';
     positionSec?: number;
     suppressMs?: number;
     driftThresholdSec?: number;
+    videoId?: string;
   }): Promise<{ sent: boolean }>;
   destroyYouTubePlayer(): Promise<{ destroyed: boolean }>;
   getYouTubeEmbedDebugInfo(): Promise<YouTubeEmbedDebugInfo>;
@@ -634,10 +635,11 @@ export async function updateNativeYouTubePlayerLayout(
 }
 
 export async function sendNativeYouTubePlayerCommand(options: {
-  kind: 'play' | 'pause' | 'seek' | 'stop';
+  kind: 'play' | 'pause' | 'seek' | 'stop' | 'switch';
   positionSec?: number;
   suppressMs?: number;
   driftThresholdSec?: number;
+  videoId?: string;
 }): Promise<boolean> {
   if (!isNativeAndroid()) return false;
   try {
