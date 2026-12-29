@@ -5,6 +5,7 @@ import {
   IceCandidateQueue,
   MEDIA_REQUEST_TIMEOUT_MS,
   RECONNECT_RESPONSE_TIMEOUT_MS,
+  SCREEN_ICE_DISCONNECT_GRACE_MS,
   addOrQueueIceCandidate,
   describeDeviceControlError,
   describeRtcState,
@@ -1083,7 +1084,7 @@ export function useHeRtcSession({
                 markScreenRecoveryTimedOut();
                 scheduleBackgroundRetry('screen');
               }
-            }, RECONNECT_RESPONSE_TIMEOUT_MS);
+            }, SCREEN_ICE_DISCONNECT_GRACE_MS);
           }
         } else if (phase === 'failed' || phase === 'closed') {
           markScreenRecoveryTimedOut();

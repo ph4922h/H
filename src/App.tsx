@@ -668,7 +668,6 @@ export default function App() {
   const {
     screenViewOpen: rtcScreenViewOpen,
     screenRecoveryState: rtcScreenRecoveryState,
-    handleRemoteLockedDuringScreenShare,
     retryScreenConnection,
   } = rtc;
   rtcScreenViewOpenRef.current = rtcScreenViewOpen;
@@ -682,10 +681,8 @@ export default function App() {
     }
 
     if (lockStatus.kind === 'locked') {
+      // Mantém a sessão e o PeerConnection da transmissão vivos quando o aparelho E bloqueia a tela.
       wasLockedDuringScreenShareRef.current = true;
-      if (rtcScreenRecoveryState === 'idle') {
-        handleRemoteLockedDuringScreenShare();
-      }
       return;
     }
 
@@ -706,7 +703,6 @@ export default function App() {
       void retryScreenConnection();
     }
   }, [
-    handleRemoteLockedDuringScreenShare,
     lockStatus.kind,
     retryScreenConnection,
     rtcScreenRecoveryState,
