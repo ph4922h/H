@@ -1574,13 +1574,7 @@ export default function App() {
               <button
                 type="button"
                 data-testid="open_youtube_button"
-                onClick={() => {
-                  if (yt.isSessionOverlayVisible && yt.isMinimized) {
-                    yt.toggleMinimize();
-                  } else {
-                    yt.openBrowser();
-                  }
-                }}
+                onClick={() => yt.openBrowser()}
                 aria-label="Abrir YouTube integrado"
                 className={`w-full min-h-[56px] rounded-2xl border px-4 flex items-center justify-center gap-2.5 text-sm font-medium transition-colors cursor-pointer ${
                   yt.isSessionOverlayVisible
@@ -1592,11 +1586,7 @@ export default function App() {
                   className="w-5 h-5 text-red-500 shrink-0"
                   aria-hidden="true"
                 />
-                <span>
-                  {yt.isSessionOverlayVisible && yt.isMinimized
-                    ? 'Voltar ao YouTube'
-                    : 'YouTube'}
-                </span>
+                <span>YouTube</span>
               </button>
 
               {/* Área de login Google → código de pareamento e status honesto */}
@@ -2031,6 +2021,7 @@ export default function App() {
       {/* Navegador oficial do YouTube (suporta login oficial em accounts.google.com via Custom Tabs e reprodução conjunta) */}
       {yt.browserOpen ? (
         <YouTubeBrowserView
+          key={yt.browserOpenSeq}
           isPaired={isPaired}
           phase={yt.browserAuthPhase}
           authExpiresAtMs={yt.browserAuthExpiresAtMs}

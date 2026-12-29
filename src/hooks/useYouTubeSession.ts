@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatSafeFirebaseError } from '../lib/firebase';
-import { isNativeAndroid, sendNativeYouTubePlayerCommand } from '../lib/heNativeBridge';
 import {
   MAX_ACTION_SEQ,
   YOUTUBE_ACTION_SEQ_EXHAUSTED_MESSAGE,
@@ -56,6 +55,7 @@ export function useYouTubeSession({
   onForceDisableNativePip,
 }: UseYouTubeSessionParams) {
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [browserOpenSeq, setBrowserOpenSeq] = useState(0);
   const [phase, setPhase] = useState<YouTubeUiPhase>('idle');
   const [pendingSwitchPhase, setPendingSwitchPhase] = useState<YouTubeUiPhase>('idle');
   const [pendingSwitchExpiresAtMs, setPendingSwitchExpiresAtMs] = useState<number | null>(null);
@@ -854,27 +854,7 @@ export function useYouTubeSession({
             return;
           }
 
-          // Mantém o ID da faixa sincronizado dentro da mesma playlist caso o E avance/volte na playlist do H
-          const curVideoForTrack = selectedVideoRef.current;
-          if (
-            startedPlaybackOnceRef.current &&
-            curVideoForTrack?.listId &&
-            signal.videoId &&
-            /^[A-Za-z0-9_-]{11}$/.test(signal.videoId) &&
-            signal.videoId !== curVideoForTrack.videoId &&
-            signal.originUid !== userUid
-          ) {
-            const nextUrl = `https://www.youtube.com/watch?v=${signal.videoId}&list=${curVideoForTrack.listId}`;
-            selectedVideoRef.current = {
-              ...curVideoForTrack,
-              videoId: signal.videoId,
-              videoUrl: nextUrl,
-              title: signal.videoTitle ?? curVideoForTrack.title,
-            };
-            if (isNativeAndroid()) {
-              void sendNativeYouTubePlayerCommand({ kind: 'switch', videoId: signal.videoId });
-            }
-          }
+          // H é o mestre absoluto da playlist: nunca sobrescreve a faixa local pelo sinal do E.
 
           if (decision.kind === 'pause') {
             localPlayingRef.current = false;
@@ -1097,7 +1077,7 @@ export function useYouTubeSession({
         setCurrentPositionSec(0);
       }
       if (sessionIdRef.current) {
-        await pushSignal('syncing', {
+        await pushSignal(localPlayingRef.current ? 'playing' : 'syncing', {
           videoId: nextVideo.videoId,
           videoUrl: nextVideo.videoUrl,
           videoTitle: nextVideo.title,
@@ -1220,6 +1200,7 @@ export function useYouTubeSession({
     const activeReqId = requestIdRef.current;
     const activeSesId = sessionIdRef.current;
     const activeVideo = selectedVideoRef.current;
+    setBrowserOpen(false);
     resetLocalState('idle');
     try {
       if (activeReqId && roomCode && userUid && peerUid) {
@@ -1308,12 +1289,27 @@ export function useYouTubeSession({
 
   const openBrowser = useCallback(() => {
     setErrorMessage(null);
+    const curPhase = phaseRef.current;
+    if (curPhase === 'error' || curPhase === 'rejected' || curPhase === 'expired') {
+      resetLocalState('idle');
+    } else if (
+      curPhase === 'authorized' ||
+      curPhase === 'preparing' ||
+      curPhase === 'playing' ||
+      curPhase === 'paused' ||
+      curPhase === 'syncing' ||
+      curPhase === 'minimized'
+    ) {
+      setIsMinimized(true);
+    }
+    setBrowserOpenSeq((seq) => seq + 1);
     setBrowserOpen(true);
-  }, []);
+  }, [resetLocalState]);
 
   const openBrowserFromPlayer = useCallback(() => {
     setErrorMessage(null);
     setIsMinimized(true);
+    setBrowserOpenSeq((seq) => seq + 1);
     setBrowserOpen(true);
   }, []);
 
@@ -1348,6 +1344,7 @@ export function useYouTubeSession({
 
   return {
     browserOpen,
+    browserOpenSeq,
     openBrowser,
     openBrowserFromPlayer,
     expandFromBrowser,

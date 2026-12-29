@@ -105,7 +105,7 @@ export function YouTubeBrowserView({
 
       const hClosed = await addNativeYouTubeClosedListener((payload) => {
         if (!active) return;
-        if (payload.reason === 'user_back' || payload.reason === 'error') {
+        if (payload.reason !== 'reopen' && payload.reason !== 'programmatic') {
           onCloseRef.current();
         }
       });

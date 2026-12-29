@@ -24,7 +24,6 @@ import {
   YOUTUBE_DRIFT_THRESHOLD_SEC,
   YOUTUBE_PREFERRED_QUALITY,
   YOUTUBE_REFERRER_POLICY,
-  buildYouTubeThumbnailUrl,
   mapYouTubeIFrameError,
   shouldSeekForDrift,
   type YouTubeSelectedVideo,
@@ -311,12 +310,7 @@ export function YouTubePlayerView({
   const nativePosRef = useRef<number>(0);
   const nativeMountedRef = useRef<boolean>(false);
   const [playerReadyLocal, setPlayerReadyLocal] = useState(false);
-  const [activeTrackId, setActiveTrackId] = useState<string>(video?.videoId ?? '');
   const [isFullscreenLandscape, setIsFullscreenLandscape] = useState(false);
-
-  useEffect(() => {
-    setActiveTrackId(video?.videoId ?? '');
-  }, [video?.videoId, video?.listId]);
   const [miniplayerNotice, setMiniplayerNotice] = useState<string | null>(null);
   const [debugInfo, setDebugInfo] = useState<YouTubeEmbedDebugInfo | null>(null);
   const [showDiagPanel, setShowDiagPanel] = useState(false);
@@ -401,7 +395,7 @@ export function YouTubePlayerView({
         viewportWidth,
         viewportHeight,
         visible: false,
-        cornerRadiusDp: isMinimized ? 8 : 16,
+        cornerRadiusDp: isMinimized ? 12 : 16,
         isMinimized,
         isFullscreen: isFullscreenLandscape,
       };
@@ -434,8 +428,7 @@ export function YouTubePlayerView({
       rect.height > 4 &&
       viewportWidth > 0 &&
       viewportHeight > 0 &&
-      !occluded &&
-      !isMinimized;
+      !occluded;
 
     return {
       left: rect.left,
@@ -445,7 +438,7 @@ export function YouTubePlayerView({
       viewportWidth,
       viewportHeight,
       visible,
-      cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 8 : 16,
+      cornerRadiusDp: isFullscreenLandscape ? 0 : isMinimized ? 12 : 16,
       isMinimized,
       isFullscreen: isFullscreenLandscape,
     };
@@ -615,8 +608,7 @@ export function YouTubePlayerView({
           }
           if (ev.event === 'video_changed') {
             if (ev.videoId && typeof ev.videoId === 'string') {
-              setActiveTrackId(ev.videoId);
-              onLocalVideoChangedRef.current?.(ev.videoId, ev.title);
+                onLocalVideoChangedRef.current?.(ev.videoId, ev.title);
             }
             return;
           }
@@ -794,9 +786,9 @@ export function YouTubePlayerView({
 
               if (stateCode === PLAYING) {
                 try {
-                  const vData = (event.target as unknown as { getVideoData?: () => { video_id?: string } }).getVideoData?.();
+                  const vData = (event.target as unknown as { getVideoData?: () => { video_id?: string; title?: string } }).getVideoData?.();
                   if (vData?.video_id) {
-                    setActiveTrackId(vData.video_id);
+                    onLocalVideoChangedRef.current?.(vData.video_id, vData.title);
                   }
                 } catch {
                   // ignore
@@ -1124,7 +1116,13 @@ export function YouTubePlayerView({
               }
               className="text-base font-semibold text-[#5C94FF] leading-snug"
             >
-              Aguardando Confirmação
+              {phase === 'error'
+                ? 'Vídeo indisponível'
+                : phase === 'rejected'
+                  ? 'Solicitação recusada'
+                  : phase === 'expired'
+                    ? 'Tempo esgotado'
+                    : 'Aguardando Confirmação'}
             </h2>
 
             {showErrorDetails && errorMessage ? (
@@ -1246,7 +1244,7 @@ export function YouTubePlayerView({
           : isFullscreenLandscape
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
             : isMinimized
-              ? 'fixed inset-x-4 z-[64] h-[76px] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden select-none'
+              ? 'fixed inset-x-4 z-[64] h-[76px] max-w-md mx-auto rounded-2xl bg-[#11141B] border border-white/[0.14] shadow-2xl overflow-hidden select-none p-1'
               : 'fixed inset-0 z-[64] bg-[#0A0C10] flex flex-col'
       }
       style={
@@ -1366,40 +1364,43 @@ export function YouTubePlayerView({
                 : 'w-full flex flex-col gap-4'
           }
         >
-          {!isInPip && !isFullscreenLandscape && !isMinimized && video?.listId ? (
-            <div
-              data-pip-hide="true"
-              className="w-full max-w-3xl mx-auto flex items-center justify-start pb-1"
-            >
-              <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                Playlist
-              </span>
-            </div>
-          ) : null}
           <div
-            ref={playerSlotWrapperRef}
-            data-pip-video={isInPip ? 'true' : undefined}
             className={
               isInPip || isFullscreenLandscape
-                ? 'w-full h-full bg-black relative'
+                ? 'w-full h-full relative'
                 : isMinimized
-                  ? 'h-full aspect-video rounded-2xl overflow-hidden bg-black shrink-0 relative pointer-events-none select-none'
-                  : 'w-full max-w-3xl mx-auto aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
+                  ? 'h-full aspect-video shrink-0 relative'
+                  : 'w-full max-w-3xl mx-auto relative'
             }
           >
-            <div ref={playerHostRef} className="w-full h-full" />
-            {isMinimized && video ? (
-              <img
-                src={buildYouTubeThumbnailUrl(activeTrackId || video.videoId)}
-                alt=""
-                className="absolute inset-0 w-full h-full object-contain bg-transparent"
-              />
-            ) : null}
-            {!isMinimized && !playerReadyLocal && video ? (
-              <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none">
-                <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF] relative z-10" />
+            {!isInPip && !isFullscreenLandscape && !isMinimized && video?.listId ? (
+              <div
+                data-pip-hide="true"
+                className="absolute bottom-full left-0 pb-2 pointer-events-none z-10 flex items-center justify-start"
+              >
+                <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                  Playlist
+                </span>
               </div>
             ) : null}
+            <div
+              ref={playerSlotWrapperRef}
+              data-pip-video={isInPip ? 'true' : undefined}
+              className={
+                isInPip || isFullscreenLandscape
+                  ? 'w-full h-full bg-black relative'
+                  : isMinimized
+                    ? 'w-full h-full rounded-xl overflow-hidden bg-black relative pointer-events-none select-none'
+                    : 'w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/[0.1] relative'
+              }
+            >
+              <div ref={playerHostRef} className="w-full h-full" />
+              {!isMinimized && !playerReadyLocal && video ? (
+                <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none">
+                  <Loader2 className="w-6 h-6 animate-spin text-[#5C94FF] relative z-10" />
+                </div>
+              ) : null}
+            </div>
           </div>
 
           {isInPip ? null : isFullscreenLandscape ? (
