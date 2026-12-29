@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowLeft,
-  FlashlightOff,
   Loader2,
   MessageSquare,
   Mic,
@@ -28,29 +27,7 @@ import { formatSafeFirebaseError } from '../lib/firebase';
 import { useKeyboardOffset } from '../lib/useKeyboardOffset';
 import { DeviceLockStatusIcon } from './DeviceLockStatusIcon';
 import { LocalCameraPipVisor, PersonCameraOutlineIcon } from './LocalCameraPipVisor';
-
-function FlashlightOnIcon({ className = 'w-5 h-5' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      {/* 3 riscos de luz acima da lanterna (referência anexada) */}
-      <line x1="12" y1="2.2" x2="12" y2="5.6" strokeWidth="2.2" />
-      <line x1="6.8" y1="3.4" x2="8.7" y2="6.3" strokeWidth="2.2" />
-      <line x1="17.2" y1="3.4" x2="15.3" y2="6.3" strokeWidth="2.2" />
-      {/* Corpo da lanterna */}
-      <path d="M8.2 9h7.6v2.1c0 .9-.4 1.8-1 2.4l-.8.8v6.2a1.5 1.5 0 0 1-1.5 1.5h-1a1.5 1.5 0 0 1-1.5-1.5v-6.2l-.8-.8a3.4 3.4 0 0 1-1-2.4V9Z" />
-      <line x1="12" y1="14.6" x2="12" y2="17" />
-    </svg>
-  );
-}
+import { RemoteCameraPipVisor } from './RemoteCameraPipVisor';
 
 export function RemoteTouchControlIcon({ className = 'w-5 h-5' }: { className?: string }) {
   return (
@@ -98,8 +75,6 @@ interface FullscreenScreenViewerProps {
   controlsReady?: boolean;
   controlFeedback?: string | null;
   connectionPhase?: PeerConnPhase;
-  torchOn?: boolean;
-  torchPending?: boolean;
   localStream?: MediaStream | null;
   localFacingMode?: 'user' | 'environment';
   micMuted?: boolean;
@@ -109,8 +84,10 @@ interface FullscreenScreenViewerProps {
   onSwitchLocalCamera?: () => void;
   localCameraMuted?: boolean;
   onToggleLocalCamera?: () => void;
-  onToggleTorch?: () => void;
   onSwitchCamera?: () => void;
+  remoteCameraStream?: MediaStream | null;
+  remoteCameraPipActive?: boolean;
+  onToggleRemoteCameraPip?: () => void;
   remoteControlAvailable?: boolean | null;
   remoteControlFeedback?: string | null;
   onSendRemoteTouch?: (
@@ -121,7 +98,6 @@ interface FullscreenScreenViewerProps {
       | { type: 'remote_nav'; action: 'back' | 'home' | 'recents' },
   ) => boolean;
   onExit: () => void;
-  onMinimize?: () => void;
 }
 
 export function FullscreenScreenViewer({
@@ -155,21 +131,19 @@ export function FullscreenScreenViewer({
   onSwitchLocalCamera,
   localCameraMuted = false,
   onToggleLocalCamera,
-  torchOn = false,
-  torchPending = false,
-  onToggleTorch,
   onSwitchCamera,
+  remoteCameraStream = null,
+  remoteCameraPipActive = false,
+  onToggleRemoteCameraPip,
   remoteControlAvailable: _remoteControlAvailable = null,
   remoteControlFeedback = null,
   onSendRemoteTouch,
   onExit,
-  onMinimize,
 }: FullscreenScreenViewerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const messageInputRef = useRef<HTMLInputElement | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [localVisorDisabled, setLocalVisorDisabled] = useState(false);
-  const [showExitModal, setShowExitModal] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [remoteControlActive, setRemoteControlActive] = useState(false);
@@ -366,7 +340,7 @@ export function FullscreenScreenViewer({
         if (messageOpen) {
           setMessageOpen(false);
         } else {
-          setShowExitModal(true);
+          onExit();
         }
       }
     };
@@ -677,6 +651,16 @@ export function FullscreenScreenViewer({
         />
       ) : null}
 
+      {/* Visor flutuante arrastável da câmera do E durante transmissão de tela */}
+      {isScreenShare && remoteCameraPipActive && onToggleRemoteCameraPip ? (
+        <RemoteCameraPipVisor
+          stream={remoteCameraStream}
+          active={remoteCameraPipActive}
+          onClose={onToggleRemoteCameraPip}
+          hiddenForPip={isInPictureInPicture}
+        />
+      ) : null}
+
       {/* Cabeçalho ocultado automaticamente no modo Picture-in-Picture */}
       {!isInPictureInPicture ? (
         <div
@@ -689,10 +673,10 @@ export function FullscreenScreenViewer({
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              setShowExitModal(true);
+              onExit();
             }}
-            aria-label="Voltar"
-            title="Voltar"
+            aria-label="Sair e encerrar"
+            title="Voltar e encerrar"
             className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
               controlsVisible || showBlackScreen
                 ? 'opacity-100 pointer-events-auto'
@@ -815,7 +799,9 @@ export function FullscreenScreenViewer({
           }}
           data-pip-hide="true"
           data-testid="screen_share_android_nav_bar"
-          className="fixed inset-x-4 z-25 flex items-center justify-center gap-9 pointer-events-none"
+          className={`fixed inset-x-4 z-25 flex items-center justify-center pointer-events-none ${
+            remoteCameraPipActive ? 'gap-4' : 'gap-9'
+          }`}
         >
           <button
             type="button"
@@ -869,7 +855,7 @@ export function FullscreenScreenViewer({
       ) : null}
 
       {/* Somente o campo de mensagem (+ enviar e X) sobe para ficar visível acima do teclado */}
-      {isScreenShare && messageOpen && !isInPictureInPicture && !isTimedOut ? (
+      {(isScreenShare || showCameraControls) && messageOpen && !isInPictureInPicture && !isTimedOut ? (
         <div
           style={{
             bottom: keyboardOffsetPx > 0
@@ -1024,6 +1010,51 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
+            {isScreenShare && onToggleRemoteCameraPip ? (
+              <div className="relative flex items-center justify-center">
+                {remoteCameraPipActive && onSwitchCamera && !messageOpen ? (
+                  <button
+                    type="button"
+                    data-testid="screen_share_camera_switch"
+                    disabled={!controlsReady}
+                    onClick={() => onSwitchCamera()}
+                    aria-label="Inverter câmera em E"
+                    title="Inverter câmera em E"
+                    className="absolute bottom-[calc(100%+12px)] left-1/2 -translate-x-1/2 min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <SwitchCamera className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  data-testid="screen_share_camera_toggle"
+                  onClick={() => onToggleRemoteCameraPip()}
+                  aria-label={
+                    remoteCameraPipActive
+                      ? 'Desativar câmera flutuante do E'
+                      : 'Ver câmera do E em mini janela'
+                  }
+                  aria-pressed={remoteCameraPipActive}
+                  title={
+                    remoteCameraPipActive
+                      ? 'Desativar câmera do E'
+                      : 'Câmera do E'
+                  }
+                  className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                    remoteCameraPipActive
+                      ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
+                      : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                  }`}
+                >
+                  {remoteCameraPipActive ? (
+                    <Video className="w-5 h-5 text-[#070A10]" aria-hidden="true" />
+                  ) : (
+                    <VideoOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            ) : null}
+
             {showCameraControls && onSwitchCamera ? (
               <button
                 type="button"
@@ -1057,22 +1088,24 @@ export function FullscreenScreenViewer({
               </button>
             ) : null}
 
-            {showCameraControls ? (
+            {showCameraControls && onSendMessage ? (
               <button
                 type="button"
-                data-testid="video_call_torch_toggle"
-                disabled={!controlsReady || torchPending}
-                onClick={() => onToggleTorch?.()}
-                aria-label={torchOn ? 'Desligar lanterna em E' : 'Ligar lanterna em E'}
-                aria-pressed={torchOn}
-                title={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
-                className="min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                data-testid="video_call_message_toggle"
+                onClick={() => setMessageOpen((prev) => !prev)}
+                aria-label={messageOpen ? 'Fechar mensagem rápida' : 'Enviar mensagem'}
+                aria-pressed={messageOpen}
+                title="Mensagem"
+                className={`min-h-[48px] min-w-[48px] rounded-full backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  messageOpen
+                    ? 'bg-[#5C94FF] border-[#7AA8FF] text-[#070A10]'
+                    : 'bg-black/65 hover:bg-black/85 border-white/20 text-white'
+                }`}
               >
-                {torchOn ? (
-                  <FlashlightOnIcon className="w-5 h-5 text-[var(--color-accent)]" />
-                ) : (
-                  <FlashlightOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
-                )}
+                <MessageSquare
+                  className={`w-5 h-5 ${messageOpen ? 'text-[#070A10]' : 'text-[var(--color-accent)]'}`}
+                  aria-hidden="true"
+                />
               </button>
             ) : null}
 
@@ -1093,52 +1126,6 @@ export function FullscreenScreenViewer({
                 )}
               </button>
             ) : null}
-          </div>
-        </div>
-      ) : null}
-      {showExitModal ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Opções de saída"
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowExitModal(false);
-          }}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-[#161A22] border border-white/10 rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
-          >
-            <div className="text-center pb-1">
-              <h3 className="text-white text-base font-semibold">Opções de Visualização</h3>
-              <p className="text-xs text-white/60 mt-0.5">Escolha o que deseja fazer</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setShowExitModal(false);
-                if (onMinimize) {
-                  onMinimize();
-                } else {
-                  onExit();
-                }
-              }}
-              className="w-full min-h-[48px] bg-[#242C3D] hover:bg-[#2D364A] text-white font-semibold text-sm rounded-xl py-3 px-4 transition-colors cursor-pointer flex items-center justify-center"
-            >
-              Minimizar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowExitModal(false);
-                onExit();
-              }}
-              className="w-full min-h-[48px] bg-red-600 hover:bg-red-500 text-white font-semibold text-sm rounded-xl py-3 px-4 transition-colors cursor-pointer flex items-center justify-center shadow-lg shadow-red-900/30"
-            >
-              Encerrar
-            </button>
           </div>
         </div>
       ) : null}

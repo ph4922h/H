@@ -137,11 +137,15 @@ export function useHeRtcSession({
   const [screenConnPhase, setScreenConnPhase] = useState<PeerConnPhase>('idle');
   const [screenError, setScreenError] = useState<string | null>(null);
   const [screenShareMicActive, setScreenShareMicActive] = useState(false);
+  const [screenShareCameraActive, setScreenShareCameraActive] = useState(false);
   const [remoteControlAvailable, setRemoteControlAvailable] = useState<boolean | null>(null);
   const [remoteControlFeedback, setRemoteControlFeedback] = useState<string | null>(null);
   const screenShareMicActiveRef = useRef(false);
   const isScreenMicSessionRef = useRef(false);
+  const screenShareCameraActiveRef = useRef(false);
+  const isScreenCameraSessionRef = useRef(false);
   screenShareMicActiveRef.current = screenShareMicActive;
+  screenShareCameraActiveRef.current = screenShareCameraActive;
 
   const screenPcRef = useRef<RTCPeerConnection | null>(null);
   const screenDataChannelRef = useRef<RTCDataChannel | null>(null);
@@ -536,6 +540,9 @@ export function useHeRtcSession({
     isScreenMicSessionRef.current = false;
     screenShareMicActiveRef.current = false;
     setScreenShareMicActive(false);
+    isScreenCameraSessionRef.current = false;
+    screenShareCameraActiveRef.current = false;
+    setScreenShareCameraActive(false);
     localFacingModeRef.current = 'user';
     setLocalFacingMode('user');
     switchingLocalCameraRef.current = false;
@@ -1253,6 +1260,7 @@ export function useHeRtcSession({
       type: 'audio_call' | 'video_call',
       direction: MediaCallDirection = 'recvonly',
       isScreenMicCall = false,
+      isScreenCameraCall = false,
     ) => {
       if (!roomCode || !userUid || !peerUid) return;
       userEndedCallRef.current = false;
@@ -1263,11 +1271,17 @@ export function useHeRtcSession({
       isScreenMicSessionRef.current = isScreenMicCall;
       screenShareMicActiveRef.current = isScreenMicCall;
       setScreenShareMicActive(isScreenMicCall);
+      isScreenCameraSessionRef.current = isScreenCameraCall;
+      screenShareCameraActiveRef.current = isScreenCameraCall;
+      setScreenShareCameraActive(isScreenCameraCall);
       const sessionNonce = ++callSessionNonceRef.current;
 
       try {
         let localStream: MediaStream | null = null;
-        const startsMuted = !(type === 'audio_call' && direction === 'sendrecv');
+        const startsMuted = !(
+          direction === 'sendrecv' &&
+          (type === 'audio_call' || isScreenCameraCall)
+        );
         setMicMuted(startsMuted);
 
         if (direction === 'sendrecv') {
@@ -1279,7 +1293,7 @@ export function useHeRtcSession({
           }
           localStream = await navigator.mediaDevices.getUserMedia({
             audio: true,
-            video: type === 'video_call',
+            video: type === 'video_call' && !isScreenCameraCall,
           });
           if (callSessionNonceRef.current !== sessionNonce || userEndedCallRef.current) {
             localStream.getTracks().forEach((t) => t.stop());
@@ -1293,7 +1307,7 @@ export function useHeRtcSession({
           localFacingModeRef.current = resolvedStartFacing;
           setLocalFacingMode(resolvedStartFacing);
           setLocalCallStream(localStream);
-        } else if (type === 'video_call' && direction === 'recvonly') {
+        } else if (type === 'video_call' && direction === 'recvonly' && !isScreenCameraCall) {
           // No modo "Iniciar" da câmera, adquire o microfone preemptivamente mutado para uso imediato no botão da barra
           if (navigator.mediaDevices?.getUserMedia) {
             try {
@@ -1400,30 +1414,42 @@ export function useHeRtcSession({
             if (isScreenMicSessionRef.current && track.kind === 'audio') {
               track.enabled = false;
             }
+            if (isScreenCameraSessionRef.current && track.kind === 'audio') {
+              track.enabled = false;
+            }
             if (!inbound.getTrackById(track.id)) {
               inbound.addTrack(track);
             }
           });
-          if (isScreenMicSessionRef.current) {
+          if (isScreenMicSessionRef.current || isScreenCameraSessionRef.current) {
             inbound.getAudioTracks().forEach((track) => {
               track.enabled = false;
             });
           }
           if (type === 'video_call' && inbound.getVideoTracks().length > 0) {
             setCameraStreamReady(true);
-            cameraViewOpenRef.current = true;
-            setCameraViewOpen(true);
-            cameraRecoveryStateRef.current = 'idle';
-            setCameraRecoveryState('idle');
-            onCameraReady?.();
-            inbound.getVideoTracks().forEach((vt) => {
-              vt.onended = () => {
-                if (callSessionNonceRef.current !== sessionNonce) return;
-                if (cameraViewOpenRef.current && !userEndedCallRef.current) {
-                  markCameraRecoveryTimedOut();
-                }
-              };
-            });
+            if (!isScreenCameraSessionRef.current) {
+              cameraViewOpenRef.current = true;
+              setCameraViewOpen(true);
+              cameraRecoveryStateRef.current = 'idle';
+              setCameraRecoveryState('idle');
+              onCameraReady?.();
+              inbound.getVideoTracks().forEach((vt) => {
+                vt.onended = () => {
+                  if (callSessionNonceRef.current !== sessionNonce) return;
+                  if (cameraViewOpenRef.current && !userEndedCallRef.current) {
+                    markCameraRecoveryTimedOut();
+                  }
+                };
+              });
+            } else {
+              inbound.getVideoTracks().forEach((vt) => {
+                vt.onended = () => {
+                  if (callSessionNonceRef.current !== sessionNonce) return;
+                  setCameraStreamReady(false);
+                };
+              });
+            }
           }
         };
 
@@ -2153,8 +2179,27 @@ export function useHeRtcSession({
 
   const handleStartScreenShareMic = useCallback(async () => {
     if (screenShareMicActiveRef.current || isScreenMicSessionRef.current) return;
+    const cameraWasActive =
+      screenShareCameraActiveRef.current || isScreenCameraSessionRef.current;
     try {
-      await handleStartCall('audio_call', 'sendrecv', true);
+      if (cameraWasActive) {
+        const existingAudio = localCallStreamRef.current
+          ?.getAudioTracks()
+          .filter((t) => t.readyState === 'live');
+        if (existingAudio && existingAudio.length > 0) {
+          existingAudio.forEach((t) => {
+            t.enabled = true;
+          });
+          isScreenMicSessionRef.current = true;
+          screenShareMicActiveRef.current = true;
+          setScreenShareMicActive(true);
+          setMicMuted(false);
+          return;
+        }
+        await handleStartCall('video_call', 'sendrecv', true, true);
+      } else {
+        await handleStartCall('audio_call', 'sendrecv', true);
+      }
     } catch (err) {
       isScreenMicSessionRef.current = false;
       screenShareMicActiveRef.current = false;
@@ -2167,6 +2212,13 @@ export function useHeRtcSession({
     isScreenMicSessionRef.current = false;
     screenShareMicActiveRef.current = false;
     setScreenShareMicActive(false);
+    if (screenShareCameraActiveRef.current || isScreenCameraSessionRef.current) {
+      localCallStreamRef.current?.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      setMicMuted(true);
+      return;
+    }
     await handleEndCall();
   }, [handleEndCall]);
 
@@ -2178,16 +2230,52 @@ export function useHeRtcSession({
     }
   }, [handleStartScreenShareMic, handleStopScreenShareMic]);
 
-  const hideScreenViewer = useCallback(() => {
-    setScreenViewOpen(false);
-  }, []);
+  const handleStartScreenShareCamera = useCallback(async () => {
+    if (screenShareCameraActiveRef.current || isScreenCameraSessionRef.current) return;
+    const micWasActive =
+      screenShareMicActiveRef.current || isScreenMicSessionRef.current;
+    try {
+      if (micWasActive) {
+        await handleStartCall('video_call', 'sendrecv', true, true);
+      } else {
+        await handleStartCall('video_call', 'recvonly', false, true);
+      }
+    } catch (err) {
+      isScreenCameraSessionRef.current = false;
+      screenShareCameraActiveRef.current = false;
+      setScreenShareCameraActive(false);
+      throw err;
+    }
+  }, [handleStartCall]);
 
-  const hideCameraViewer = useCallback(() => {
-    setCameraViewOpen(false);
-  }, []);
+  const handleStopScreenShareCamera = useCallback(async () => {
+    const micWasActive =
+      screenShareMicActiveRef.current || isScreenMicSessionRef.current;
+    isScreenCameraSessionRef.current = false;
+    screenShareCameraActiveRef.current = false;
+    setScreenShareCameraActive(false);
+    if (micWasActive) {
+      await handleStartCall('audio_call', 'sendrecv', true);
+    } else {
+      await handleEndCall();
+    }
+  }, [handleEndCall, handleStartCall]);
+
+  const handleToggleScreenShareCamera = useCallback(async () => {
+    if (screenShareCameraActiveRef.current || isScreenCameraSessionRef.current) {
+      await handleStopScreenShareCamera();
+    } else {
+      await handleStartScreenShareCamera();
+    }
+  }, [handleStartScreenShareCamera, handleStopScreenShareCamera]);
 
   const handleStopScreen = useCallback(async () => {
-    if (screenShareMicActiveRef.current || isScreenMicSessionRef.current) {
+    if (
+      screenShareMicActiveRef.current ||
+      isScreenMicSessionRef.current ||
+      screenShareCameraActiveRef.current ||
+      isScreenCameraSessionRef.current
+    ) {
       void handleEndCall();
     }
     userStoppedScreenRef.current = true;
@@ -2453,10 +2541,13 @@ export function useHeRtcSession({
     handleToggleMic,
     handleToggleCamera,
     screenShareMicActive,
+    screenShareCameraActive,
     remoteControlAvailable,
     remoteControlFeedback,
     sendScreenRemoteCommand,
     handleToggleScreenShareMic,
+    handleToggleScreenShareCamera,
+    handleStopScreenShareCamera,
     handleRequestScreen,
     retryCameraConnection,
     confirmCameraFramesRecovered,
@@ -2469,8 +2560,6 @@ export function useHeRtcSession({
     getScreenInboundVideoStats,
     handleStartLocalScreen,
     handleRejectScreen,
-    hideScreenViewer,
-    hideCameraViewer,
     handleStopScreen,
     handleToggleTorch,
     handleSwitchCamera,

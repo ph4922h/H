@@ -82,7 +82,7 @@ describe('local camera visor geometry and interactions', () => {
     assert.equal(LOCAL_VISOR_CLOSE_TIMEOUT_MS, 2000);
   });
 
-  it('enforces 20% blur, ghost-click guard on X, fixed volume left of blue 3-ray torch, and mic modal labels', () => {
+  it('enforces 20% blur, ghost-click guard on X, message button in camera view, screen-share camera PiP, and mic modal labels', () => {
     const visorSrc = fs.readFileSync(
       new URL('../src/components/LocalCameraPipVisor.tsx', import.meta.url),
       'utf8',
@@ -102,18 +102,22 @@ describe('local camera visor geometry and interactions', () => {
     assert.match(viewerSrc, /local_camera_visor_reactivate/);
     assert.match(viewerSrc, /isScreenShare && onToggleMic/);
     assert.match(viewerSrc, /screen_share_mic_toggle/);
+    assert.match(viewerSrc, /screen_share_camera_toggle/);
+    assert.match(viewerSrc, /screen_share_camera_switch/);
+    assert.match(viewerSrc, /RemoteCameraPipVisor/);
     assert.match(viewerSrc, /Volume2/);
     assert.match(viewerSrc, /VolumeX/);
     assert.match(viewerSrc, /video_call_volume_toggle/);
-    assert.match(viewerSrc, /video_call_torch_toggle/);
+    assert.match(viewerSrc, /video_call_message_toggle/);
     assert.match(viewerSrc, /video_call_mic_toggle/);
-    assert.match(viewerSrc, /FlashlightOnIcon/);
-    const switchIdx = viewerSrc.indexOf('onSwitchCamera()');
+    assert.doesNotMatch(viewerSrc, /video_call_torch_toggle/);
+    assert.doesNotMatch(viewerSrc, /FlashlightOnIcon/);
+    assert.doesNotMatch(viewerSrc, /showExitModal/);
+    const switchIdx = viewerSrc.indexOf('showCameraControls && onSwitchCamera');
     const volIdx = viewerSrc.indexOf('video_call_volume_toggle');
-    const torchIdx = viewerSrc.indexOf('video_call_torch_toggle');
+    const msgIdx = viewerSrc.indexOf('video_call_message_toggle');
     const micIdx = viewerSrc.indexOf('video_call_mic_toggle');
-    assert.ok(switchIdx > 0 && switchIdx < volIdx && volIdx < torchIdx && torchIdx < micIdx);
-    assert.doesNotMatch(viewerSrc, /video_call_torch_toggle[\s\S]{0,360}amber/);
+    assert.ok(switchIdx > 0 && switchIdx < volIdx && volIdx < msgIdx && msgIdx < micIdx);
     assert.doesNotMatch(viewerSrc, /MicOff[\s\S]{0,120}amber/);
 
     const modalSrc = fs.readFileSync(
@@ -160,7 +164,7 @@ describe('local camera visor geometry and interactions', () => {
     );
     assert.match(appSrc, /handleToggleScreenShareMicWithPermissions/);
     assert.match(appSrc, /micMuted=\{!rtc\.screenShareMicActive\}/);
-    assert.match(appSrc, /if\s*\(rtcScreenViewOpenRef\.current\s*\|\|\s*screenShareMicActiveRef\.current\)\s*return;/);
+    assert.match(appSrc, /rtcScreenViewOpenRef\.current\s*\|\|\s*screenShareMicActiveRef\.current\s*\|\|\s*screenShareCameraActiveRef\.current/);
 
     const viewerSrc = fs.readFileSync(
       new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),

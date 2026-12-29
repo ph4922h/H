@@ -522,6 +522,7 @@ export default function App() {
 
   const rtcScreenViewOpenRef = useRef(false);
   const screenShareMicActiveRef = useRef(false);
+  const screenShareCameraActiveRef = useRef(false);
 
   const rtc = useHeRtcSession({
     roomCode,
@@ -539,7 +540,13 @@ export default function App() {
       setActiveModal((prev) => (prev === 'screen' ? null : prev));
     }, []),
     onCallAcceptedModal: useCallback((type: 'audio_call' | 'video_call') => {
-      if (rtcScreenViewOpenRef.current || screenShareMicActiveRef.current) return;
+      if (
+        rtcScreenViewOpenRef.current ||
+        screenShareMicActiveRef.current ||
+        screenShareCameraActiveRef.current
+      ) {
+        return;
+      }
       setActiveModal(type === 'video_call' ? 'camera' : 'mic');
     }, []),
     onCallEndedModal: useCallback(() => {
@@ -672,6 +679,7 @@ export default function App() {
   } = rtc;
   rtcScreenViewOpenRef.current = rtcScreenViewOpen;
   screenShareMicActiveRef.current = rtc.screenShareMicActive;
+  screenShareCameraActiveRef.current = rtc.screenShareCameraActive;
   const wasLockedDuringScreenShareRef = useRef(false);
 
   useEffect(() => {
@@ -710,10 +718,11 @@ export default function App() {
   ]);
 
   const isCameraViewOpen = Boolean(
-    rtc.cameraViewOpen ||
-      (rtc.remoteCallStream &&
-        rtc.cameraStreamReady &&
-        callSignal?.type === 'video_call'),
+    !rtc.screenShareCameraActive &&
+      (rtc.cameraViewOpen ||
+        (rtc.remoteCallStream &&
+          rtc.cameraStreamReady &&
+          callSignal?.type === 'video_call')),
   );
 
   // Mantém classe CSS global sincronizada e restaura escala/scroll ao sair do PiP
@@ -1824,12 +1833,16 @@ export default function App() {
           localStream={rtc.localCallStream}
           micMuted={!rtc.screenShareMicActive}
           onToggleMic={handleToggleScreenShareMicWithPermissions}
+          controlsReady={rtc.callDataChannelState === 'open'}
+          onSwitchCamera={rtc.handleSwitchCamera}
+          remoteCameraStream={rtc.remoteCallStream}
+          remoteCameraPipActive={rtc.screenShareCameraActive}
+          onToggleRemoteCameraPip={() => void rtc.handleToggleScreenShareCamera()}
           remoteControlAvailable={rtc.remoteControlAvailable}
           remoteControlFeedback={rtc.remoteControlFeedback}
           onSendRemoteTouch={rtc.sendScreenRemoteCommand}
           connectionPhase={rtc.screenConnPhase}
           onExit={() => void rtc.handleStopScreen()}
-          onMinimize={() => rtc.hideScreenViewer()}
         />
       ) : null}
 
@@ -1893,6 +1906,10 @@ export default function App() {
               aspectHeight: dims.height,
             });
           }}
+          messageSignal={messageSignal}
+          myUid={user?.uid ?? null}
+          onSendMessage={handleSendMessage}
+          onCancelPendingMessage={handleCancelPendingMessage}
           controlsReady={rtc.callDataChannelState === 'open'}
           controlFeedback={rtc.controlFeedback}
           connectionPhase={rtc.callConnPhase}
@@ -1905,12 +1922,8 @@ export default function App() {
           onSwitchLocalCamera={() => void rtc.handleSwitchLocalCamera()}
           localCameraMuted={rtc.cameraMuted}
           onToggleLocalCamera={rtc.handleToggleCamera}
-          torchOn={rtc.torchOn}
-          torchPending={rtc.torchPending}
-          onToggleTorch={rtc.handleToggleTorch}
           onSwitchCamera={rtc.handleSwitchCamera}
           onExit={() => void rtc.handleEndCall()}
-          onMinimize={() => rtc.hideCameraViewer()}
         />
       ) : null}
 
