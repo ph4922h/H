@@ -2178,6 +2178,14 @@ export function useHeRtcSession({
     }
   }, [handleStartScreenShareMic, handleStopScreenShareMic]);
 
+  const hideScreenViewer = useCallback(() => {
+    setScreenViewOpen(false);
+  }, []);
+
+  const hideCameraViewer = useCallback(() => {
+    setCameraViewOpen(false);
+  }, []);
+
   const handleStopScreen = useCallback(async () => {
     if (screenShareMicActiveRef.current || isScreenMicSessionRef.current) {
       void handleEndCall();
@@ -2461,6 +2469,8 @@ export function useHeRtcSession({
     getScreenInboundVideoStats,
     handleStartLocalScreen,
     handleRejectScreen,
+    hideScreenViewer,
+    hideCameraViewer,
     handleStopScreen,
     handleToggleTorch,
     handleSwitchCamera,

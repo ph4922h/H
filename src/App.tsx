@@ -1829,6 +1829,7 @@ export default function App() {
           onSendRemoteTouch={rtc.sendScreenRemoteCommand}
           connectionPhase={rtc.screenConnPhase}
           onExit={() => void rtc.handleStopScreen()}
+          onMinimize={() => rtc.hideScreenViewer()}
         />
       ) : null}
 
@@ -1909,6 +1910,7 @@ export default function App() {
           onToggleTorch={rtc.handleToggleTorch}
           onSwitchCamera={rtc.handleSwitchCamera}
           onExit={() => void rtc.handleEndCall()}
+          onMinimize={() => rtc.hideCameraViewer()}
         />
       ) : null}
 

@@ -121,6 +121,7 @@ interface FullscreenScreenViewerProps {
       | { type: 'remote_nav'; action: 'back' | 'home' | 'recents' },
   ) => boolean;
   onExit: () => void;
+  onMinimize?: () => void;
 }
 
 export function FullscreenScreenViewer({
@@ -162,11 +163,13 @@ export function FullscreenScreenViewer({
   remoteControlFeedback = null,
   onSendRemoteTouch,
   onExit,
+  onMinimize,
 }: FullscreenScreenViewerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const messageInputRef = useRef<HTMLInputElement | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [localVisorDisabled, setLocalVisorDisabled] = useState(false);
+  const [showExitModal, setShowExitModal] = useState(false);
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [remoteControlActive, setRemoteControlActive] = useState(false);
@@ -363,7 +366,7 @@ export function FullscreenScreenViewer({
         if (messageOpen) {
           setMessageOpen(false);
         } else {
-          onExit();
+          setShowExitModal(true);
         }
       }
     };
@@ -686,10 +689,10 @@ export function FullscreenScreenViewer({
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              onExit();
+              setShowExitModal(true);
             }}
-            aria-label="Sair e encerrar"
-            title="Voltar e encerrar"
+            aria-label="Voltar"
+            title="Voltar"
             className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
               controlsVisible || showBlackScreen
                 ? 'opacity-100 pointer-events-auto'
@@ -1090,6 +1093,52 @@ export function FullscreenScreenViewer({
                 )}
               </button>
             ) : null}
+          </div>
+        </div>
+      ) : null}
+      {showExitModal ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Opções de saída"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowExitModal(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-[#161A22] border border-white/10 rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
+          >
+            <div className="text-center pb-1">
+              <h3 className="text-white text-base font-semibold">Opções de Visualização</h3>
+              <p className="text-xs text-white/60 mt-0.5">Escolha o que deseja fazer</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowExitModal(false);
+                if (onMinimize) {
+                  onMinimize();
+                } else {
+                  onExit();
+                }
+              }}
+              className="w-full min-h-[48px] bg-[#242C3D] hover:bg-[#2D364A] text-white font-semibold text-sm rounded-xl py-3 px-4 transition-colors cursor-pointer flex items-center justify-center"
+            >
+              Minimizar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowExitModal(false);
+                onExit();
+              }}
+              className="w-full min-h-[48px] bg-red-600 hover:bg-red-500 text-white font-semibold text-sm rounded-xl py-3 px-4 transition-colors cursor-pointer flex items-center justify-center shadow-lg shadow-red-900/30"
+            >
+              Encerrar
+            </button>
           </div>
         </div>
       ) : null}
