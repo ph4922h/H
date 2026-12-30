@@ -13,8 +13,8 @@ MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.
 AUDIO_CALL_SERVICE_PATH = Path("android/app/src/main/java/br/familia/he/HeAudioCallService.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 38
-TARGET_VERSION_NAME = "1.4.15"
+TARGET_VERSION_CODE = 39
+TARGET_VERSION_NAME = "1.4.16"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 

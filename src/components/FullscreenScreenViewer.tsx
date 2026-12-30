@@ -337,12 +337,6 @@ export function FullscreenScreenViewer({
 
 
   useEffect(() => {
-    if (!isScreenShare || isTimedOut || isInPictureInPicture) {
-      setScreenControlsCollapsed(false);
-    }
-  }, [isInPictureInPicture, isScreenShare, isTimedOut]);
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (messageOpen) {
@@ -430,6 +424,12 @@ export function FullscreenScreenViewer({
     supportsRecoveryUi &&
     (recoveryState === 'timed_out' ||
       (recoveryState === 'idle' && isConnectionDead));
+
+  useEffect(() => {
+    if (!isScreenShare || isTimedOut || isInPictureInPicture) {
+      setScreenControlsCollapsed(false);
+    }
+  }, [isInPictureInPicture, isScreenShare, isTimedOut]);
   const isReconnecting =
     supportsRecoveryUi &&
     !isTimedOut &&
