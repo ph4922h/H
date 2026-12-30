@@ -37,9 +37,20 @@ export function RemoteCameraPipVisor({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const hasUserMovedRef = useRef(false);
+  const hasUserResizedRef = useRef(false);
   const closeArmedRef = useRef(false);
   const audioArmedRef = useRef(false);
   const closeRevealedAtRef = useRef(0);
+  const suppressTapUntilRef = useRef(0);
+  const activePointersRef = useRef<Map<number, { clientX: number; clientY: number }>>(
+    new Map(),
+  );
+  const pinchStateRef = useRef<{
+    startDist: number;
+    startWidth: number;
+    startHeight: number;
+    aspect: number;
+  } | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -111,9 +122,17 @@ export function RemoteCameraPipVisor({
   useEffect(() => {
     if (!active) {
       hasUserMovedRef.current = false;
+      hasUserResizedRef.current = false;
+      activePointersRef.current.clear();
+      pinchStateRef.current = null;
+      dragStateRef.current = null;
+      suppressTapUntilRef.current = 0;
       hideCloseNow();
       setAudioMuted(false);
       setHasFirstFrame(false);
+      if (typeof window !== 'undefined') {
+        setVisorSize(computeLocalVisorSize(window.innerWidth, window.innerHeight));
+      }
     }
   }, [active, hideCloseNow]);
 
@@ -121,27 +140,43 @@ export function RemoteCameraPipVisor({
     const updateBounds = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const nextSize = computeLocalVisorSize(w, h);
       setBounds({ width: w, height: h });
-      setVisorSize(nextSize);
-      setPosition((prev) => {
-        if (!hasUserMovedRef.current) {
-          return computeInitialLocalVisorPosition({
-            boundsWidth: w,
-            boundsHeight: h,
+      setVisorSize((prevSize) => {
+        const nextSize = (() => {
+          if (!hasUserResizedRef.current) {
+            return computeLocalVisorSize(w, h);
+          }
+          const maxW = Math.max(96, Math.min(w - 24, 360));
+          const maxH = Math.max(96, h - 24);
+          const aspect = prevSize.width > 0 ? prevSize.height / prevSize.width : 4 / 3;
+          let targetW = Math.min(maxW, Math.max(96, prevSize.width));
+          let targetH = Math.round(targetW * aspect);
+          if (targetH > maxH) {
+            targetH = maxH;
+            targetW = Math.max(96, Math.round(targetH / aspect));
+          }
+          return { width: Math.round(targetW), height: Math.round(targetH) };
+        })();
+        setPosition((prev) => {
+          if (!hasUserMovedRef.current) {
+            return computeInitialLocalVisorPosition({
+              boundsWidth: w,
+              boundsHeight: h,
+              itemWidth: nextSize.width,
+              itemHeight: nextSize.height,
+              topOffsetPx: 96,
+            });
+          }
+          return clampLocalVisorPosition({
+            x: prev.x,
+            y: prev.y,
             itemWidth: nextSize.width,
             itemHeight: nextSize.height,
-            topOffsetPx: 96,
+            boundsWidth: w,
+            boundsHeight: h,
           });
-        }
-        return clampLocalVisorPosition({
-          x: prev.x,
-          y: prev.y,
-          itemWidth: nextSize.width,
-          itemHeight: nextSize.height,
-          boundsWidth: w,
-          boundsHeight: h,
         });
+        return nextSize;
       });
     };
 
@@ -300,6 +335,19 @@ export function RemoteCameraPipVisor({
     };
   }, [active, hiddenForPip, hideCloseNow, showClose]);
 
+  useEffect(() => {
+    if (!active || hiddenForPip) return;
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = audioMuted;
+    if (!audioMuted && stream) {
+      void el.play().catch(() => {
+        el.muted = true;
+        setAudioMuted(true);
+      });
+    }
+  }, [active, audioMuted, hiddenForPip, stream]);
+
   if (!active || hiddenForPip) {
     return null;
   }
@@ -313,9 +361,46 @@ export function RemoteCameraPipVisor({
     boundsHeight: bounds.height,
   });
 
+  const getPinchMetrics = () => {
+    const pts = Array.from(activePointersRef.current.values());
+    if (pts.length < 2) return null;
+    const dx = pts[1].clientX - pts[0].clientX;
+    const dy = pts[1].clientY - pts[0].clientY;
+    return {
+      dist: Math.hypot(dx, dy),
+      midX: (pts[0].clientX + pts[1].clientX) / 2,
+      midY: (pts[0].clientY + pts[1].clientY) / 2,
+    };
+  };
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
     if (event.button !== 0 && event.pointerType === 'mouse') return;
+    activePointersRef.current.set(event.pointerId, {
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Captura opcional em alguns navegadores
+    }
+
+    if (activePointersRef.current.size >= 2) {
+      const metrics = getPinchMetrics();
+      if (metrics && metrics.dist >= 12) {
+        dragStateRef.current = null;
+        pinchStateRef.current = {
+          startDist: metrics.dist,
+          startWidth: visorSize.width,
+          startHeight: visorSize.height,
+          aspect: visorSize.width > 0 ? visorSize.height / visorSize.width : 4 / 3,
+        };
+        suppressTapUntilRef.current = performance.now() + 300;
+      }
+      return;
+    }
+
     dragStateRef.current = {
       pointerId: event.pointerId,
       startClientX: event.clientX,
@@ -324,14 +409,49 @@ export function RemoteCameraPipVisor({
       originY: clampedPos.y,
       moved: false,
     };
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Captura opcional em alguns navegadores
-    }
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(event.pointerId)) {
+      activePointersRef.current.set(event.pointerId, {
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
+    }
+
+    const pinch = pinchStateRef.current;
+    if (pinch && activePointersRef.current.size >= 2) {
+      event.stopPropagation();
+      const metrics = getPinchMetrics();
+      if (!metrics || metrics.dist < 8 || pinch.startDist < 8) return;
+      const scale = metrics.dist / pinch.startDist;
+      const maxWidth = Math.max(96, Math.min(bounds.width - 24, 360));
+      const maxHeight = Math.max(96, bounds.height - 24);
+      let nextWidth = Math.min(maxWidth, Math.max(96, pinch.startWidth * scale));
+      let nextHeight = nextWidth * pinch.aspect;
+      if (nextHeight > maxHeight) {
+        nextHeight = maxHeight;
+        nextWidth = Math.max(96, nextHeight / pinch.aspect);
+      }
+      const roundedW = Math.round(nextWidth);
+      const roundedH = Math.round(nextHeight);
+      hasUserResizedRef.current = true;
+      hasUserMovedRef.current = true;
+      suppressTapUntilRef.current = performance.now() + 300;
+      setVisorSize({ width: roundedW, height: roundedH });
+      setPosition(
+        clampLocalVisorPosition({
+          x: metrics.midX - roundedW / 2,
+          y: metrics.midY - roundedH / 2,
+          itemWidth: roundedW,
+          itemHeight: roundedH,
+          boundsWidth: bounds.width,
+          boundsHeight: bounds.height,
+        }),
+      );
+      return;
+    }
+
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     event.stopPropagation();
@@ -356,16 +476,32 @@ export function RemoteCameraPipVisor({
   };
 
   const finishPointer = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    const drag = dragStateRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.stopPropagation();
-    dragStateRef.current = null;
+    activePointersRef.current.delete(event.pointerId);
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
       // Liberação opcional
     }
-    if (!cancelled && !drag.moved) {
+
+    if (pinchStateRef.current) {
+      event.stopPropagation();
+      if (activePointersRef.current.size < 2) {
+        pinchStateRef.current = null;
+        dragStateRef.current = null;
+        suppressTapUntilRef.current = performance.now() + 260;
+      }
+      return;
+    }
+
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    dragStateRef.current = null;
+    if (
+      !cancelled &&
+      !drag.moved &&
+      performance.now() >= suppressTapUntilRef.current
+    ) {
       closeArmedRef.current = false;
       audioArmedRef.current = false;
       if (!showClose) {
@@ -375,19 +511,6 @@ export function RemoteCameraPipVisor({
       scheduleHideClose();
     }
   };
-
-  useEffect(() => {
-    if (!active || hiddenForPip) return;
-    const el = videoRef.current;
-    if (!el) return;
-    el.muted = audioMuted;
-    if (!audioMuted && stream) {
-      void el.play().catch(() => {
-        el.muted = true;
-        setAudioMuted(true);
-      });
-    }
-  }, [active, audioMuted, hiddenForPip, stream]);
 
   const handleToggleAudio = () => {
     const next = !audioMutedRef.current;
@@ -497,13 +620,13 @@ export function RemoteCameraPipVisor({
         >
           {audioMuted ? (
             <VolumeX
-              className="w-6 h-6 text-[var(--color-accent)] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
+              className="w-6 h-6 text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
               strokeWidth={2.5}
               aria-hidden="true"
             />
           ) : (
             <Volume2
-              className="w-6 h-6 text-[var(--color-accent)] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
+              className="w-6 h-6 text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
               strokeWidth={2.5}
               aria-hidden="true"
             />

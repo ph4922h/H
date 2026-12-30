@@ -1049,7 +1049,7 @@ export function FullscreenScreenViewer({
                     <VideoOff className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                   )}
                 </button>
-                {remoteCameraPipActive && onSwitchCamera && !messageOpen ? (
+                {remoteCameraPipActive && onSwitchCamera ? (
                   <button
                     type="button"
                     data-testid="screen_share_camera_switch"

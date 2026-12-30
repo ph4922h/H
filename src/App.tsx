@@ -19,6 +19,7 @@ import {
   Mic,
   Monitor,
   Settings,
+  Trash2,
   Unlink,
   Youtube,
 } from 'lucide-react';
@@ -115,6 +116,7 @@ import {
 import {
   createPairingRoom,
   deleteNotificationItem,
+  deleteNotificationItems,
   ensureHostRoomForUser,
   signInWithGoogle,
   signOutUser,
@@ -182,6 +184,7 @@ export default function App() {
   const notificationsOpen = activeModal === 'notifications';
   const locationOpen = activeModal === 'location';
   const [showBlockedNotifications, setShowBlockedNotifications] = useState(false);
+  const [clearingNotifications, setClearingNotifications] = useState(false);
   const notificationsOpenRef = useRef(notificationsOpen);
   notificationsOpenRef.current = notificationsOpen;
   const prevNotificationsOpenRef = useRef(notificationsOpen);
@@ -1074,6 +1077,22 @@ export default function App() {
     [roomCode],
   );
 
+  const handleClearNotifications = useCallback(
+    async (itemsToDelete: DeviceNotificationDoc[]) => {
+      if (!roomCode || itemsToDelete.length === 0 || clearingNotifications) return;
+      setClearingNotifications(true);
+      try {
+        await deleteNotificationItems(
+          roomCode,
+          itemsToDelete.map((item) => item.id),
+        );
+      } finally {
+        setClearingNotifications(false);
+      }
+    },
+    [clearingNotifications, roomCode],
+  );
+
   const isAudioCallSessionActive = Boolean(
     callSignal?.type === 'audio_call' &&
       (callSignal.status === 'accepted' ||
@@ -1469,7 +1488,7 @@ export default function App() {
                       : 'Ver notificações bloqueadas e silenciadas'
                   }
                   title="Notificações bloqueadas"
-                  className={`relative min-h-[44px] min-w-[44px] rounded-full border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                  className={`relative min-h-[44px] min-w-[44px] rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                     showBlockedNotifications
                       ? 'bg-[#5C94FF]/15 border-[#5C94FF]/50 text-[#F2F4F8]'
                       : 'bg-[#141821] hover:bg-[#1A202C] border-white/[0.08] text-[#C5CDDC] hover:text-[#F2F4F8]'
@@ -1517,7 +1536,7 @@ export default function App() {
                       <path d="M12 20L8.32 16.05A5.4 5.4 0 0 1 15.68 16.05Z" />
                     </svg>
                   </span>
-                  <span className="min-w-0 text-white [overflow-wrap:anywhere] text-right leading-tight">
+                  <span className="min-w-0 max-w-[110px] sm:max-w-[160px] truncate whitespace-nowrap text-white text-right leading-tight">
                     {wifiName ?? '—'}
                   </span>
                 </span>
@@ -1649,10 +1668,42 @@ export default function App() {
                   <ArrowLeft className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
                 {showBlockedNotifications ? (
-                  <span className="text-xs font-semibold text-[#E2E6EF]">
+                  <span className="text-xs font-semibold text-[#E2E6EF] truncate">
                     Notificações bloqueadas
                   </span>
                 ) : null}
+                <button
+                  type="button"
+                  data-testid={
+                    showBlockedNotifications
+                      ? 'clear_blocked_notifications_button'
+                      : 'clear_all_notifications_button'
+                  }
+                  disabled={
+                    clearingNotifications ||
+                    (showBlockedNotifications
+                      ? silencedNotifications.length === 0
+                      : visibleNotifications.length === 0)
+                  }
+                  onClick={() =>
+                    void handleClearNotifications(
+                      showBlockedNotifications ? silencedNotifications : visibleNotifications,
+                    )
+                  }
+                  aria-label={
+                    showBlockedNotifications
+                      ? 'Apagar todas as notificações silenciadas'
+                      : 'Apagar todas as notificações'
+                  }
+                  title={
+                    showBlockedNotifications
+                      ? 'Apagar todas as notificações silenciadas'
+                      : 'Apagar todas as notificações'
+                  }
+                  className="ml-auto min-h-[44px] min-w-[44px] rounded-xl text-[#C5CDDC] hover:text-red-400 hover:bg-red-500/10 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                </button>
               </div>
               <div className="flex-1 overflow-y-auto p-4">
                 {showBlockedNotifications ? (

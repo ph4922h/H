@@ -13,8 +13,8 @@ MAIN_ACTIVITY_PATH = Path("android/app/src/main/java/br/familia/he/MainActivity.
 AUDIO_CALL_SERVICE_PATH = Path("android/app/src/main/java/br/familia/he/HeAudioCallService.java")
 APP_BUILD_GRADLE_PATH = Path("android/app/build.gradle")
 
-TARGET_VERSION_CODE = 36
-TARGET_VERSION_NAME = "1.4.13"
+TARGET_VERSION_CODE = 37
+TARGET_VERSION_NAME = "1.4.14"
 
 HE_NATIVE_BRIDGE_JAVA = """package br.familia.he;
 
@@ -176,7 +176,9 @@ public class HeNativeBridgePlugin extends Plugin {
     private WebView youtubePlayerWebView = null;
     private View youtubeCornerMaskView = null;
     private ImageButton youtubeFullscreenOverlayBtn = null;
+    private TextView youtubeCaptionsBtn = null;
     private View youtubeSeekBarView = null;
+    private boolean youtubeCaptionsEnabled = false;
     private int lastYtPxLeft = Integer.MIN_VALUE;
     private int lastYtPxTop = Integer.MIN_VALUE;
     private int lastYtPxWidth = Integer.MIN_VALUE;
@@ -452,8 +454,13 @@ public class HeNativeBridgePlugin extends Plugin {
             }
             if (inst != null && inst.youtubePlayerContainer != null) {
                 FrameLayout ytContainer = inst.youtubePlayerContainer;
-                if (inPip && inst.youtubeFullscreenOverlayBtn != null) {
-                    inst.youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
+                if (inPip) {
+                    if (inst.youtubeFullscreenOverlayBtn != null) {
+                        inst.youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
+                    }
+                    if (inst.youtubeCaptionsBtn != null) {
+                        inst.youtubeCaptionsBtn.setVisibility(View.GONE);
+                    }
                     inst.youtubeFullscreenControlsVisible = false;
                 }
                 if (inPip && youtubePipActive) {
@@ -2879,6 +2886,35 @@ public class HeNativeBridgePlugin extends Plugin {
         youtubeOverlayHandler.postDelayed(youtubeProgressTickRunnable, 180L);
     }
 
+    private void updateYouTubeCaptionsButtonStyle() {
+        TextView ccBtn = youtubeCaptionsBtn;
+        if (ccBtn == null) return;
+        float d = ccBtn.getResources().getDisplayMetrics().density;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(8f * d);
+        if (youtubeCaptionsEnabled) {
+            bg.setColor(Color.parseColor("#E6FFFFFF"));
+            bg.setStroke(Math.max(1, (int) (1.2f * d)), Color.WHITE);
+            ccBtn.setTextColor(Color.parseColor("#111111"));
+        } else {
+            bg.setColor(Color.parseColor("#88000000"));
+            bg.setStroke(Math.max(1, (int) (1f * d)), Color.parseColor("#88FFFFFF"));
+            ccBtn.setTextColor(Color.WHITE);
+        }
+        ccBtn.setBackground(bg);
+        ccBtn.setContentDescription(youtubeCaptionsEnabled ? "Desativar legendas" : "Ativar legendas");
+    }
+
+    private void applyYouTubeCaptionsEnabled(boolean enabled) {
+        youtubeCaptionsEnabled = enabled;
+        updateYouTubeCaptionsButtonStyle();
+        WebView wv = youtubePlayerWebView;
+        if (wv != null) {
+            String js = "window.__heYtSetCaptions && window.__heYtSetCaptions(" + (enabled ? "true" : "false") + ");";
+            wv.post(() -> wv.evaluateJavascript(js, null));
+        }
+    }
+
     private void updateSeekBarVisibility() {
         if (youtubePlayerMinimized || youtubePipActive) {
             cancelFullscreenHideRunnable();
@@ -2893,6 +2929,11 @@ public class HeNativeBridgePlugin extends Plugin {
                 youtubeFullscreenOverlayBtn.setAlpha(0f);
                 youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
             }
+            if (youtubeCaptionsBtn != null) {
+                youtubeCaptionsBtn.animate().cancel();
+                youtubeCaptionsBtn.setAlpha(0f);
+                youtubeCaptionsBtn.setVisibility(View.GONE);
+            }
             return;
         }
         View sb = youtubeSeekBarView;
@@ -2900,6 +2941,12 @@ public class HeNativeBridgePlugin extends Plugin {
             sb.animate().cancel();
             sb.setVisibility(View.GONE);
             sb.setAlpha(0f);
+        }
+        TextView ccBtn = youtubeCaptionsBtn;
+        if (ccBtn != null && !youtubeFullscreenControlsVisible) {
+            ccBtn.animate().cancel();
+            ccBtn.setVisibility(View.GONE);
+            ccBtn.setAlpha(0f);
         }
         ImageButton backBtn = youtubeFullscreenOverlayBtn;
         if (backBtn != null && !youtubeFullscreenActive) {
@@ -2932,6 +2979,24 @@ public class HeNativeBridgePlugin extends Plugin {
                 backBtn.setVisibility(View.GONE);
             }
         }
+        TextView ccBtn = youtubeCaptionsBtn;
+        if (ccBtn != null) {
+            ccBtn.animate().cancel();
+            float d = ccBtn.getResources().getDisplayMetrics().density;
+            ViewGroup.LayoutParams rawLp = ccBtn.getLayoutParams();
+            if (rawLp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams ccLp = (FrameLayout.LayoutParams) rawLp;
+                int desiredTop = (int) ((youtubeFullscreenActive ? 48 : 10) * d);
+                if (ccLp.topMargin != desiredTop) {
+                    ccLp.topMargin = desiredTop;
+                    ccBtn.setLayoutParams(ccLp);
+                }
+            }
+            updateYouTubeCaptionsButtonStyle();
+            ccBtn.setVisibility(View.VISIBLE);
+            ccBtn.bringToFront();
+            ccBtn.animate().alpha(1f).setDuration(140L).start();
+        }
         View seekBar = youtubeSeekBarView;
         if (seekBar != null) {
             seekBar.animate().cancel();
@@ -2963,6 +3028,15 @@ public class HeNativeBridgePlugin extends Plugin {
             btn.animate().alpha(0f).setDuration(140L).withEndAction(() -> {
                 if (!youtubeFullscreenControlsVisible && youtubeFullscreenOverlayBtn != null) {
                     youtubeFullscreenOverlayBtn.setVisibility(View.GONE);
+                }
+            }).start();
+        }
+        TextView ccBtn = youtubeCaptionsBtn;
+        if (ccBtn != null) {
+            ccBtn.animate().cancel();
+            ccBtn.animate().alpha(0f).setDuration(140L).withEndAction(() -> {
+                if (!youtubeFullscreenControlsVisible && youtubeCaptionsBtn != null) {
+                    youtubeCaptionsBtn.setVisibility(View.GONE);
                 }
             }).start();
         }
@@ -3482,6 +3556,29 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "          }");
         appendHtmlLine(sb, "        } catch (e) {}");
         appendHtmlLine(sb, "      };");
+        appendHtmlLine(sb, "      var captionsEnabled = false;");
+        appendHtmlLine(sb, "      function applyCaptionsState(target, enabled) {");
+        appendHtmlLine(sb, "        if (!target) return;");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          if (enabled) {");
+        appendHtmlLine(sb, "            if (typeof target.loadModule === 'function') { try { target.loadModule('captions'); } catch (e) {} try { target.loadModule('cc'); } catch (e) {} }");
+        appendHtmlLine(sb, "          } else {");
+        appendHtmlLine(sb, "            if (typeof target.setOption === 'function') { try { target.setOption('captions', 'track', {}); } catch (e) {} try { target.setOption('cc', 'track', {}); } catch (e) {} }");
+        appendHtmlLine(sb, "            if (typeof target.unloadModule === 'function') { try { target.unloadModule('captions'); } catch (e) {} try { target.unloadModule('cc'); } catch (e) {} }");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      }");
+        appendHtmlLine(sb, "      window.__heYtSetCaptions = function(enabled) {");
+        appendHtmlLine(sb, "        captionsEnabled = !!enabled;");
+        appendHtmlLine(sb, "        try {");
+        appendHtmlLine(sb, "          if (player) {");
+        appendHtmlLine(sb, "            applyCaptionsState(player, captionsEnabled);");
+        appendHtmlLine(sb, "            if (!captionsEnabled) {");
+        appendHtmlLine(sb, "              setTimeout(function() { if (!captionsEnabled && player) applyCaptionsState(player, false); }, 300);");
+        appendHtmlLine(sb, "            }");
+        appendHtmlLine(sb, "          }");
+        appendHtmlLine(sb, "        } catch (e) {}");
+        appendHtmlLine(sb, "      };");
         appendHtmlLine(sb, "      window.__heYtSwitchTrack = function(nextVideoId) {");
         appendHtmlLine(sb, "        if (!player || !nextVideoId || nextVideoId === lastTrackId) return;");
         appendHtmlLine(sb, "        try {");
@@ -3541,6 +3638,8 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                  }");
         appendHtmlLine(sb, "                } catch (e) {}");
         appendHtmlLine(sb, "                try { ev.target.setPlaybackQuality(preferredQuality); } catch (e) {}");
+        appendHtmlLine(sb, "                applyCaptionsState(ev.target, captionsEnabled);");
+        appendHtmlLine(sb, "                if (!captionsEnabled) { setTimeout(function() { if (!captionsEnabled) applyCaptionsState(ev.target, false); }, 700); }");
         appendHtmlLine(sb, "                var q = '';");
         appendHtmlLine(sb, "                try { q = ev.target.getPlaybackQuality() || preferredQuality; } catch (e) { q = preferredQuality; }");
         appendHtmlLine(sb, "                var dur = 0; try { dur = Number(ev.target.getDuration() || 0); } catch (e) {}");
@@ -3577,6 +3676,7 @@ public class HeNativeBridgePlugin extends Plugin {
         appendHtmlLine(sb, "                try { var q = ev.target.getPlaybackQuality && ev.target.getPlaybackQuality(); if (q) emit({ event: 'quality', quality: q }); } catch (e) {}");
         appendHtmlLine(sb, "                refreshPlaylistCache(ev.target);");
         appendHtmlLine(sb, "                if (ev.data === 1 || ev.data === 3) {");
+        appendHtmlLine(sb, "                  if (!captionsEnabled) { applyCaptionsState(ev.target, false); }");
         appendHtmlLine(sb, "                  if (listId && !playlistPositioned && listIndexZeroBased < 0) { tryPositionPlaylist(ev.target); }");
         appendHtmlLine(sb, "                  emitTrackIfChanged(ev.target);");
         appendHtmlLine(sb, "                }");
@@ -3705,6 +3805,7 @@ public class HeNativeBridgePlugin extends Plugin {
                             float rx = ev.getRawX();
                             float ry = ev.getRawY();
                             boolean touchedControls = isInsideView(youtubeFullscreenOverlayBtn, rx, ry)
+                                || isInsideView(youtubeCaptionsBtn, rx, ry)
                                 || isInsideView(youtubeSeekBarView, rx, ry);
                             if (!touchedControls) {
                                 int action = ev.getActionMasked();
@@ -3936,6 +4037,25 @@ public class HeNativeBridgePlugin extends Plugin {
                 fsBtnLp.topMargin = (int) (46 * playerDensity);
                 container.addView(fsBackBtn, fsBtnLp);
 
+                int ccBtnW = (int) (44 * playerDensity);
+                int ccBtnH = (int) (32 * playerDensity);
+                TextView ccBtn = new TextView(activity);
+                ccBtn.setText("CC");
+                ccBtn.setTextSize(12f);
+                ccBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                ccBtn.setGravity(Gravity.CENTER);
+                ccBtn.setVisibility(View.GONE);
+                ccBtn.setAlpha(0f);
+                ccBtn.setOnClickListener(v -> {
+                    applyYouTubeCaptionsEnabled(!youtubeCaptionsEnabled);
+                    showPlayerControls(youtubeFullscreenActive ? 4000L : (youtubePlayerIsPlaying ? 4000L : 0L));
+                });
+                FrameLayout.LayoutParams ccLp = new FrameLayout.LayoutParams(ccBtnW, ccBtnH);
+                ccLp.gravity = Gravity.TOP | Gravity.END;
+                ccLp.rightMargin = (int) (16 * playerDensity);
+                ccLp.topMargin = (int) (10 * playerDensity);
+                container.addView(ccBtn, ccLp);
+
                 // Barra de progresso clássica do YouTube com tempo (M:SS / M:SS), sem Share / Mais vídeos / Logo
                 final Paint scrimPaint = new Paint();
                 final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -4060,6 +4180,9 @@ public class HeNativeBridgePlugin extends Plugin {
                 youtubePlayerWebView = wv;
                 youtubeCornerMaskView = cornerMaskView;
                 youtubeFullscreenOverlayBtn = fsBackBtn;
+                youtubeCaptionsBtn = ccBtn;
+                youtubeCaptionsEnabled = false;
+                updateYouTubeCaptionsButtonStyle();
                 youtubeSeekBarView = seekBar;
                 youtubePlayerPositionSec = 0.0d;
                 youtubePlayerDurationSec = 0.0d;
@@ -4519,6 +4642,8 @@ public class HeNativeBridgePlugin extends Plugin {
         youtubeFullscreenControlsVisible = false;
         youtubeCornerMaskView = null;
         youtubeFullscreenOverlayBtn = null;
+        youtubeCaptionsBtn = null;
+        youtubeCaptionsEnabled = false;
         youtubeSeekBarView = null;
         destroyMiniVisorOverlay();
         refreshYouTubeAutoPipParams();

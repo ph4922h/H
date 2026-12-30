@@ -89,7 +89,10 @@ describe('notificações bloqueadas e contador de não lidas', () => {
 
     assert.match(appSrc, /data-testid="notif_unread_badge"/);
     assert.match(appSrc, /data-testid="blocked_notifications_button"/);
-    assert.match(appSrc, /rounded-full/);
+    assert.match(appSrc, /data-testid="blocked_notifications_button"[\s\S]{0,600}rounded-xl/);
+    assert.match(appSrc, /clear_all_notifications_button/);
+    assert.match(appSrc, /clear_blocked_notifications_button/);
+    assert.match(appSrc, /truncate whitespace-nowrap/);
     assert.match(appSrc, /isNotificationAppBlocked\(item\.appName, blockedNotifAppsRef\.current\)/);
     assert.match(appSrc, /data-testid="persistent_audio_call_element"/);
     assert.match(appSrc, /setNativeBackgroundAudioState/);
@@ -109,8 +112,10 @@ describe('notificações bloqueadas e contador de não lidas', () => {
     assert.match(permsSrc, /android\.permission\.WAKE_LOCK/);
     assert.match(permsSrc, /\.HeAudioCallService/);
 
-    assert.match(nativeSrc, /TARGET_VERSION_CODE = 36/);
-    assert.match(nativeSrc, /TARGET_VERSION_NAME = "1\.4\.13"/);
+    assert.match(nativeSrc, /TARGET_VERSION_CODE = 37/);
+    assert.match(nativeSrc, /TARGET_VERSION_NAME = "1\.4\.14"/);
+    assert.match(nativeSrc, /youtubeCaptionsBtn/);
+    assert.match(nativeSrc, /__heYtSetCaptions/);
     assert.match(nativeSrc, /class HeAudioCallService extends Service/);
     assert.match(nativeSrc, /FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK/);
     assert.match(nativeSrc, /FOREGROUND_SERVICE_TYPE_MICROPHONE/);

@@ -114,7 +114,7 @@ describe('local camera visor geometry and interactions', () => {
     );
     assert.match(remotePipSrc, /addtrack/);
     assert.match(remotePipSrc, /remote_camera_pip_audio_toggle/);
-    assert.match(remotePipSrc, /text-\[var\(--color-accent\)\] drop-shadow/);
+    assert.match(remotePipSrc, /text-white drop-shadow/);
     assert.doesNotMatch(viewerSrc, /bottom-\[calc\(100%\+12px\)\]/);
     assert.match(viewerSrc, /screen_share_lock_badge/);
     assert.match(rtcCheckSrc, /setRemoteCallStream\(new MediaStream\(inbound\.getTracks\(\)\)\)/);
@@ -204,5 +204,23 @@ describe('local camera visor geometry and interactions', () => {
     );
     assert.match(visorSrc, /slashed\?: boolean/);
     assert.match(visorSrc, /x1="3\.5"\s*y1="3\.5"\s*x2="24\.5"\s*y2="24\.5"/);
+  });
+  it('supports pinch-to-resize and white volume icon in RemoteCameraPipVisor and keeps switch camera visible with message open', () => {
+    const pipSrc = fs.readFileSync(
+      new URL('../src/components/RemoteCameraPipVisor.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(pipSrc, /pinchStateRef/);
+    assert.match(pipSrc, /activePointersRef/);
+    assert.match(pipSrc, /hasUserResizedRef/);
+    assert.match(pipSrc, /<VolumeX\s+className="w-6 h-6 text-white/);
+    assert.match(pipSrc, /<Volume2\s+className="w-6 h-6 text-white/);
+
+    const viewerSrc = fs.readFileSync(
+      new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(viewerSrc, /\{remoteCameraPipActive && onSwitchCamera \?/);
+    assert.doesNotMatch(viewerSrc, /remoteCameraPipActive && onSwitchCamera && !messageOpen/);
   });
 });

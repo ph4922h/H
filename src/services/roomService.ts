@@ -21,6 +21,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -574,6 +575,28 @@ export async function deleteNotificationItem(
   const path = `rooms/${roomCode}/notifications/${notificationId}`;
   try {
     await deleteDoc(doc(db, 'rooms', roomCode, 'notifications', notificationId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteNotificationItems(
+  roomCode: string,
+  notificationIds: string[],
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(notificationIds.filter((id) => id.trim().length > 0)));
+  if (uniqueIds.length === 0) return;
+  const path = `rooms/${roomCode}/notifications`;
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      for (const notificationId of chunk) {
+        batch.delete(doc(db, 'rooms', roomCode, 'notifications', notificationId));
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
