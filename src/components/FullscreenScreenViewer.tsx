@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
   Loader2,
   MessageSquare,
   Mic,
@@ -147,6 +148,7 @@ export function FullscreenScreenViewer({
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [remoteControlActive, setRemoteControlActive] = useState(false);
+  const [screenControlsCollapsed, setScreenControlsCollapsed] = useState(false);
   const touchGestureRef = useRef<{
     pointerId: number;
     startTime: number;
@@ -335,6 +337,12 @@ export function FullscreenScreenViewer({
 
 
   useEffect(() => {
+    if (!isScreenShare || isTimedOut || isInPictureInPicture) {
+      setScreenControlsCollapsed(false);
+    }
+  }, [isInPictureInPicture, isScreenShare, isTimedOut]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (messageOpen) {
@@ -442,9 +450,24 @@ export function FullscreenScreenViewer({
   const canCancelPending =
     isMyActiveMessage && messageSignal?.status === 'ringing';
 
+  const hideOverlayForCollapsed =
+    isScreenShare && screenControlsCollapsed && !isTimedOut && !showBlackScreen;
+
   const showBottomControls =
     !isInPictureInPicture &&
     ((showCameraControls && !isTimedOut) || isScreenShare);
+
+  const handleToggleScreenControlsCollapsed = () => {
+    setScreenControlsCollapsed((prev) => {
+      const next = !prev;
+      if (next) {
+        setMessageOpen(false);
+      } else {
+        setControlsVisible(true);
+      }
+      return next;
+    });
+  };
 
   const handleToggleRemoteVolume = () => {
     const next = !remoteMuted;
@@ -686,7 +709,7 @@ export function FullscreenScreenViewer({
             aria-label="Sair e encerrar"
             title="Voltar e encerrar"
             className={`min-h-[48px] min-w-[48px] rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 ${
-              controlsVisible || showBlackScreen
+              (controlsVisible || showBlackScreen) && !hideOverlayForCollapsed
                 ? 'opacity-100 pointer-events-auto'
                 : 'opacity-0 pointer-events-none'
             }`}
@@ -694,7 +717,7 @@ export function FullscreenScreenViewer({
             <ArrowLeft className="w-5 h-5 text-[var(--color-accent)]" aria-hidden="true" />
           </button>
 
-          {showStatusPill ? (
+          {showStatusPill && !hideOverlayForCollapsed ? (
             <div
               role="status"
               aria-live="polite"
@@ -797,17 +820,19 @@ export function FullscreenScreenViewer({
         </div>
       ) : null}
 
-      {/* Botões de navegação Android no modo toque (ficam fixos no lugar mesmo quando o teclado sobe; acima da caixa de mensagem quando ambos estão visíveis sem teclado) */}
+      {/* Botões de navegação Android no modo toque (descem ao extremo inferior quando os controles estão ocultos; voltam à posição natural ao reexibir) */}
       {isScreenShare && remoteControlActive && !isInPictureInPicture && !isTimedOut && !showBlackScreen ? (
         <div
           style={{
-            bottom: messageOpen && keyboardOffsetPx === 0
-              ? 'max(9.25rem, calc(env(safe-area-inset-bottom) + 8.5rem))'
-              : 'max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem))',
+            bottom: screenControlsCollapsed
+              ? 'max(0.125rem, env(safe-area-inset-bottom))'
+              : messageOpen && keyboardOffsetPx === 0
+                ? 'max(9.25rem, calc(env(safe-area-inset-bottom) + 8.5rem))'
+                : 'max(5.25rem, calc(env(safe-area-inset-bottom) + 4.5rem))',
           }}
           data-pip-hide="true"
           data-testid="screen_share_android_nav_bar"
-          className={`fixed inset-x-4 z-25 flex items-center justify-center pointer-events-none ${
+          className={`fixed inset-x-4 z-25 flex items-center justify-center pointer-events-none transition-[bottom] duration-200 ${
             remoteCameraPipActive ? 'gap-4' : 'gap-9'
           }`}
         >
@@ -863,7 +888,7 @@ export function FullscreenScreenViewer({
       ) : null}
 
       {/* Somente o campo de mensagem (+ enviar e X) sobe para ficar visível acima do teclado */}
-      {(isScreenShare || showCameraControls) && messageOpen && !isInPictureInPicture && !isTimedOut ? (
+      {(isScreenShare || showCameraControls) && messageOpen && !isInPictureInPicture && !isTimedOut && !hideOverlayForCollapsed ? (
         <div
           style={{
             bottom: keyboardOffsetPx > 0
@@ -930,12 +955,63 @@ export function FullscreenScreenViewer({
         </div>
       ) : null}
 
+      {/* Setinha azul no canto inferior esquerdo para recolher/reexibir os botões da transmissão */}
+      {isScreenShare && !isInPictureInPicture && !isTimedOut && !showBlackScreen ? (
+        <button
+          type="button"
+          data-pip-hide="true"
+          data-testid="screen_share_controls_collapse_toggle"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            handleToggleScreenControlsCollapsed();
+          }}
+          aria-label={
+            screenControlsCollapsed
+              ? 'Mostrar botões da transmissão'
+              : 'Ocultar botões da transmissão'
+          }
+          aria-pressed={screenControlsCollapsed}
+          title={
+            screenControlsCollapsed
+              ? 'Mostrar botões da transmissão'
+              : 'Ocultar botões da transmissão'
+          }
+          style={{
+            bottom: screenControlsCollapsed
+              ? 'max(0.125rem, env(safe-area-inset-bottom))'
+              : '1.5rem',
+            WebkitTapHighlightColor: 'transparent',
+            outline: 'none',
+            boxShadow: 'none',
+          }}
+          className={`fixed left-1 z-30 min-h-[48px] min-w-[48px] p-0 m-0 bg-transparent border-0 shadow-none text-[var(--color-accent)] flex items-center justify-center cursor-pointer select-none transition-[bottom,opacity] duration-200 ${
+            controlsVisible || remoteControlActive || screenControlsCollapsed
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          <ChevronDown
+            className={`w-7 h-7 text-[var(--color-accent)] drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] transition-transform duration-200 ${
+              screenControlsCollapsed ? 'rotate-180' : ''
+            }`}
+            strokeWidth={2.5}
+            aria-hidden="true"
+          />
+        </button>
+      ) : null}
+
       {/* Controles inferiores (ocultos em PiP e no estado de timeout) */}
       {showBottomControls ? (
         <div
           data-pip-hide="true"
-          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-opacity duration-200 ${
-            controlsVisible || (remoteControlActive && !isTimedOut)
+          data-testid="screen_share_bottom_controls"
+          className={`fixed bottom-6 z-20 flex flex-col items-center gap-2 transition-opacity duration-200 ${
+            isScreenShare
+              ? 'left-[3.125rem] right-1'
+              : 'left-1/2 -translate-x-1/2'
+          } ${
+            (controlsVisible || (remoteControlActive && !isTimedOut)) && !hideOverlayForCollapsed
               ? 'opacity-100 pointer-events-auto'
               : 'opacity-0 pointer-events-none'
           }`}
@@ -952,7 +1028,7 @@ export function FullscreenScreenViewer({
             </p>
           ) : null}
 
-          <div className="flex items-center gap-3">
+          <div className={`flex items-center justify-center ${isScreenShare ? 'gap-[3px] min-[380px]:gap-1.5 min-[420px]:gap-3' : 'gap-3'}`}>
             {!isTimedOut && (isScreenShare || showCameraControls) && pipSupported ? (
               <button
                 type="button"
@@ -1021,7 +1097,7 @@ export function FullscreenScreenViewer({
             ) : null}
 
             {isScreenShare && onToggleRemoteCameraPip ? (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-[3px] min-[380px]:gap-1.5 min-[420px]:gap-3">
                 <button
                   type="button"
                   data-testid="screen_share_camera_toggle"

@@ -223,4 +223,15 @@ describe('local camera visor geometry and interactions', () => {
     assert.match(viewerSrc, /\{remoteCameraPipActive && onSwitchCamera \?/);
     assert.doesNotMatch(viewerSrc, /remoteCameraPipActive && onSwitchCamera && !messageOpen/);
   });
+  it('supports bottom-left blue arrow to hide transmission controls while keeping PiP and moving Android nav bar to bottom edge', () => {
+    const viewerSrc = fs.readFileSync(
+      new URL('../src/components/FullscreenScreenViewer.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.match(viewerSrc, /data-testid="screen_share_controls_collapse_toggle"/);
+    assert.match(viewerSrc, /screenControlsCollapsed/);
+    assert.match(viewerSrc, /<ChevronDown/);
+    assert.match(viewerSrc, /max\(0\.125rem, env\(safe-area-inset-bottom\)\)/);
+    assert.match(viewerSrc, /\!hideOverlayForCollapsed/);
+  });
 });
